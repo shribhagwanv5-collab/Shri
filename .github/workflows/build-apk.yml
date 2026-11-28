@@ -1,0 +1,81 @@
+name: Build 51CLUB APK & AAB
+
+on:
+  push:
+    branches:
+      - "**"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-android:
+    name: Build APK & Release Bundle
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle 9.3.1
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
+
+      - name: Prepare keystores and environment
+        run: |
+          if [ -f debug.keystore.base64 ] && [ ! -f debug.keystore ]; then
+            base64 -d debug.keystore.base64 > debug.keystore
+          fi
+          if [ ! -f .env ] && [ -f .env.example ]; then
+            cp .env.example .env
+          fi
+          mkdir -p release-out
+
+      - name: Build Installable APK
+        run: |
+          gradle :app:assembleDebug --no-daemon
+          cp app/build/outputs/apk/debug/app-debug.apk release-out/51CLUB-v3.5-installable.apk
+
+      - name: Build Signed Release APK & AAB for Indus Appstore (if secrets configured)
+        env:
+          UPLOAD_KEYSTORE_BASE64: ${{ secrets.UPLOAD_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$UPLOAD_KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
+            export KEYSTORE_PATH="${{ github.workspace }}/my-upload-key.jks"
+            echo "$UPLOAD_KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_PATH"
+            gradle :app:assembleRelease :app:bundleRelease --no-daemon
+            cp app/build/outputs/apk/release/app-release.apk release-out/51CLUB-v3.5-release.apk
+            cp app/build/outputs/bundle/release/app-release.aab release-out/51CLUB-v3.5-release.aab
+            rm -f "$KEYSTORE_PATH"
+          else
+            echo "Skipping signed Release APK/AAB: set UPLOAD_KEYSTORE_BASE64, STORE_PASSWORD, and KEY_PASSWORD in GitHub Repo Secrets."
+          fi
+
+      - name: Upload Build Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: 51CLUB-v3.5-builds
+          path: release-out/*
+          retention-days: 30
+
+      - name: Publish Direct Download Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v3.5-build-${{ github.run_number }}
+          name: 51CLUB v3.5 (Build 35 - Run ${{ github.run_number }})
+          body: |
+            Direct APK/AAB downloads for 51CLUB v3.5 (Build 35).
+            - Install on phone: 51CLUB-v3.5-installable.apk (or 51CLUB-v3.5-release.apk if signing secrets are set)
+            - Upload to Indus Appstore: 51CLUB-v3.5-release.apk / 51CLUB-v3.5-release.aab (requires UPLOAD_KEYSTORE_BASE64, STORE_PASSWORD, KEY_PASSWORD in GitHub Secrets)
+          files: release-out/*
+          make_latest: true

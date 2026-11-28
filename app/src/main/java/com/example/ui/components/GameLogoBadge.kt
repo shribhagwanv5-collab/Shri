@@ -1,0 +1,502 @@
+package com.example.ui.components
+
+import android.graphics.Bitmap
+import androidx.annotation.DrawableRes
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import coil.size.Precision
+import com.example.R
+import com.example.ui.theme.*
+
+enum class GameLogoType {
+    SPRIBE_AVIATOR,
+    TURBO_JETX,
+    PRAGMATIC_SPACEMAN,
+    SMARTSOFT_BALLOON,
+    BIG_SMALL_WINGO,
+    TEEN_PATTI,
+    DRAGON_TIGER,
+    COLOR_PARITY,
+    CAR_RACING,
+    CRICKET_BETTING,
+    FANTASY_CRICKET,
+    GANESH_SPIN,
+    LUDO,
+    FRUITS_SLOT,
+    EAGLE_GAME,
+    CHICKEN_ROAD,
+    MINES_GAME,
+    BALLOON_GAME,
+    FORTUNE_CATCH,
+    ROLLX_SPIN,
+    MULTI_HOT_5,
+    MINE_ISLAND,
+    LIVE_CASINO,
+    HOT_CRICKET,
+    TRAINX,
+    TORNADO_ROULETTE,
+    CARX,
+    BICHO,
+    ROLLX_SMARTSOFT,
+    TRIPLE_CHANCE,
+    MINI_ROULETTE,
+    FISH_PRAWN_CRAB,
+    POKER_ROULETTE,
+    ROYAL_RUMMY,
+    POOL_CHAMPS,
+    SNAKES_NUMBERS,
+    BINGO_SKILL,
+    CARROM,
+    FRUIT_DART,
+    SPEED_CHESS,
+    FRUIT_CHOP,
+    BLOCK_PUZZLE,
+    SURFER_SHARK,
+    DRAGONGEMS_CLASH,
+    VORTEX,
+    K3_LOTTERY,
+    FIVE_D_LOTTERY,
+    TRX_WIN,
+    MOTO_RACING
+}
+
+@DrawableRes
+private fun getLogoDrawable(type: GameLogoType): Int {
+    return when (type) {
+        GameLogoType.SPRIBE_AVIATOR -> R.drawable.img_aviator_spribe_logo
+        GameLogoType.TURBO_JETX -> R.drawable.img_turbo_jetx_logo
+        GameLogoType.PRAGMATIC_SPACEMAN -> R.drawable.img_spaceman_logo
+        GameLogoType.SMARTSOFT_BALLOON,
+        GameLogoType.BALLOON_GAME -> R.drawable.img_balloon_game_logo
+        GameLogoType.BIG_SMALL_WINGO -> R.drawable.img_wingo_bigsmall_logo
+        GameLogoType.TEEN_PATTI -> R.drawable.img_teenpatti_royal_logo
+        GameLogoType.DRAGON_TIGER -> R.drawable.img_dragon_tiger_logo
+        GameLogoType.COLOR_PARITY -> R.drawable.img_color_prediction_logo
+        GameLogoType.CAR_RACING -> R.drawable.img_car_racing_logo
+        GameLogoType.CRICKET_BETTING,
+        GameLogoType.FANTASY_CRICKET -> R.drawable.img_cricket_fantasy_logo
+        GameLogoType.GANESH_SPIN -> R.drawable.img_spin_wheel_logo
+        GameLogoType.LUDO -> R.drawable.img_ludo_royal_logo
+        GameLogoType.FRUITS_SLOT -> R.drawable.img_fruits_slot_logo
+        GameLogoType.EAGLE_GAME -> R.drawable.img_eagle_game_logo
+        GameLogoType.CHICKEN_ROAD -> R.drawable.img_chicken_road_logo
+        GameLogoType.MINES_GAME -> R.drawable.img_mines_pro_logo
+        GameLogoType.FORTUNE_CATCH -> R.drawable.img_fortune_catch_logo
+        GameLogoType.ROLLX_SPIN -> R.drawable.img_rollx_spin_logo
+        GameLogoType.MULTI_HOT_5 -> R.drawable.img_multi_hot_5_logo
+        GameLogoType.MINE_ISLAND -> R.drawable.img_mine_island_logo
+        GameLogoType.LIVE_CASINO -> R.drawable.img_casino_lightning_roulette_1794538688146
+        GameLogoType.HOT_CRICKET -> R.drawable.img_hot_cricket_logo
+        GameLogoType.TRAINX -> R.drawable.img_trainx_logo
+        GameLogoType.TORNADO_ROULETTE -> R.drawable.img_tornado_roulette_logo
+        GameLogoType.CARX -> R.drawable.img_carx_logo
+        GameLogoType.BICHO -> R.drawable.img_bicho_logo
+        GameLogoType.ROLLX_SMARTSOFT -> R.drawable.img_rollx_smart_logo
+        GameLogoType.TRIPLE_CHANCE -> R.drawable.img_triple_chance_logo
+        GameLogoType.MINI_ROULETTE -> R.drawable.img_mini_roulette_logo
+        GameLogoType.FISH_PRAWN_CRAB -> R.drawable.img_fish_prawn_crab_logo
+        GameLogoType.POKER_ROULETTE -> R.drawable.img_poker_roulette_logo
+        GameLogoType.ROYAL_RUMMY -> R.drawable.img_royal_rummy_logo
+        GameLogoType.POOL_CHAMPS -> R.drawable.img_pool_champs_logo
+        GameLogoType.SNAKES_NUMBERS -> R.drawable.img_snakes_numbers_logo
+        GameLogoType.BINGO_SKILL -> R.drawable.img_bingo_skill_logo
+        GameLogoType.CARROM -> R.drawable.img_carrom_logo
+        GameLogoType.FRUIT_DART -> R.drawable.img_fruit_dart_logo
+        GameLogoType.SPEED_CHESS -> R.drawable.img_speed_chess_logo
+        GameLogoType.FRUIT_CHOP -> R.drawable.img_fruit_chop_logo
+        GameLogoType.BLOCK_PUZZLE -> R.drawable.img_block_puzzle_logo
+        GameLogoType.SURFER_SHARK -> R.drawable.img_surfer_shark_logo
+        GameLogoType.DRAGONGEMS_CLASH -> R.drawable.img_multi_hot_5_logo
+        GameLogoType.VORTEX -> R.drawable.img_rollx_spin_logo
+        GameLogoType.K3_LOTTERY -> R.drawable.img_fish_prawn_crab_logo
+        GameLogoType.FIVE_D_LOTTERY -> R.drawable.img_wingo_bigsmall_logo
+        GameLogoType.TRX_WIN -> R.drawable.img_color_prediction_logo
+        GameLogoType.MOTO_RACING -> R.drawable.img_carx_logo
+    }
+}
+
+private fun getLogoDescription(type: GameLogoType): String {
+    return when (type) {
+        GameLogoType.SPRIBE_AVIATOR -> "Spribe Aviator Logo"
+        GameLogoType.TURBO_JETX -> "Turbo JetX Logo"
+        GameLogoType.PRAGMATIC_SPACEMAN -> "Pragmatic Spaceman Logo"
+        GameLogoType.SMARTSOFT_BALLOON, GameLogoType.BALLOON_GAME -> "SmartSoft Balloon Logo"
+        GameLogoType.BIG_SMALL_WINGO -> "Big Small Wingo Logo"
+        GameLogoType.TEEN_PATTI -> "Teen Patti Royal Logo"
+        GameLogoType.DRAGON_TIGER -> "Dragon vs Tiger Logo"
+        GameLogoType.COLOR_PARITY -> "Color Prediction Logo"
+        GameLogoType.CAR_RACING -> "Speed Car Racing Logo"
+        GameLogoType.CRICKET_BETTING -> "Live Cricket Betting Logo"
+        GameLogoType.FANTASY_CRICKET -> "Fantasy Cricket Pro Logo"
+        GameLogoType.GANESH_SPIN -> "51CLUB Royal Spin Logo"
+        GameLogoType.LUDO -> "Ludo Royal 1v1 Logo"
+        GameLogoType.FRUITS_SLOT -> "Lucky Fruits Slot Logo"
+        GameLogoType.EAGLE_GAME -> "Golden Eagle Soar Logo"
+        GameLogoType.CHICKEN_ROAD -> "Chicken Road Logo"
+        GameLogoType.MINES_GAME -> "Mines Pro Logo"
+        GameLogoType.FORTUNE_CATCH -> "Fortune Catch Claw Logo"
+        GameLogoType.ROLLX_SPIN -> "Rolex Spin & Win Logo"
+        GameLogoType.MULTI_HOT_5 -> "Multi Hot 5 Slot Logo"
+        GameLogoType.MINE_ISLAND -> "Mine Island Adventure Logo"
+        GameLogoType.LIVE_CASINO -> "Royal Live Casino Suite Logo"
+        GameLogoType.HOT_CRICKET -> "Hot Cricket Crash Logo"
+        GameLogoType.TRAINX -> "TrainX Canyon Crash Logo"
+        GameLogoType.TORNADO_ROULETTE -> "Tornado Roulette 500x Logo"
+        GameLogoType.CARX -> "CarX Nitro Crash Logo"
+        GameLogoType.BICHO -> "Bicho Jungle Lottery Logo"
+        GameLogoType.ROLLX_SMARTSOFT -> "Rollx Wheel Pro Logo"
+        GameLogoType.TRIPLE_CHANCE -> "Triple Chance 3-Ring Logo"
+        GameLogoType.MINI_ROULETTE -> "Mini Roulette 1-12 Logo"
+        GameLogoType.FISH_PRAWN_CRAB -> "Fish Prawn Crab 2 Logo"
+        GameLogoType.POKER_ROULETTE -> "Poker Roulette J-Q-K Logo"
+        GameLogoType.ROYAL_RUMMY -> "Royal 13-Card Rummy Logo"
+        GameLogoType.POOL_CHAMPS -> "Pool Champs 8-Ball Logo"
+        GameLogoType.SNAKES_NUMBERS -> "Snakes & Ladders Numbers Logo"
+        GameLogoType.BINGO_SKILL -> "Bingo Skill Blitz Logo"
+        GameLogoType.CARROM -> "Carrom Royal Striker Logo"
+        GameLogoType.FRUIT_DART -> "Fruit Dart Master Logo"
+        GameLogoType.SPEED_CHESS -> "Speed Chess Blitz Logo"
+        GameLogoType.FRUIT_CHOP -> "Fruit Chop Slicer Logo"
+        GameLogoType.BLOCK_PUZZLE -> "Block Puzzle Jewel Logo"
+        GameLogoType.SURFER_SHARK -> "Surfer Shark Ocean Logo"
+        GameLogoType.DRAGONGEMS_CLASH -> "DragonGems Clash Slot Logo"
+        GameLogoType.VORTEX -> "Vortex Multiplier Wheel Logo"
+        GameLogoType.K3_LOTTERY -> "K3 Dice Lottery Logo"
+        GameLogoType.FIVE_D_LOTTERY -> "5D Number Lottery Logo"
+        GameLogoType.TRX_WIN -> "TRX WinGo Hash Lottery Logo"
+        GameLogoType.MOTO_RACING -> "Moto Racing Lottery Logo"
+    }
+}
+
+private val luxuryLogoSheenBrush = Brush.linearGradient(
+    colors = listOf(
+        Color.White.copy(alpha = 0.16f),
+        Color.Transparent,
+        Color.Black.copy(alpha = 0.24f)
+    )
+)
+
+@Composable
+fun GameLogoBadge(
+    type: GameLogoType,
+    size: Dp = 64.dp,
+    showProviderTag: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    val sizePx = remember(size, density) {
+        with(density) { size.roundToPx().coerceIn(72, 260) }
+    }
+    val drawableRes = getLogoDrawable(type)
+    val imageRequest = remember(drawableRes, sizePx, context) {
+        ImageRequest.Builder(context)
+            .data(drawableRes)
+            .size(sizePx, sizePx)
+            .precision(Precision.INEXACT)
+            .bitmapConfig(Bitmap.Config.RGB_565)
+            .memoryCacheKey("logo_${type.name}_$sizePx")
+            .crossfade(false)
+            .build()
+    }
+
+    val cornerRadius = when {
+        size >= 60.dp -> 16.dp
+        size >= 40.dp -> 12.dp
+        else -> 8.dp
+    }
+    val outerShape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
+    val innerRadius = (cornerRadius - 2.dp).coerceAtLeast(6.dp)
+    val innerShape = remember(innerRadius) { RoundedCornerShape(innerRadius) }
+    val borderWidth = if (size >= 44.dp) 1.75.dp else 1.25.dp
+
+    val luxuryGoldBezel = remember(type) {
+        val accent = getBorderColor(type)
+        Brush.linearGradient(
+            listOf(
+                GoldCream,
+                GoldPrimary,
+                GoldBronze,
+                accent.copy(alpha = 0.85f),
+                GoldLight,
+                GoldCream
+            )
+        )
+    }
+
+    Box(
+        modifier = Modifier
+            .size(size)
+            .then(modifier)
+            .clip(outerShape)
+            .background(DarkBackground)
+            .border(
+                width = borderWidth,
+                brush = luxuryGoldBezel,
+                shape = outerShape
+            )
+            .padding(borderWidth),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clip(innerShape)
+                .border(
+                    width = 0.8.dp,
+                    color = ChampagneGold.copy(alpha = 0.55f),
+                    shape = innerShape
+                )
+        ) {
+            AsyncImage(
+                model = imageRequest,
+                contentDescription = getLogoDescription(type),
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(luxuryLogoSheenBrush)
+            )
+        }
+
+        if (showProviderTag && size >= 44.dp) {
+            Surface(
+                color = DarkBackground.copy(alpha = 0.92f),
+                shape = RoundedCornerShape(topStart = 7.dp, bottomEnd = innerRadius),
+                border = BorderStroke(0.8.dp, ChampagneGold.copy(alpha = 0.85f)),
+                modifier = Modifier.align(Alignment.BottomEnd)
+            ) {
+                Text(
+                    text = getProviderName(type),
+                    color = GoldLight,
+                    fontSize = 7.5.sp,
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = 0.35.sp,
+                    maxLines = 1,
+                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.5.dp)
+                )
+            }
+        }
+    }
+}
+
+private fun getBorderColor(type: GameLogoType): Color {
+    return when (type) {
+        GameLogoType.SPRIBE_AVIATOR -> NeonRed
+        GameLogoType.BIG_SMALL_WINGO -> GoldPrimary
+        GameLogoType.TEEN_PATTI -> GoldPrimary
+        GameLogoType.DRAGON_TIGER -> NeonGreen
+        GameLogoType.TURBO_JETX -> Color(0xFFFFB300)
+        GameLogoType.PRAGMATIC_SPACEMAN -> Color(0xFF9D7BFF)
+        GameLogoType.SMARTSOFT_BALLOON, GameLogoType.BALLOON_GAME -> Color(0xFF00B0FF)
+        GameLogoType.COLOR_PARITY -> NeonGreen
+        GameLogoType.CAR_RACING -> Color(0xFFFF5252)
+        GameLogoType.CRICKET_BETTING -> Color(0xFF00E676)
+        GameLogoType.FANTASY_CRICKET -> RoyalBlue
+        GameLogoType.GANESH_SPIN -> GoldPrimary
+        GameLogoType.LUDO -> Color(0xFFFF9100)
+        GameLogoType.FRUITS_SLOT -> Color(0xFFE91E63)
+        GameLogoType.EAGLE_GAME -> Color(0xFFFFB300)
+        GameLogoType.CHICKEN_ROAD -> Color(0xFFFF9800)
+        GameLogoType.MINES_GAME -> Color(0xFF00E5FF)
+        GameLogoType.FORTUNE_CATCH -> Color(0xFFFFD700)
+        GameLogoType.ROLLX_SPIN -> Color(0xFFFFD700)
+        GameLogoType.MULTI_HOT_5 -> Color(0xFFFF1744)
+        GameLogoType.MINE_ISLAND -> Color(0xFF00BFA5)
+        GameLogoType.LIVE_CASINO -> Color(0xFFE91E63)
+        GameLogoType.HOT_CRICKET -> Color(0xFFFF5252)
+        GameLogoType.TRAINX -> Color(0xFFFF9100)
+        GameLogoType.TORNADO_ROULETTE -> Color(0xFFFFD700)
+        GameLogoType.CARX -> Color(0xFFFF6D00)
+        GameLogoType.BICHO -> Color(0xFF00E676)
+        GameLogoType.ROLLX_SMARTSOFT -> Color(0xFF00E676)
+        GameLogoType.TRIPLE_CHANCE -> Color(0xFFBA68C8)
+        GameLogoType.MINI_ROULETTE -> Color(0xFF00B0FF)
+        GameLogoType.FISH_PRAWN_CRAB -> Color(0xFFFF5252)
+        GameLogoType.POKER_ROULETTE -> Color(0xFFFFD700)
+        GameLogoType.ROYAL_RUMMY -> Color(0xFF00E676)
+        GameLogoType.POOL_CHAMPS -> Color(0xFF00B0FF)
+        GameLogoType.SNAKES_NUMBERS -> Color(0xFF76FF03)
+        GameLogoType.BINGO_SKILL -> Color(0xFFE040FB)
+        GameLogoType.CARROM -> Color(0xFFFFB300)
+        GameLogoType.FRUIT_DART -> Color(0xFFFF3D00)
+        GameLogoType.SPEED_CHESS -> Color(0xFFAEEA00)
+        GameLogoType.FRUIT_CHOP -> Color(0xFFFFC400)
+        GameLogoType.BLOCK_PUZZLE -> Color(0xFF00E5FF)
+        GameLogoType.SURFER_SHARK -> Color(0xFF18FFFF)
+        GameLogoType.DRAGONGEMS_CLASH -> Color(0xFFFFD700)
+        GameLogoType.VORTEX -> Color(0xFFFF5722)
+        GameLogoType.K3_LOTTERY -> Color(0xFFFF7043)
+        GameLogoType.FIVE_D_LOTTERY -> Color(0xFF00E676)
+        GameLogoType.TRX_WIN -> Color(0xFFAB47BC)
+        GameLogoType.MOTO_RACING -> Color(0xFFFF5252)
+    }
+}
+
+private fun getProviderName(type: GameLogoType): String {
+    return when (type) {
+        GameLogoType.SPRIBE_AVIATOR -> "SPRIBE"
+        GameLogoType.BIG_SMALL_WINGO -> "WINGO"
+        GameLogoType.TEEN_PATTI -> "ROYAL"
+        GameLogoType.DRAGON_TIGER -> "VIP"
+        GameLogoType.TURBO_JETX -> "SMARTSOFT"
+        GameLogoType.PRAGMATIC_SPACEMAN -> "PRAGMATIC"
+        GameLogoType.SMARTSOFT_BALLOON, GameLogoType.BALLOON_GAME -> "SMARTSOFT"
+        GameLogoType.COLOR_PARITY -> "CLUB"
+        GameLogoType.CAR_RACING -> "SPEED"
+        GameLogoType.CRICKET_BETTING -> "LIVE"
+        GameLogoType.FANTASY_CRICKET -> "FANTASY"
+        GameLogoType.GANESH_SPIN -> "51CLUB"
+        GameLogoType.LUDO -> "LUDO PRO"
+        GameLogoType.FRUITS_SLOT -> "SLOTS"
+        GameLogoType.EAGLE_GAME -> "SKY VIP"
+        GameLogoType.CHICKEN_ROAD -> "ROAD"
+        GameLogoType.MINES_GAME -> "PRO"
+        GameLogoType.FORTUNE_CATCH -> "FORTUNE"
+        GameLogoType.ROLLX_SPIN -> "LUXURY"
+        GameLogoType.MULTI_HOT_5 -> "HOT"
+        GameLogoType.MINE_ISLAND -> "ISLAND"
+        GameLogoType.LIVE_CASINO -> "LIVE VIP"
+        GameLogoType.HOT_CRICKET -> "PASCAL"
+        GameLogoType.TRAINX -> "FANTASY"
+        GameLogoType.TORNADO_ROULETTE -> "PASCAL"
+        GameLogoType.CARX -> "SMARTSOFT"
+        GameLogoType.BICHO -> "KINGMIDAS"
+        GameLogoType.ROLLX_SMARTSOFT -> "SMARTSOFT"
+        GameLogoType.TRIPLE_CHANCE -> "KINGMIDAS"
+        GameLogoType.MINI_ROULETTE -> "CASINO"
+        GameLogoType.FISH_PRAWN_CRAB -> "KINGMIDAS"
+        GameLogoType.POKER_ROULETTE -> "KINGMIDAS"
+        GameLogoType.ROYAL_RUMMY -> "13 CARDS"
+        GameLogoType.POOL_CHAMPS -> "8-BALL"
+        GameLogoType.SNAKES_NUMBERS -> "BOARD"
+        GameLogoType.BINGO_SKILL -> "SKILL"
+        GameLogoType.CARROM -> "STRIKER"
+        GameLogoType.FRUIT_DART -> "ARCADE"
+        GameLogoType.SPEED_CHESS -> "BLITZ"
+        GameLogoType.FRUIT_CHOP -> "SLICER"
+        GameLogoType.BLOCK_PUZZLE -> "JEWEL"
+        GameLogoType.SURFER_SHARK -> "OCEAN"
+        GameLogoType.DRAGONGEMS_CLASH -> "JILI SLOTS"
+        GameLogoType.VORTEX -> "TURBO"
+        GameLogoType.K3_LOTTERY -> "LOTTERY"
+        GameLogoType.FIVE_D_LOTTERY -> "5D LOTRE"
+        GameLogoType.TRX_WIN -> "TRON"
+        GameLogoType.MOTO_RACING -> "RACING"
+    }
+}
+
+@Composable
+fun LuxuryGameHeaderCard(
+    type: GameLogoType,
+    title: String,
+    subtitle: String,
+    tag: String,
+    tagColor: Color = GoldPrimary,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp)),
+        color = Color(0xFF141926),
+        border = BorderStroke(
+            1.5.dp,
+            Brush.horizontalGradient(
+                listOf(
+                    GoldLight.copy(alpha = 0.9f),
+                    Color(0xFF334155),
+                    tagColor.copy(alpha = 0.85f)
+                )
+            )
+        )
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            GameLogoBadge(
+                type = type,
+                size = 72.dp,
+                showProviderTag = true
+            )
+            Spacer(modifier = Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontWeight = FontWeight.Black,
+                            color = Color.White,
+                            fontSize = 17.sp
+                        )
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Surface(
+                        color = tagColor.copy(alpha = 0.25f),
+                        shape = RoundedCornerShape(6.dp),
+                        border = BorderStroke(1.dp, tagColor.copy(alpha = 0.6f))
+                    ) {
+                        Text(
+                            text = tag,
+                            color = tagColor,
+                            fontWeight = FontWeight.Black,
+                            fontSize = 10.sp,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = subtitle,
+                    color = TextSecondary,
+                    fontSize = 11.sp,
+                    lineHeight = 15.sp
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(androidx.compose.foundation.shape.CircleShape)
+                            .background(NeonGreen)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "100% Real Money • Certified Provably Fair",
+                        color = NeonGreen,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+    }
+}

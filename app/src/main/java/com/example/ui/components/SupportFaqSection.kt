@@ -1,0 +1,356 @@
+package com.example.ui.components
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Payments
+import androidx.compose.material.icons.filled.QuestionAnswer
+import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.R
+import com.example.ui.theme.ChampagneGold
+import com.example.ui.theme.DarkBackground
+import com.example.ui.theme.DarkBorder
+import com.example.ui.theme.DarkCardSurface
+import com.example.ui.theme.EmeraldAccent
+import com.example.ui.theme.GoldCream
+import com.example.ui.theme.GoldLight
+import com.example.ui.theme.GoldPrimary
+import com.example.ui.theme.LuxuryBrushes
+import com.example.ui.theme.NeonGreen
+import com.example.ui.theme.PlayfairDisplayFontFamily
+import com.example.ui.theme.TextPrimary
+import com.example.ui.theme.TextSecondary
+
+private data class SupportFaqItem(
+    val question: String,
+    val answer: String,
+    val icon: ImageVector,
+    val accentColor: Color,
+    val ctaLabel: String? = null,
+    val onCtaClick: (() -> Unit)? = null,
+    val ctaTestTag: String = ""
+)
+
+@Composable
+fun SupportFaqSection(
+    minDepositAmount: Double = 100.0,
+    minWithdrawalAmount: Double = 100.0,
+    onNavigateToDeposit: (() -> Unit)? = null,
+    onNavigateToWithdraw: (() -> Unit)? = null,
+    onNavigateToPassbook: (() -> Unit)? = null,
+    isMiningApp: Boolean = false,
+    testTagPrefix: String = "support_faq",
+    modifier: Modifier = Modifier
+) {
+    var expandedIndex by rememberSaveable { mutableIntStateOf(-1) }
+
+    val qAddBalance = stringResource(R.string.faq_q_add_balance)
+    val aAddBalance = stringResource(R.string.faq_a_add_balance, minDepositAmount.toInt().coerceAtLeast(1))
+    val qWithdraw = stringResource(R.string.faq_q_withdraw_winnings)
+    val aWithdraw = stringResource(R.string.faq_a_withdraw_winnings, minWithdrawalAmount.toInt().coerceAtLeast(1))
+    val qProcessing = stringResource(R.string.faq_q_processing_time)
+    val aProcessing = stringResource(R.string.faq_a_processing_time)
+    val qSecurity = if (isMiningApp) {
+        "Is my mining vault and wallet secure?"
+    } else {
+        stringResource(R.string.faq_q_security_fairness)
+    }
+    val aSecurity = if (isMiningApp) {
+        "All mining plans and ledger entries are tamper-proof. Your funds are protected by Biometric Vault Lock, Safe Vault 0.1% daily interest, and 3% GST applies solely on Account Payouts."
+    } else {
+        stringResource(R.string.faq_a_security_fairness)
+    }
+
+    val ctaDeposit = stringResource(R.string.faq_cta_deposit)
+    val ctaWithdraw = stringResource(R.string.faq_cta_withdraw)
+    val ctaPassbook = stringResource(R.string.faq_cta_passbook)
+
+    val faqItems = remember(
+        qAddBalance, aAddBalance,
+        qWithdraw, aWithdraw,
+        qProcessing, aProcessing,
+        qSecurity, aSecurity,
+        onNavigateToDeposit, onNavigateToWithdraw, onNavigateToPassbook
+    ) {
+        listOf(
+            SupportFaqItem(
+                question = qAddBalance,
+                answer = aAddBalance,
+                icon = Icons.Default.AccountBalanceWallet,
+                accentColor = GoldPrimary,
+                ctaLabel = if (onNavigateToDeposit != null) ctaDeposit else null,
+                onCtaClick = onNavigateToDeposit,
+                ctaTestTag = "${testTagPrefix}_deposit_cta"
+            ),
+            SupportFaqItem(
+                question = qWithdraw,
+                answer = aWithdraw,
+                icon = Icons.Default.Payments,
+                accentColor = NeonGreen,
+                ctaLabel = if (onNavigateToWithdraw != null) ctaWithdraw else null,
+                onCtaClick = onNavigateToWithdraw,
+                ctaTestTag = "${testTagPrefix}_withdraw_cta"
+            ),
+            SupportFaqItem(
+                question = qProcessing,
+                answer = aProcessing,
+                icon = Icons.Default.Bolt,
+                accentColor = GoldLight,
+                ctaLabel = if (onNavigateToPassbook != null) ctaPassbook else null,
+                onCtaClick = onNavigateToPassbook,
+                ctaTestTag = "${testTagPrefix}_passbook_cta"
+            ),
+            SupportFaqItem(
+                question = qSecurity,
+                answer = aSecurity,
+                icon = Icons.Default.VerifiedUser,
+                accentColor = EmeraldAccent
+            )
+        )
+    }
+
+    val containerShape = remember { RoundedCornerShape(12.dp) }
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(containerShape)
+            .background(DarkBackground.copy(alpha = 0.72f))
+            .border(1.dp, ChampagneGold.copy(alpha = 0.28f), containerShape)
+            .padding(10.dp)
+            .testTag("${testTagPrefix}_container")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 2.dp, vertical = 2.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Default.QuestionAnswer,
+                    contentDescription = "Frequently Asked Questions",
+                    tint = GoldPrimary,
+                    modifier = Modifier.size(15.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = stringResource(R.string.faq_section_title),
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontFamily = PlayfairDisplayFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        color = GoldCream,
+                        letterSpacing = 0.7.sp,
+                        fontSize = 11.5.sp
+                    )
+                )
+            }
+
+            Surface(
+                color = ChampagneGold.copy(alpha = 0.14f),
+                shape = RoundedCornerShape(6.dp),
+                border = BorderStroke(0.6.dp, ChampagneGold.copy(alpha = 0.4f))
+            ) {
+                Text(
+                    text = stringResource(R.string.faq_section_badge),
+                    color = GoldLight,
+                    fontWeight = FontWeight.Black,
+                    fontSize = 8.5.sp,
+                    letterSpacing = 0.5.sp,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        faqItems.forEachIndexed { index, item ->
+            val isExpanded = expandedIndex == index
+            val arrowRotation by animateFloatAsState(
+                targetValue = if (isExpanded) 180f else 0f,
+                animationSpec = tween(durationMillis = 180),
+                label = "faq_arrow_rotation_$index"
+            )
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (isExpanded) DarkCardSurface.copy(alpha = 0.85f) else Color.Transparent)
+                    .then(
+                        if (isExpanded) {
+                            Modifier.border(
+                                0.8.dp,
+                                item.accentColor.copy(alpha = 0.35f),
+                                RoundedCornerShape(10.dp)
+                            )
+                        } else {
+                            Modifier
+                        }
+                    )
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .clickable {
+                            expandedIndex = if (isExpanded) -1 else index
+                        }
+                        .padding(horizontal = 8.dp, vertical = 8.dp)
+                        .testTag("${testTagPrefix}_item_$index"),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .background(item.accentColor.copy(alpha = 0.14f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = item.icon,
+                            contentDescription = null,
+                            tint = item.accentColor,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.width(10.dp))
+
+                    Text(
+                        text = item.question,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            color = if (isExpanded) GoldCream else TextPrimary,
+                            fontWeight = if (isExpanded) FontWeight.Bold else FontWeight.SemiBold,
+                            fontSize = 12.sp
+                        ),
+                        modifier = Modifier.weight(1f)
+                    )
+
+                    Spacer(modifier = Modifier.width(6.dp))
+
+                    Icon(
+                        imageVector = Icons.Default.ExpandMore,
+                        contentDescription = if (isExpanded) "Collapse answer" else "Expand answer",
+                        tint = if (isExpanded) GoldPrimary else TextSecondary,
+                        modifier = Modifier
+                            .size(18.dp)
+                            .rotate(arrowRotation)
+                    )
+                }
+
+                AnimatedVisibility(
+                    visible = isExpanded,
+                    enter = expandVertically(tween(180)) + fadeIn(tween(160)),
+                    exit = shrinkVertically(tween(160)) + fadeOut(tween(130))
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 46.dp, end = 10.dp, bottom = 10.dp)
+                    ) {
+                        Text(
+                            text = item.answer,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                color = TextSecondary,
+                                fontSize = 11.sp,
+                                lineHeight = 16.sp
+                            )
+                        )
+
+                        if (item.ctaLabel != null && item.onCtaClick != null) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Surface(
+                                color = Color.Transparent,
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(0.8.dp, item.accentColor.copy(alpha = 0.65f)),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(LuxuryBrushes.obsidianSpotlightGradient)
+                                    .clickable { item.onCtaClick.invoke() }
+                                    .testTag(item.ctaTestTag)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = item.ctaLabel,
+                                        color = item.accentColor,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 11.sp
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                        contentDescription = null,
+                                        tint = item.accentColor,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (index < faqItems.lastIndex) {
+                HorizontalDivider(
+                    color = DarkBorder.copy(alpha = 0.5f),
+                    thickness = 0.6.dp,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                )
+            }
+        }
+    }
+}

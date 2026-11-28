@@ -1,0 +1,74 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "User profile with mobile number and wallet balance",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "mobileNumber": { "type": "string" },
+        "depositBalance": { "type": "number" },
+        "winningsBalance": { "type": "number" },
+        "bonusBalance": { "type": "number" },
+        "vipTier": { "type": "string" },
+        "isFrozen": { "type": "boolean" },
+        "freezeReason": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "mobileNumber", "depositBalance", "winningsBalance", "bonusBalance"]
+    },
+    "Transaction": {
+      "title": "Transaction",
+      "description": "Deposit, withdrawal, or game transaction record",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "userName": { "type": "string" },
+        "userMobile": { "type": "string" },
+        "type": { "type": "string" },
+        "amount": { "type": "number" },
+        "status": { "type": "string" },
+        "paymentMethod": { "type": "string" },
+        "utrNumber": { "type": "string" },
+        "remarks": { "type": "string" },
+        "timestamp": { "type": "number" }
+      },
+      "required": ["id", "userMobile", "type", "amount", "status"]
+    },
+    "AdminConfig": {
+      "title": "AdminConfig",
+      "description": "Global admin configuration, rigging parameters, and merchant UPI",
+      "type": "object",
+      "properties": {
+        "masterPin": { "type": "string" },
+        "maintenanceMode": { "type": "boolean" },
+        "crashMode": { "type": "string" },
+        "fixedNextCrashValue": { "type": "number" },
+        "merchantUpiId": { "type": "string" },
+        "colorOverride": { "type": "string" },
+        "numberOverride": { "type": "number" },
+        "broadcastMessage": { "type": "string" },
+        "isAviatorEnabled": { "type": "boolean" },
+        "isColorParityEnabled": { "type": "boolean" },
+        "isSpinEnabled": { "type": "boolean" },
+        "isFantasyEnabled": { "type": "boolean" }
+      },
+      "required": ["masterPin", "merchantUpiId", "crashMode"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "Collection of registered player profiles"
+    },
+    "/transactions/{transactionId}": {
+      "schema": { "$ref": "#/entities/Transaction" },
+      "description": "Transactions list for deposits, withdrawals, and game wins"
+    },
+    "/system/adminConfig": {
+      "schema": { "$ref": "#/entities/AdminConfig" },
+      "description": "System-wide admin config and live game controls"
+    }
+  }
+}

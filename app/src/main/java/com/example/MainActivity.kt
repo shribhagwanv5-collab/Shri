@@ -1,0 +1,1015 @@
+package com.example
+
+import android.os.Bundle
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.fragment.app.FragmentActivity
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.data.GameRepository
+import com.example.ui.components.CustomerServiceBotDialog
+import com.example.ui.components.FirstDepositBonusPopup
+import com.example.ui.components.InGameBetHistorySection
+import com.example.ui.components.LocalOpenAllGameHistory
+import com.example.ui.components.TopHeaderBar
+import com.example.ui.screens.*
+import com.example.ui.theme.*
+import com.example.util.BiometricAuthHelper
+import com.example.util.LuxuryImageLoader
+import com.example.util.configureAppCheck
+
+class MainActivity : FragmentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        LuxuryImageLoader.ensureInitialized(applicationContext)
+        configureAppCheck(this, intent)
+        enableEdgeToEdge()
+
+        val repository = GameRepository.getInstance(applicationContext)
+        repository.setMiningOnlyMode(false)
+
+        setContent {
+            val darkThemeKey by repository.darkThemeKey.collectAsState()
+            val themeStyle = DarkThemeStyle.fromKey(darkThemeKey)
+            MyApplicationTheme(darkTheme = true, themeStyle = themeStyle) {
+                MainAppRoot(repository = repository)
+            }
+        }
+    }
+}
+
+@Composable
+fun MainAppRoot(repository: GameRepository) {
+    val currentUser by repository.currentUser.collectAsState()
+    val adminConfig by repository.adminConfig.collectAsState()
+    val biometricAppLockEnabled by repository.biometricAppLockEnabled.collectAsState()
+    val lockContext = LocalContext.current
+
+    var currentScreen by remember { mutableStateOf(AppScreen.HOME) }
+    var showAuthAdminPanel by remember { mutableStateOf(false) }
+    var showSupportDialog by remember { mutableStateOf(false) }
+    var showFirstDepositPopup by remember { mutableStateOf(false) }
+    var hasAutoShownPopupThisSession by remember { mutableStateOf(false) }
+    var prefillDepositAmount by remember { mutableStateOf<Double?>(null) }
+    var isVaultLocked by remember { mutableStateOf(biometricAppLockEnabled && currentUser != null) }
+
+    LaunchedEffect(currentUser?.mobileNumber) {
+        if (currentUser != null && currentScreen == AppScreen.AUTH) {
+            currentScreen = AppScreen.HOME
+        }
+        val mobile = currentUser?.mobileNumber
+        if (currentUser != null && !hasAutoShownPopupThisSession && !mobile.isNullOrBlank()) {
+            hasAutoShownPopupThisSession = true
+            if (!repository.isFirstDepositPopupDismissedToday(mobile)) {
+                showFirstDepositPopup = true
+            }
+        }
+        if (currentUser == null) {
+            hasAutoShownPopupThisSession = false
+            showFirstDepositPopup = false
+            isVaultLocked = false
+        }
+    }
+
+    // Intercept back button to return to Home when on sub-screens
+    BackHandler(enabled = currentScreen != AppScreen.HOME && currentUser != null) {
+        currentScreen = AppScreen.HOME
+    }
+    BackHandler(enabled = showAuthAdminPanel && currentUser == null) {
+        showAuthAdminPanel = false
+    }
+
+    Scaffold(
+        contentWindowInsets = WindowInsets.safeDrawing,
+        topBar = {
+            if (currentUser != null && currentScreen != AppScreen.ADMIN_PANEL) {
+                val context = androidx.compose.ui.platform.LocalContext.current
+                TopHeaderBar(
+                    user = currentUser,
+                    onNavigateToWallet = { currentScreen = AppScreen.WALLET_DEPOSIT },
+                    onNavigateToWithdraw = { currentScreen = AppScreen.WALLET_WITHDRAW },
+                    onNavigateToProfile = { currentScreen = AppScreen.USER_STATS },
+                    onNavigateToHome = { currentScreen = AppScreen.HOME },
+                    onOpenSupport = { showSupportDialog = true },
+                    onRefreshBalance = {
+                        val res = repository.refreshUserBalance()
+                        res.onSuccess { u ->
+                            android.widget.Toast.makeText(
+                                context,
+                                "✅ Account Refreshed! Game ID: ${u.id} | Balance: ₹${String.format("%.2f", u.wallet.totalBalance)}",
+                                android.widget.Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    }
+                )
+            }
+        },
+        bottomBar = {
+            if (currentUser != null && currentScreen != AppScreen.ADMIN_PANEL) {
+                GamerBottomBar(
+                    currentScreen = currentScreen,
+                    onSelect = { currentScreen = it }
+                )
+            }
+        },
+        floatingActionButton = {
+            if (currentUser != null && currentScreen == AppScreen.HOME) {
+                ExtendedFloatingActionButton(
+                    onClick = { showSupportDialog = true },
+                    containerColor = GoldPrimary,
+                    contentColor = DarkBackground,
+                    shape = RoundedCornerShape(24.dp),
+                    icon = { Icon(Icons.Default.SupportAgent, contentDescription = "24x7 AI Support") },
+                    text = { Text("24x7 AI Help 💬", fontWeight = FontWeight.Black, fontSize = 12.sp) },
+                    modifier = Modifier.testTag("floating_ai_support_button")
+                )
+            }
+        },
+        containerColor = MaterialTheme.colorScheme.background
+    ) { paddingValues ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(paddingValues)
+        ) {
+            if (currentUser == null) {
+                if (showAuthAdminPanel) {
+                    LaunchedEffect(Unit) { repository.forceSyncAllUsersFromCloud() }
+                    AdminPanelScreen(
+                        repository = repository,
+                        onExitAdmin = { showAuthAdminPanel = false }
+                    )
+                } else {
+                    // Requirement: Dual Login & Sign Up with 0 starting balance & support bot
+                    AuthScreen(
+                        repository = repository,
+                        onAuthSuccess = {
+                            showAuthAdminPanel = false
+                            currentScreen = AppScreen.HOME
+                        },
+                        onOpenSupport = { showSupportDialog = true },
+                        onOpenAdminPanel = { showAuthAdminPanel = true }
+                    )
+                }
+            } else if (isVaultLocked) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(EmeraldObsidianBg)
+                        .padding(24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = EmeraldVelvetSurface),
+                        shape = RoundedCornerShape(20.dp),
+                        border = BorderStroke(1.5.dp, ChampagneGold),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Icon(Icons.Default.Fingerprint, contentDescription = "Biometric Vault Lock", tint = GoldPrimary, modifier = Modifier.size(56.dp))
+                            Text("VIP BIOMETRIC VAULT LOCK", color = GoldLight, fontWeight = FontWeight.Black, fontSize = 16.sp)
+                            Text(
+                                text = "Verify Face ID or Fingerprint to unlock ${currentUser?.name ?: "your VIP account"}.",
+                                color = TextSecondary,
+                                fontSize = 12.sp,
+                                textAlign = TextAlign.Center
+                            )
+                            Button(
+                                onClick = {
+                                    BiometricAuthHelper.authenticate(
+                                        context = lockContext,
+                                        title = "Unlock 51CLUB Vault",
+                                        subtitle = "Face ID / Fingerprint verification",
+                                        onSuccess = { isVaultLocked = false },
+                                        onError = { msg ->
+                                            android.widget.Toast.makeText(lockContext, msg, android.widget.Toast.LENGTH_SHORT).show()
+                                        }
+                                    )
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(50.dp)
+                                    .testTag("vault_unlock_biometric_btn")
+                            ) {
+                                Text("UNLOCK WITH FACE ID / BIOMETRIC 🔐", color = EmeraldObsidianBg, fontWeight = FontWeight.Black, fontSize = 12.sp)
+                            }
+                            TextButton(
+                                onClick = {
+                                    isVaultLocked = false
+                                    repository.logout()
+                                }
+                            ) {
+                                Text("Switch Account / Login with PIN", color = EmeraldAccent, fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
+            } else {
+                when (currentScreen) {
+                    AppScreen.AUTH -> {
+                        AuthScreen(
+                            repository = repository,
+                            onAuthSuccess = {
+                                currentScreen = AppScreen.HOME
+                            },
+                            onOpenSupport = { showSupportDialog = true },
+                            onOpenAdminPanel = { currentScreen = AppScreen.ADMIN_PANEL }
+                        )
+                    }
+                    AppScreen.HOME -> {
+                        HomeScreen(
+                            user = currentUser,
+                            adminConfig = adminConfig,
+                            repository = repository,
+                            onNavigate = {
+                                if (it == AppScreen.WALLET_DEPOSIT) prefillDepositAmount = null
+                                currentScreen = it
+                            },
+                            onOpenSupport = { showSupportDialog = true },
+                            onOpenFirstDepositPopup = { showFirstDepositPopup = true }
+                        )
+                    }
+                    else -> Unit
+                }
+
+                // Check if user is inside a game screen while Maintenance Mode OR specific game is OFF
+                val isGameScreen = currentScreen !in setOf(
+                    AppScreen.AUTH, AppScreen.HOME, AppScreen.WALLET_DEPOSIT,
+                    AppScreen.WALLET_WITHDRAW, AppScreen.WALLET_HISTORY,
+                    AppScreen.WALLET_DEPOSIT_HISTORY, AppScreen.WALLET_WITHDRAW_HISTORY,
+                    AppScreen.ALL_GAME_HISTORY,
+                    AppScreen.USER_STATS, AppScreen.CHANGE_AVATAR, AppScreen.TOP_UP_COUPONS, AppScreen.SETTINGS, AppScreen.LANGUAGE, AppScreen.VIP_LEVEL, AppScreen.PROMOTION_AGENCY,
+                    AppScreen.ADMIN_PANEL
+                )
+                val isSpecificGameDisabled = when (currentScreen) {
+                    AppScreen.AVIATOR -> !adminConfig.isAviatorEnabled
+                    AppScreen.COLOR_PARITY -> !adminConfig.isColorParityEnabled
+                    AppScreen.SPIN -> !adminConfig.isSpinEnabled
+                    AppScreen.TEEN_PATTI -> !adminConfig.isTeenPattiEnabled
+                    AppScreen.DRAGON_TIGER -> !adminConfig.isDragonTigerEnabled
+                    AppScreen.CAR_RACING -> !adminConfig.isCarRacingEnabled
+                    AppScreen.CRICKET_BETTING -> !adminConfig.isCricketBettingEnabled
+                    AppScreen.BIG_SMALL -> !adminConfig.isBigSmallEnabled
+                    AppScreen.FANTASY -> !adminConfig.isFantasyEnabled
+                    AppScreen.LUDO -> !adminConfig.isLudoEnabled
+                    AppScreen.FRUITS_SLOT -> !adminConfig.isFruitsEnabled
+                    AppScreen.EAGLE_GAME -> !adminConfig.isEagleEnabled
+                    AppScreen.CHICKEN_ROAD -> !adminConfig.isChickenRoadEnabled
+                    AppScreen.MINES_GAME -> !adminConfig.isMinesEnabled
+                    AppScreen.BALLOON_GAME -> !adminConfig.isBalloonEnabled
+                    AppScreen.FORTUNE_CATCH -> !adminConfig.isFortuneCatchEnabled
+                    AppScreen.ROLLX_SPIN -> !adminConfig.isRollxSpinEnabled
+                    AppScreen.MULTI_HOT_5 -> !adminConfig.isMultiHot5Enabled
+                    AppScreen.MINE_ISLAND -> !adminConfig.isMineIslandEnabled
+                    AppScreen.LIVE_CASINO -> !adminConfig.isLiveCasinoEnabled
+                    AppScreen.HOT_CRICKET -> !adminConfig.isHotCricketEnabled
+                    AppScreen.TRAINX -> !adminConfig.isTrainXEnabled
+                    AppScreen.TORNADO_ROULETTE -> !adminConfig.isTornadoRouletteEnabled
+                    AppScreen.CARX -> !adminConfig.isCarXEnabled
+                    AppScreen.BICHO -> !adminConfig.isBichoEnabled
+                    AppScreen.ROLLX_SMARTSOFT -> !adminConfig.isRollxSmartEnabled
+                    AppScreen.TRIPLE_CHANCE -> !adminConfig.isTripleChanceEnabled
+                    AppScreen.MINI_ROULETTE -> !adminConfig.isMiniRouletteEnabled
+                    AppScreen.FISH_PRAWN_CRAB -> !adminConfig.isFishPrawnCrabEnabled
+                    AppScreen.POKER_ROULETTE -> !adminConfig.isPokerRouletteEnabled
+                    AppScreen.ROYAL_RUMMY -> !adminConfig.isRoyalRummyEnabled
+                    AppScreen.POOL_CHAMPS -> !adminConfig.isPoolChampsEnabled
+                    AppScreen.SNAKES_NUMBERS -> !adminConfig.isSnakesNumbersEnabled
+                    AppScreen.BINGO_SKILL -> !adminConfig.isBingoSkillEnabled
+                    AppScreen.CARROM -> !adminConfig.isCarromEnabled
+                    AppScreen.FRUIT_DART -> !adminConfig.isFruitDartEnabled
+                    AppScreen.SPEED_CHESS -> !adminConfig.isSpeedChessEnabled
+                    AppScreen.FRUIT_CHOP -> !adminConfig.isFruitChopEnabled
+                    AppScreen.BLOCK_PUZZLE -> !adminConfig.isBlockPuzzleEnabled
+                    AppScreen.SURFER_SHARK -> !adminConfig.isSurferSharkEnabled
+                    AppScreen.DRAGONGEMS_CLASH -> !adminConfig.isDragonGemsEnabled
+                    AppScreen.VORTEX -> !adminConfig.isVortexEnabled
+                    AppScreen.K3_LOTTERY -> !adminConfig.isK3Enabled
+                    AppScreen.FIVE_D_LOTTERY -> !adminConfig.is5DEnabled
+                    AppScreen.TRX_WIN -> !adminConfig.isTrxWinEnabled
+                    AppScreen.MOTO_RACING -> !adminConfig.isMotoRacingEnabled
+                    else -> false
+                }
+
+                val fixedViewportGames = setOf(
+                    AppScreen.BALLOON_GAME,
+                    AppScreen.CHICKEN_ROAD,
+                    AppScreen.CRICKET_BETTING,
+                    AppScreen.DRAGON_TIGER,
+                    AppScreen.EAGLE_GAME,
+                    AppScreen.SPIN,
+                    AppScreen.TEEN_PATTI
+                )
+
+                if (isGameScreen && (adminConfig.maintenanceMode || isSpecificGameDisabled)) {
+                    MaintenanceGameLockView(
+                        message = if (adminConfig.maintenanceMode) adminConfig.maintenanceMessage else "${currentScreen.title} is currently under maintenance by Admin.",
+                        onBackHome = { currentScreen = AppScreen.HOME }
+                    )
+                } else CompositionLocalProvider(
+                    LocalOpenAllGameHistory provides { currentScreen = AppScreen.ALL_GAME_HISTORY }
+                ) {
+                    val renderCurrentScreen: @Composable () -> Unit = {
+                        when (currentScreen) {
+                    AppScreen.AUTH, AppScreen.HOME -> {}
+                    AppScreen.AVIATOR -> {
+                        AviatorScreen(
+                            repository = repository,
+                            onBack = { currentScreen = AppScreen.HOME },
+                            onNavigateToWallet = { currentScreen = AppScreen.WALLET_DEPOSIT }
+                        )
+                    }
+                    AppScreen.COLOR_PARITY -> {
+                        ColorPredictionScreen(
+                            repository = repository,
+                            onBack = { currentScreen = AppScreen.HOME },
+                            onNavigateToWallet = { currentScreen = AppScreen.WALLET_DEPOSIT }
+                        )
+                    }
+                    AppScreen.SPIN -> {
+                        SpinScreen(
+                            repository = repository,
+                            onBack = { currentScreen = AppScreen.HOME },
+                            onNavigateToWallet = { currentScreen = AppScreen.WALLET_DEPOSIT }
+                        )
+                    }
+                    AppScreen.TEEN_PATTI -> {
+                        TeenPattiScreen(
+                            repository = repository,
+                            onBack = { currentScreen = AppScreen.HOME },
+                            onNavigateToWallet = { currentScreen = AppScreen.WALLET_DEPOSIT },
+                            onNavigateToWithdraw = { currentScreen = AppScreen.WALLET_WITHDRAW }
+                        )
+                    }
+                    AppScreen.DRAGON_TIGER -> {
+                        DragonTigerScreen(
+                            repository = repository,
+                            onBack = { currentScreen = AppScreen.HOME },
+                            onNavigateToWallet = { currentScreen = AppScreen.WALLET_DEPOSIT }
+                        )
+                    }
+                    AppScreen.CAR_RACING -> {
+                        CarRacingScreen(
+                            repository = repository,
+                            onBack = { currentScreen = AppScreen.HOME },
+                            onNavigateToWallet = { currentScreen = AppScreen.WALLET_DEPOSIT }
+                        )
+                    }
+                    AppScreen.CRICKET_BETTING -> {
+                        CricketBettingScreen(
+                            repository = repository,
+                            onBack = { currentScreen = AppScreen.HOME },
+                            onNavigateToWallet = { currentScreen = AppScreen.WALLET_DEPOSIT }
+                        )
+                    }
+                    AppScreen.BIG_SMALL -> {
+                        BigSmallScreen(
+                            repository = repository,
+                            onBack = { currentScreen = AppScreen.HOME },
+                            onNavigateToWallet = { currentScreen = AppScreen.WALLET_DEPOSIT }
+                        )
+                    }
+                    AppScreen.FANTASY -> {
+                        FantasyScreen(
+                            repository = repository,
+                            onBack = { currentScreen = AppScreen.HOME },
+                            onNavigateToWallet = { currentScreen = AppScreen.WALLET_DEPOSIT }
+                        )
+                    }
+                    AppScreen.LUDO -> {
+                        LudoScreen(
+                            repository = repository,
+                            onBack = { currentScreen = AppScreen.HOME },
+                            onNavigateToWallet = { currentScreen = AppScreen.WALLET_DEPOSIT }
+                        )
+                    }
+                    AppScreen.FRUITS_SLOT -> {
+                        FruitsSlotScreen(
+                            repository = repository,
+                            onBack = { currentScreen = AppScreen.HOME },
+                            onNavigateToWallet = { currentScreen = AppScreen.WALLET_DEPOSIT }
+                        )
+                    }
+                    AppScreen.EAGLE_GAME -> {
+                        GoldenEagleScreen(
+                            repository = repository,
+                            onBack = { currentScreen = AppScreen.HOME },
+                            onNavigateToWallet = { currentScreen = AppScreen.WALLET_DEPOSIT }
+                        )
+                    }
+                    AppScreen.CHICKEN_ROAD -> {
+                        ChickenRoadScreen(
+                            repository = repository,
+                            onBack = { currentScreen = AppScreen.HOME },
+                            onNavigateToWallet = { currentScreen = AppScreen.WALLET_DEPOSIT }
+                        )
+                    }
+                    AppScreen.MINES_GAME -> {
+                        MinesGameScreen(
+                            repository = repository,
+                            onBack = { currentScreen = AppScreen.HOME },
+                            onNavigateToWallet = { currentScreen = AppScreen.WALLET_DEPOSIT }
+                        )
+                    }
+                    AppScreen.BALLOON_GAME -> {
+                        BalloonGameScreen(
+                            repository = repository,
+                            onBack = { currentScreen = AppScreen.HOME },
+                            onNavigateToWallet = { currentScreen = AppScreen.WALLET_DEPOSIT }
+                        )
+                    }
+                    AppScreen.FORTUNE_CATCH -> {
+                        FortuneCatchScreen(
+                            repository = repository,
+                            onBack = { currentScreen = AppScreen.HOME },
+                            onNavigateToWallet = { currentScreen = AppScreen.WALLET_DEPOSIT }
+                        )
+                    }
+                    AppScreen.ROLLX_SPIN -> {
+                        RollxSpinScreen(
+                            repository = repository,
+                            onBack = { currentScreen = AppScreen.HOME },
+                            onNavigateToWallet = { currentScreen = AppScreen.WALLET_DEPOSIT }
+                        )
+                    }
+                    AppScreen.MULTI_HOT_5 -> {
+                        MultiHot5Screen(
+                            repository = repository,
+                            onBack = { currentScreen = AppScreen.HOME },
+                            onNavigateToWallet = { currentScreen = AppScreen.WALLET_DEPOSIT }
+                        )
+                    }
+                    AppScreen.MINE_ISLAND -> {
+                        MineIslandScreen(
+                            repository = repository,
+                            onBack = { currentScreen = AppScreen.HOME },
+                            onNavigateToWallet = { currentScreen = AppScreen.WALLET_DEPOSIT }
+                        )
+                    }
+                    AppScreen.WALLET_DEPOSIT -> {
+                        WalletGatewayScreen(
+                            repository = repository,
+                            initialTab = WalletTab.DEPOSIT,
+                            initialDepositAmount = prefillDepositAmount,
+                            onBack = { currentScreen = AppScreen.HOME },
+                            onOpenSupport = { showSupportDialog = true },
+                            onOpenAllGameHistory = { currentScreen = AppScreen.ALL_GAME_HISTORY }
+                        )
+                    }
+                    AppScreen.WALLET_WITHDRAW -> {
+                        WalletGatewayScreen(
+                            repository = repository,
+                            initialTab = WalletTab.WITHDRAW,
+                            onBack = { currentScreen = AppScreen.HOME },
+                            onOpenSupport = { showSupportDialog = true },
+                            onOpenAllGameHistory = { currentScreen = AppScreen.ALL_GAME_HISTORY }
+                        )
+                    }
+                    AppScreen.WALLET_HISTORY -> {
+                        WalletGatewayScreen(
+                            repository = repository,
+                            initialTab = WalletTab.PASSBOOK,
+                            initialPassbookFilter = "DEP_WITHDRAW",
+                            onBack = { currentScreen = AppScreen.HOME },
+                            onOpenSupport = { showSupportDialog = true },
+                            onOpenAllGameHistory = { currentScreen = AppScreen.ALL_GAME_HISTORY }
+                        )
+                    }
+                    AppScreen.WALLET_DEPOSIT_HISTORY -> {
+                        WalletGatewayScreen(
+                            repository = repository,
+                            initialTab = WalletTab.PASSBOOK,
+                            initialPassbookFilter = "DEPOSIT",
+                            onBack = { currentScreen = AppScreen.USER_STATS },
+                            onOpenSupport = { showSupportDialog = true },
+                            onOpenAllGameHistory = { currentScreen = AppScreen.ALL_GAME_HISTORY }
+                        )
+                    }
+                    AppScreen.WALLET_WITHDRAW_HISTORY -> {
+                        WalletGatewayScreen(
+                            repository = repository,
+                            initialTab = WalletTab.PASSBOOK,
+                            initialPassbookFilter = "WITHDRAWAL",
+                            onBack = { currentScreen = AppScreen.USER_STATS },
+                            onOpenSupport = { showSupportDialog = true },
+                            onOpenAllGameHistory = { currentScreen = AppScreen.ALL_GAME_HISTORY }
+                        )
+                    }
+                    AppScreen.ALL_GAME_HISTORY -> {
+                        AllGameHistoryScreen(
+                            repository = repository,
+                            onBack = { currentScreen = AppScreen.HOME }
+                        )
+                    }
+                    AppScreen.USER_STATS -> {
+                        UserStatsScreen(
+                            user = currentUser,
+                            repository = repository,
+                            onBack = { currentScreen = AppScreen.HOME },
+                            onLogout = {
+                                repository.logout()
+                                currentScreen = AppScreen.AUTH
+                            },
+                            onOpenSupport = { showSupportDialog = true },
+                            onNavigate = { currentScreen = it },
+                            onOpenFirstDepositPopup = { showFirstDepositPopup = true }
+                        )
+                    }
+                    AppScreen.CHANGE_AVATAR -> {
+                        ChangeAvatarScreen(
+                            user = currentUser,
+                            repository = repository,
+                            onBack = { currentScreen = AppScreen.USER_STATS }
+                        )
+                    }
+                    AppScreen.SETTINGS -> {
+                        SettingsScreen(
+                            repository = repository,
+                            onBack = { currentScreen = AppScreen.USER_STATS },
+                            onOpenSupport = { showSupportDialog = true },
+                            onOpenLanguage = { currentScreen = AppScreen.LANGUAGE },
+                            onOpenAdminPanel = { currentScreen = AppScreen.ADMIN_PANEL }
+                        )
+                    }
+                    AppScreen.LANGUAGE -> {
+                        LanguageScreen(
+                            repository = repository,
+                            onBack = { currentScreen = AppScreen.USER_STATS }
+                        )
+                    }
+                    AppScreen.VIP_LEVEL -> {
+                        VipLevelScreen(
+                            user = currentUser,
+                            repository = repository,
+                            onBack = { currentScreen = AppScreen.USER_STATS }
+                        )
+                    }
+                    AppScreen.PROMOTION_AGENCY -> {
+                        PromotionAgencyScreen(
+                            user = currentUser,
+                            repository = repository,
+                            onBack = { currentScreen = AppScreen.USER_STATS }
+                        )
+                    }
+                    AppScreen.LIVE_CASINO -> {
+                        LiveCasinoScreen(
+                            repository = repository,
+                            onBack = { currentScreen = AppScreen.HOME },
+                            onNavigateToWallet = { currentScreen = AppScreen.WALLET_DEPOSIT }
+                        )
+                    }
+                    AppScreen.HOT_CRICKET -> {
+                        HotCricketScreen(
+                            repository = repository,
+                            onBack = { currentScreen = AppScreen.HOME },
+                            onNavigateToWallet = { currentScreen = AppScreen.WALLET_DEPOSIT }
+                        )
+                    }
+                    AppScreen.TRAINX -> {
+                        TrainXScreen(
+                            repository = repository,
+                            onBack = { currentScreen = AppScreen.HOME },
+                            onNavigateToWallet = { currentScreen = AppScreen.WALLET_DEPOSIT }
+                        )
+                    }
+                    AppScreen.TORNADO_ROULETTE -> {
+                        TornadoRouletteScreen(
+                            repository = repository,
+                            onBack = { currentScreen = AppScreen.HOME },
+                            onNavigateToWallet = { currentScreen = AppScreen.WALLET_DEPOSIT }
+                        )
+                    }
+                    AppScreen.CARX -> {
+                        CarXScreen(
+                            repository = repository,
+                            onBack = { currentScreen = AppScreen.HOME },
+                            onNavigateToWallet = { currentScreen = AppScreen.WALLET_DEPOSIT }
+                        )
+                    }
+                    AppScreen.BICHO -> {
+                        BichoScreen(
+                            repository = repository,
+                            onBack = { currentScreen = AppScreen.HOME },
+                            onNavigateToWallet = { currentScreen = AppScreen.WALLET_DEPOSIT }
+                        )
+                    }
+                    AppScreen.ROLLX_SMARTSOFT -> {
+                        RollxSmartScreen(
+                            repository = repository,
+                            onBack = { currentScreen = AppScreen.HOME },
+                            onNavigateToWallet = { currentScreen = AppScreen.WALLET_DEPOSIT }
+                        )
+                    }
+                    AppScreen.TRIPLE_CHANCE -> {
+                        TripleChanceScreen(
+                            repository = repository,
+                            onBack = { currentScreen = AppScreen.HOME },
+                            onNavigateToWallet = { currentScreen = AppScreen.WALLET_DEPOSIT }
+                        )
+                    }
+                    AppScreen.MINI_ROULETTE -> {
+                        MiniRouletteScreen(
+                            repository = repository,
+                            onBack = { currentScreen = AppScreen.HOME },
+                            onNavigateToWallet = { currentScreen = AppScreen.WALLET_DEPOSIT }
+                        )
+                    }
+                    AppScreen.FISH_PRAWN_CRAB -> {
+                        FishPrawnCrabScreen(
+                            repository = repository,
+                            onBack = { currentScreen = AppScreen.HOME },
+                            onNavigateToWallet = { currentScreen = AppScreen.WALLET_DEPOSIT }
+                        )
+                    }
+                    AppScreen.POKER_ROULETTE -> {
+                        PokerRouletteScreen(
+                            repository = repository,
+                            onBack = { currentScreen = AppScreen.HOME },
+                            onNavigateToWallet = { currentScreen = AppScreen.WALLET_DEPOSIT }
+                        )
+                    }
+                    AppScreen.ROYAL_RUMMY -> {
+                        RoyalRummyScreen(
+                            repository = repository,
+                            onBack = { currentScreen = AppScreen.HOME },
+                            onNavigateToWallet = { currentScreen = AppScreen.WALLET_DEPOSIT }
+                        )
+                    }
+                    AppScreen.POOL_CHAMPS -> {
+                        PoolChampsScreen(
+                            repository = repository,
+                            onBack = { currentScreen = AppScreen.HOME },
+                            onNavigateToWallet = { currentScreen = AppScreen.WALLET_DEPOSIT }
+                        )
+                    }
+                    AppScreen.SNAKES_NUMBERS -> {
+                        SnakesNumbersScreen(
+                            repository = repository,
+                            onBack = { currentScreen = AppScreen.HOME },
+                            onNavigateToWallet = { currentScreen = AppScreen.WALLET_DEPOSIT }
+                        )
+                    }
+                    AppScreen.BINGO_SKILL -> {
+                        BingoSkillScreen(
+                            repository = repository,
+                            onBack = { currentScreen = AppScreen.HOME },
+                            onNavigateToWallet = { currentScreen = AppScreen.WALLET_DEPOSIT }
+                        )
+                    }
+                    AppScreen.CARROM -> {
+                        CarromScreen(
+                            repository = repository,
+                            onBack = { currentScreen = AppScreen.HOME },
+                            onNavigateToWallet = { currentScreen = AppScreen.WALLET_DEPOSIT }
+                        )
+                    }
+                    AppScreen.FRUIT_DART -> {
+                        FruitDartScreen(
+                            repository = repository,
+                            onBack = { currentScreen = AppScreen.HOME },
+                            onNavigateToWallet = { currentScreen = AppScreen.WALLET_DEPOSIT }
+                        )
+                    }
+                    AppScreen.SPEED_CHESS -> {
+                        SpeedChessScreen(
+                            repository = repository,
+                            onBack = { currentScreen = AppScreen.HOME },
+                            onNavigateToWallet = { currentScreen = AppScreen.WALLET_DEPOSIT }
+                        )
+                    }
+                    AppScreen.FRUIT_CHOP -> {
+                        FruitChopScreen(
+                            repository = repository,
+                            onBack = { currentScreen = AppScreen.HOME },
+                            onNavigateToWallet = { currentScreen = AppScreen.WALLET_DEPOSIT }
+                        )
+                    }
+                    AppScreen.BLOCK_PUZZLE -> {
+                        BlockPuzzleScreen(
+                            repository = repository,
+                            onBack = { currentScreen = AppScreen.HOME },
+                            onNavigateToWallet = { currentScreen = AppScreen.WALLET_DEPOSIT }
+                        )
+                    }
+                    AppScreen.SURFER_SHARK -> {
+                        SurferSharkScreen(
+                            repository = repository,
+                            onBack = { currentScreen = AppScreen.HOME },
+                            onNavigateToWallet = { currentScreen = AppScreen.WALLET_DEPOSIT }
+                        )
+                    }
+                    AppScreen.TOP_UP_COUPONS -> {
+                        MyTopUpCouponsScreen(
+                            repository = repository,
+                            onBack = { currentScreen = AppScreen.USER_STATS },
+                            onUseCouponForDeposit = { currentScreen = AppScreen.WALLET_DEPOSIT },
+                            onOpenSupport = { showSupportDialog = true }
+                        )
+                    }
+                    AppScreen.DRAGONGEMS_CLASH -> {
+                        DragonGemsClashScreen(
+                            repository = repository,
+                            onBack = { currentScreen = AppScreen.HOME },
+                            onNavigateToWallet = { currentScreen = AppScreen.WALLET_DEPOSIT }
+                        )
+                    }
+                    AppScreen.VORTEX -> {
+                        VortexCrashScreen(
+                            repository = repository,
+                            onBack = { currentScreen = AppScreen.HOME },
+                            onNavigateToWallet = { currentScreen = AppScreen.WALLET_DEPOSIT }
+                        )
+                    }
+                    AppScreen.K3_LOTTERY -> {
+                        K3LotteryScreen(
+                            repository = repository,
+                            onBack = { currentScreen = AppScreen.HOME },
+                            onNavigateToWallet = { currentScreen = AppScreen.WALLET_DEPOSIT }
+                        )
+                    }
+                    AppScreen.FIVE_D_LOTTERY -> {
+                        FiveDLotteryScreen(
+                            repository = repository,
+                            onBack = { currentScreen = AppScreen.HOME },
+                            onNavigateToWallet = { currentScreen = AppScreen.WALLET_DEPOSIT }
+                        )
+                    }
+                    AppScreen.TRX_WIN -> {
+                        TrxWinScreen(
+                            repository = repository,
+                            onBack = { currentScreen = AppScreen.HOME },
+                            onNavigateToWallet = { currentScreen = AppScreen.WALLET_DEPOSIT }
+                        )
+                    }
+                    AppScreen.MOTO_RACING -> {
+                        MotoRacingScreen(
+                            repository = repository,
+                            onBack = { currentScreen = AppScreen.HOME },
+                            onNavigateToWallet = { currentScreen = AppScreen.WALLET_DEPOSIT }
+                        )
+                    }
+                    AppScreen.ADMIN_PANEL -> {
+                        LaunchedEffect(Unit) { repository.forceSyncAllUsersFromCloud() }
+                        AdminPanelScreen(
+                            repository = repository,
+                            onExitAdmin = { currentScreen = AppScreen.HOME }
+                        )
+                    }
+                    else -> {
+                        currentScreen = AppScreen.HOME
+                    }
+                        }
+                    }
+
+                    if (currentScreen in fixedViewportGames) {
+                        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                            val viewportHeight = maxHeight
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .verticalScroll(rememberScrollState())
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(viewportHeight)
+                                ) {
+                                    renderCurrentScreen()
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 12.dp)
+                                ) {
+                                    InGameBetHistorySection(
+                                        screen = currentScreen,
+                                        repository = repository,
+                                        onOpenAllGameHistory = { currentScreen = AppScreen.ALL_GAME_HISTORY }
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        renderCurrentScreen()
+                    }
+                }
+            }
+        }
+
+        // Extra First Deposit Bonus Popup
+        if (showFirstDepositPopup && currentUser != null) {
+            FirstDepositBonusPopup(
+                user = currentUser,
+                repository = repository,
+                onDismiss = { showFirstDepositPopup = false },
+                onSelectDepositAmount = { amount ->
+                    prefillDepositAmount = amount
+                    showFirstDepositPopup = false
+                    currentScreen = AppScreen.WALLET_DEPOSIT
+                },
+                onOpenActivity = {
+                    showFirstDepositPopup = false
+                    currentScreen = AppScreen.VIP_LEVEL
+                }
+            )
+        }
+
+        // 24x7 Customer Service Bot Dialog
+        if (showSupportDialog) {
+            CustomerServiceBotDialog(
+                repository = repository,
+                onDismiss = { showSupportDialog = false }
+            )
+        }
+    }
+}
+
+@Composable
+fun GamerBottomBar(
+    currentScreen: AppScreen,
+    onSelect: (AppScreen) -> Unit
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(LuxuryBrushes.bottomBarTopHairline)
+        )
+        NavigationBar(
+            containerColor = DarkBackground,
+            contentColor = GoldPrimary,
+            tonalElevation = 10.dp
+        ) {
+            NavigationBarItem(
+                selected = currentScreen == AppScreen.HOME,
+                onClick = { onSelect(AppScreen.HOME) },
+                icon = { Icon(Icons.Default.Home, contentDescription = "Home") },
+                label = { Text("Lobby", fontSize = 10.sp, fontWeight = FontWeight.Bold) },
+                colors = NavigationBarItemDefaults.colors(
+                    selectedIconColor = DarkBackground,
+                    selectedTextColor = GoldCream,
+                    indicatorColor = GoldPrimary,
+                    unselectedIconColor = TextSecondary,
+                    unselectedTextColor = TextSecondary
+                ),
+                modifier = Modifier.testTag("nav_lobby")
+            )
+
+            NavigationBarItem(
+                selected = currentScreen == AppScreen.AVIATOR,
+                onClick = { onSelect(AppScreen.AVIATOR) },
+                icon = { Icon(Icons.Default.FlightTakeoff, contentDescription = "Aviator") },
+                label = { Text("Aviator", fontSize = 10.sp, fontWeight = FontWeight.Bold) },
+                colors = NavigationBarItemDefaults.colors(
+                    selectedIconColor = DarkBackground,
+                    selectedTextColor = GoldCream,
+                    indicatorColor = GoldPrimary,
+                    unselectedIconColor = TextSecondary,
+                    unselectedTextColor = TextSecondary
+                ),
+                modifier = Modifier.testTag("nav_aviator")
+            )
+
+            NavigationBarItem(
+                selected = currentScreen == AppScreen.COLOR_PARITY,
+                onClick = { onSelect(AppScreen.COLOR_PARITY) },
+                icon = { Icon(Icons.Default.ColorLens, contentDescription = "Parity") },
+                label = { Text("Parity", fontSize = 10.sp, fontWeight = FontWeight.Bold) },
+                colors = NavigationBarItemDefaults.colors(
+                    selectedIconColor = DarkBackground,
+                    selectedTextColor = GoldCream,
+                    indicatorColor = GoldPrimary,
+                    unselectedIconColor = TextSecondary,
+                    unselectedTextColor = TextSecondary
+                ),
+                modifier = Modifier.testTag("nav_parity")
+            )
+
+            NavigationBarItem(
+                selected = currentScreen == AppScreen.WALLET_DEPOSIT || currentScreen == AppScreen.WALLET_WITHDRAW || currentScreen == AppScreen.WALLET_HISTORY,
+                onClick = { onSelect(AppScreen.WALLET_DEPOSIT) },
+                icon = { Icon(Icons.Default.AccountBalanceWallet, contentDescription = "Wallet") },
+                label = { Text("Wallet", fontSize = 10.sp, fontWeight = FontWeight.Bold) },
+                colors = NavigationBarItemDefaults.colors(
+                    selectedIconColor = DarkBackground,
+                    selectedTextColor = GoldCream,
+                    indicatorColor = GoldPrimary,
+                    unselectedIconColor = TextSecondary,
+                    unselectedTextColor = TextSecondary
+                ),
+                modifier = Modifier.testTag("nav_wallet")
+            )
+
+            NavigationBarItem(
+                selected = currentScreen in setOf(AppScreen.USER_STATS, AppScreen.CHANGE_AVATAR, AppScreen.TOP_UP_COUPONS, AppScreen.SETTINGS, AppScreen.LANGUAGE, AppScreen.VIP_LEVEL),
+                onClick = { onSelect(AppScreen.USER_STATS) },
+                icon = { Icon(Icons.Default.Person, contentDescription = "Profile") },
+                label = { Text("Account", fontSize = 10.sp, fontWeight = FontWeight.Bold) },
+                colors = NavigationBarItemDefaults.colors(
+                    selectedIconColor = DarkBackground,
+                    selectedTextColor = GoldCream,
+                    indicatorColor = GoldPrimary,
+                    unselectedIconColor = TextSecondary,
+                    unselectedTextColor = TextSecondary
+                ),
+                modifier = Modifier.testTag("nav_profile")
+            )
+        }
+    }
+}
+
+@Composable
+fun MaintenanceGameLockView(
+    message: String,
+    onBackHome: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(DarkBackground)
+            .padding(24.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Card(
+            colors = CardDefaults.cardColors(containerColor = DarkSurface),
+            shape = RoundedCornerShape(20.dp),
+            border = CardDefaults.outlinedCardBorder().copy(
+                brush = Brush.verticalGradient(listOf(NeonRed, DarkBorder))
+            ),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(72.dp)
+                        .clip(CircleShape)
+                        .background(NeonRed.copy(alpha = 0.2f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Build,
+                        contentDescription = "Under Maintenance",
+                        tint = NeonRed,
+                        modifier = Modifier.size(38.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.height(16.dp))
+                Text(
+                    text = "⚠️ GAME UNDER MAINTENANCE",
+                    color = NeonRed,
+                    fontWeight = FontWeight.Black,
+                    fontSize = 18.sp,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = message.ifBlank { "This game is temporarily paused by Admin for maintenance." },
+                    color = TextPrimary,
+                    fontSize = 14.sp,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(modifier = Modifier.height(20.dp))
+                Button(
+                    onClick = onBackHome,
+                    colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth().height(48.dp)
+                ) {
+                    Text("BACK TO LOBBY (लॉबी में जाएं)", color = DarkBackground, fontWeight = FontWeight.Black)
+                }
+            }
+        }
+    }
+}

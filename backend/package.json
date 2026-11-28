@@ -1,0 +1,13 @@
+{
+  "name": "ganesh-games-otp-proxy",
+  "version": "1.0.0",
+  "description": "Secure backend proxy for Real WhatsApp OTP, Real Gmail OTP, and Deposit/Withdrawal Gmail Alerts (keeps all API keys off Android APKs).",
+  "main": "otp-proxy-server.js",
+  "scripts": {
+    "start": "node otp-proxy-server.js"
+  },
+  "dependencies": {
+    "express": "^4.19.2",
+    "nodemailer": "^6.9.14"
+  }
+}

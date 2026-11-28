@@ -1,0 +1,10698 @@
+package com.example.data
+
+import android.content.Context
+import android.content.SharedPreferences
+import android.util.Log
+import com.example.R
+import com.example.model.*
+import com.example.util.CasinoSoundEffects
+import com.example.util.GmailAlertSender
+import com.example.util.ProvablyFairEngine
+import com.example.util.ProvablyFairRoundProof
+import com.example.util.SecureOtpProxyClient
+import com.example.util.WhatsAppOtpSender
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.ListenerRegistration
+import com.google.firebase.firestore.SetOptions
+import com.google.firebase.firestore.Source
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.Locale
+import kotlin.random.Random
+
+private val FAKE_AVIATOR_USER_POOL = listOf(
+    "usr_98**41", "karan_vip_7", "amit_luck_99", "rohit_flyer_23", "lucky_gamer_88",
+    "vicky_king_44", "sachin_pro_10", "sunil_cricket_9", "rahul_delhi_5", "akash_fast_2",
+    "neha_queen_77", "priya_pilot_3", "deepak_boss_61", "manoj_hero_19", "ajay_win_82",
+    "suraj_star_33", "anil_bet_55", "raj_gamer_91", "arun_kumar_80", "vikas_yadav_42",
+    "pawan_sharma_18", "dinesh_patel_66", "mukesh_singh_29", "santosh_red_73", "mahesh_gold_15",
+    "jitendra_70", "suresh_89", "angpt_investor_4", "shyam_jet_22", "harish_90",
+    "alok_verma_37", "kamal_jet_64", "pramod_win_53", "roshan_47", "sonu_monu_81",
+    "gourav_14", "ashok_raj_95", "vinod_38", "tarun_76", "nitin_92",
+    "usr_97**12", "usr_91**88", "usr_88**50", "usr_96**33", "usr_70**19",
+    "kabir_king_11", "bobby_fly_28", "dev_aviator_01", "manish_win_66", "chandan_85",
+    "arav_speed_99", "vivek_jet_77", "abhishek_up_55", "omkar_pilot_12", "satish_star_91"
+)
+
+class GameRepository private constructor(private val context: Context) {
+
+    private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+    private val prefs: SharedPreferences =
+        context.getSharedPreferences("ganesh_games_pref", Context.MODE_PRIVATE)
+
+    // Firestore instance for cross-device cloud sync
+    private val firestore: FirebaseFirestore? by lazy {
+        try {
+            if (com.google.firebase.FirebaseApp.getApps(context).isEmpty()) {
+                com.google.firebase.FirebaseApp.initializeApp(context)
+            }
+            val app = com.google.firebase.FirebaseApp.getInstance()
+            val dbId = try { context.getString(R.string.firestore_database_id) } catch (_: Exception) { "" }
+            if (dbId.isNotBlank() && dbId != "(default)") {
+                try {
+                    FirebaseFirestore.getInstance(app, dbId)
+                } catch (e: Exception) {
+                    Log.w("GameRepo", "Named firestore instance failed, falling back to default: ${e.message}")
+                    FirebaseFirestore.getInstance(app)
+                }
+            } else {
+                FirebaseFirestore.getInstance(app)
+            }
+        } catch (e: Exception) {
+            Log.e("GameRepo", "Firestore init error: ${e.message}")
+            try {
+                FirebaseFirestore.getInstance()
+            } catch (e2: Exception) {
+                Log.e("GameRepo", "Default firestore fallback error: ${e2.message}")
+                null
+            }
+        }
+    }
+
+    private val _isCloudConnected = MutableStateFlow(false)
+    val isCloudConnected: StateFlow<Boolean> = _isCloudConnected.asStateFlow()
+
+    private val _cloudSyncError = MutableStateFlow<String?>(null)
+    val cloudSyncError: StateFlow<String?> = _cloudSyncError.asStateFlow()
+
+    private val _lastUsersSyncEpochMs = MutableStateFlow(0L)
+    val lastUsersSyncEpochMs: StateFlow<Long> = _lastUsersSyncEpochMs.asStateFlow()
+
+    private var userDocListener: ListenerRegistration? = null
+    private var allUsersListener: ListenerRegistration? = null
+    private var transactionsListener: ListenerRegistration? = null
+    private var adminConfigListener: ListenerRegistration? = null
+    private var supportChatListener: ListenerRegistration? = null
+    private var aviatorBetsListener: ListenerRegistration? = null
+    private var aviatorStateListener: ListenerRegistration? = null
+    private var localLastObservedForceCrashTime: Long = 0L
+    private var localLastObservedForceHighTime: Long = 0L
+    @Volatile
+    private var hasProcessedInitialAdminSnapshot: Boolean = false
+    @Volatile
+    private var lastLocalAdminWriteAtMs: Long = 0L
+    @Volatile
+    private var isAdminMonitorOnly: Boolean = false
+    @Volatile
+    private var isOnAviatorScreen: Boolean = false
+    @Volatile
+    private var remoteLeaderDeviceId: String = ""
+    @Volatile
+    private var remoteLeaderUpdatedAtMs: Long = 0L
+    @Volatile
+    private var remoteLeaderHasBet: Boolean = false
+    @Volatile
+    private var remoteLeaderOnAviator: Boolean = false
+    @Volatile
+    private var lastObservedRemoteMult: Double = 1.00
+
+    private val myDeviceId: String by lazy {
+        prefs.getString("unique_device_id", null)
+            ?: "DEV_${System.currentTimeMillis()}_${(1000..9999).random()}".also {
+                prefs.edit().putString("unique_device_id", it).apply()
+            }
+    }
+
+    fun setAdminMonitorMode(enabled: Boolean) {
+        isAdminMonitorOnly = enabled
+        if (enabled) {
+            userDocListener?.remove()
+            userDocListener = null
+        }
+    }
+
+    private val _isMiningOnlyMode = MutableStateFlow(false)
+    val isMiningOnlyMode: StateFlow<Boolean> = _isMiningOnlyMode.asStateFlow()
+
+    fun setMiningOnlyMode(enabled: Boolean) {
+        _isMiningOnlyMode.value = enabled
+    }
+
+    fun setPlayerOnAviatorScreen(active: Boolean) {
+        isOnAviatorScreen = active
+    }
+
+    fun setDarkThemeStyle(themeKey: String) {
+        _darkThemeKey.value = themeKey
+        prefs.edit().putString("app_dark_theme_key", themeKey).apply()
+    }
+
+    fun setAppLanguage(languageCode: String) {
+        val normalized = if (languageCode == "hi") "hi" else "en"
+        _appLanguage.value = normalized
+        prefs.edit().putString("app_language", normalized).apply()
+    }
+
+    // Support Chat Messages (User to Bot & Admin, and Admin replies)
+    private val _supportMessages = MutableStateFlow<List<SupportChatMessage>>(emptyList())
+    val supportMessages: StateFlow<List<SupportChatMessage>> = _supportMessages.asStateFlow()
+
+    // Current logged-in user
+    private val _currentUser = MutableStateFlow<User?>(null)
+    val currentUser: StateFlow<User?> = _currentUser.asStateFlow()
+
+    // All registered users (managed by Admin)
+    private val _allUsers = MutableStateFlow<List<User>>(emptyList())
+    val allUsers: StateFlow<List<User>> = _allUsers.asStateFlow()
+
+    // Admin Configurations
+    private val _adminConfig = MutableStateFlow(AdminConfig())
+    val adminConfig: StateFlow<AdminConfig> = _adminConfig.asStateFlow()
+
+    // App Dark Theme Style preference (always dark luxury)
+    private val _darkThemeKey = MutableStateFlow("LUXURY_DARK")
+    val darkThemeKey: StateFlow<String> = _darkThemeKey.asStateFlow()
+
+    // App Language preference ("en" = English, "hi" = हिंदी)
+    private val _appLanguage = MutableStateFlow("en")
+    val appLanguage: StateFlow<String> = _appLanguage.asStateFlow()
+
+    // Sound Effects, Haptics & Favorite Games Preferences
+    private val _soundEffectsEnabled = MutableStateFlow(true)
+    val soundEffectsEnabled: StateFlow<Boolean> = _soundEffectsEnabled.asStateFlow()
+
+    private val _hapticsEnabled = MutableStateFlow(true)
+    val hapticsEnabled: StateFlow<Boolean> = _hapticsEnabled.asStateFlow()
+
+    private val _favoriteGameRoutes = MutableStateFlow<Set<String>>(emptySet())
+    val favoriteGameRoutes: StateFlow<Set<String>> = _favoriteGameRoutes.asStateFlow()
+
+    // Biometric Face-ID / Fingerprint Security
+    private val _biometricLoginEnabled = MutableStateFlow(true)
+    val biometricLoginEnabled: StateFlow<Boolean> = _biometricLoginEnabled.asStateFlow()
+
+    private val _biometricAppLockEnabled = MutableStateFlow(false)
+    val biometricAppLockEnabled: StateFlow<Boolean> = _biometricAppLockEnabled.asStateFlow()
+
+    private val _lastBiometricMobile = MutableStateFlow<String?>(null)
+    val lastBiometricMobile: StateFlow<String?> = _lastBiometricMobile.asStateFlow()
+
+    // Crypto Mining & Investment Hub + Fingerprint Hub Lock
+    private val _cryptoVaultLockEnabled = MutableStateFlow(false)
+    val cryptoVaultLockEnabled: StateFlow<Boolean> = _cryptoVaultLockEnabled.asStateFlow()
+
+    private val _cryptoPositions = MutableStateFlow<List<CryptoInvestmentPosition>>(emptyList())
+    val cryptoPositions: StateFlow<List<CryptoInvestmentPosition>> = _cryptoPositions.asStateFlow()
+
+    private val _eNachMandates = MutableStateFlow<List<ENachMandateRecord>>(emptyList())
+    val eNachMandates: StateFlow<List<ENachMandateRecord>> = _eNachMandates.asStateFlow()
+
+    private val _selectedCryptoHubSection = MutableStateFlow(CryptoHubSection.NORMAL_VIP_PLANS)
+    val selectedCryptoHubSection: StateFlow<CryptoHubSection> = _selectedCryptoHubSection.asStateFlow()
+
+    fun setSelectedCryptoHubSection(section: CryptoHubSection) {
+        _selectedCryptoHubSection.value = section
+    }
+
+    // Provably Fair SHA-256 + Blockchain Anchor State
+    private var pfCurrentServerSeed: String = ProvablyFairEngine.generateRandomSeed()
+    private val _pfServerSeedHash = MutableStateFlow(ProvablyFairEngine.sha256(pfCurrentServerSeed))
+    val pfServerSeedHash: StateFlow<String> = _pfServerSeedHash.asStateFlow()
+
+    private val _pfClientSeed = MutableStateFlow("CLUB51VIP-${(100..999).random()}")
+    val pfClientSeed: StateFlow<String> = _pfClientSeed.asStateFlow()
+
+    private val _pfNonce = MutableStateFlow(1L)
+    val pfNonce: StateFlow<Long> = _pfNonce.asStateFlow()
+
+    private val _pfLastRevealedServerSeed = MutableStateFlow<String?>(null)
+    val pfLastRevealedServerSeed: StateFlow<String?> = _pfLastRevealedServerSeed.asStateFlow()
+
+    private val _pfRecentProofs = MutableStateFlow<List<ProvablyFairRoundProof>>(emptyList())
+    val pfRecentProofs: StateFlow<List<ProvablyFairRoundProof>> = _pfRecentProofs.asStateFlow()
+
+    // Salon Prive Private Rooms & 3D Lounge Avatar
+    private val _activeSalonRoom = MutableStateFlow<SalonPriveRoom?>(null)
+    val activeSalonRoom: StateFlow<SalonPriveRoom?> = _activeSalonRoom.asStateFlow()
+    private var salonRoomListener: ListenerRegistration? = null
+
+    private val _selectedAvatarId = MutableStateFlow(CasinoAvatarStyle.ROYAL_KING.id)
+    val selectedAvatarId: StateFlow<String> = _selectedAvatarId.asStateFlow()
+
+    private val _selectedTopUpCoupon = MutableStateFlow<TopUpCoupon?>(null)
+    val selectedTopUpCoupon: StateFlow<TopUpCoupon?> = _selectedTopUpCoupon.asStateFlow()
+
+    private val _usedTopUpCouponCodes = MutableStateFlow<Set<String>>(emptySet())
+    val usedTopUpCouponCodes: StateFlow<Set<String>> = _usedTopUpCouponCodes.asStateFlow()
+
+    fun getTopUpCouponsForCurrentUser(): List<TopUpCoupon> {
+        val mobile = _currentUser.value?.mobileNumber.orEmpty()
+        val persistedUsed = if (mobile.isNotBlank()) {
+            prefs.getStringSet("used_topup_coupons_$mobile", emptySet()) ?: emptySet()
+        } else {
+            emptySet()
+        }
+        val combinedUsed = _usedTopUpCouponCodes.value + persistedUsed
+        return defaultTopUpCoupons().map { coupon ->
+            if (coupon.code in combinedUsed) {
+                coupon.copy(status = TopUpCouponStatus.USED)
+            } else {
+                coupon
+            }
+        }
+    }
+
+    fun selectTopUpCouponForDeposit(coupon: TopUpCoupon) {
+        if (coupon.status == TopUpCouponStatus.UNUSED) {
+            _selectedTopUpCoupon.value = coupon
+        }
+    }
+
+    fun clearSelectedTopUpCoupon() {
+        _selectedTopUpCoupon.value = null
+    }
+
+    private fun markTopUpCouponUsed(code: String) {
+        val mobile = _currentUser.value?.mobileNumber.orEmpty()
+        val updated = (_usedTopUpCouponCodes.value + code).toSet()
+        _usedTopUpCouponCodes.value = updated
+        if (mobile.isNotBlank()) {
+            prefs.edit().putStringSet("used_topup_coupons_$mobile", updated).apply()
+        }
+        _selectedTopUpCoupon.value = null
+    }
+
+    fun setSoundEffectsEnabled(enabled: Boolean) {
+        _soundEffectsEnabled.value = enabled
+        CasinoSoundEffects.isSoundEnabled = enabled
+        prefs.edit().putBoolean("app_sound_effects_enabled", enabled).apply()
+    }
+
+    fun setHapticsEnabled(enabled: Boolean) {
+        _hapticsEnabled.value = enabled
+        prefs.edit().putBoolean("app_haptics_enabled", enabled).apply()
+    }
+
+    fun toggleFavoriteGame(routeName: String) {
+        val updated = _favoriteGameRoutes.value.toMutableSet()
+        if (!updated.add(routeName)) {
+            updated.remove(routeName)
+        }
+        _favoriteGameRoutes.value = updated
+        prefs.edit().putStringSet("favorite_game_routes", updated).apply()
+    }
+
+    // Transactions list
+    private val _transactions = MutableStateFlow<List<TransactionRecord>>(emptyList())
+    val transactions: StateFlow<List<TransactionRecord>> = _transactions.asStateFlow()
+
+    // Security Audit logs
+    private val _auditLogs = MutableStateFlow<List<SecurityAuditEntry>>(emptyList())
+    val auditLogs: StateFlow<List<SecurityAuditEntry>> = _auditLogs.asStateFlow()
+
+    // Gmail Deposit & Withdrawal Alert Logs
+    private val _emailAlertLogs = MutableStateFlow<List<EmailAlertLog>>(emptyList())
+    val emailAlertLogs: StateFlow<List<EmailAlertLog>> = _emailAlertLogs.asStateFlow()
+
+    // Real OTP Audit Logs (OTPs are generated & verified strictly on Secure Backend Proxy)
+    private val _whatsAppOtpLogs = MutableStateFlow<List<WhatsAppOtpLog>>(emptyList())
+    val whatsAppOtpLogs: StateFlow<List<WhatsAppOtpLog>> = _whatsAppOtpLogs.asStateFlow()
+
+    // Aviator Game State
+    private val _aviatorState = MutableStateFlow(AviatorState.WAITING_BETS)
+    val aviatorState: StateFlow<AviatorState> = _aviatorState.asStateFlow()
+
+    private val _aviatorMultiplier = MutableStateFlow(1.00)
+    val aviatorMultiplier: StateFlow<Double> = _aviatorMultiplier.asStateFlow()
+
+    private val _aviatorCountdown = MutableStateFlow(5)
+    val aviatorCountdown: StateFlow<Int> = _aviatorCountdown.asStateFlow()
+
+    private val _myActiveAviatorBet = MutableStateFlow<Double?>(null)
+    val myActiveAviatorBet: StateFlow<Double?> = _myActiveAviatorBet.asStateFlow()
+
+    private val _myAviatorWonAmount = MutableStateFlow<Double?>(null)
+    val myAviatorWonAmount: StateFlow<Double?> = _myAviatorWonAmount.asStateFlow()
+
+    private val _myAviatorCashoutMult1 = MutableStateFlow<Double?>(null)
+    val myAviatorCashoutMult1: StateFlow<Double?> = _myAviatorCashoutMult1.asStateFlow()
+
+    private val _myActiveAviatorBet2 = MutableStateFlow<Double?>(null)
+    val myActiveAviatorBet2: StateFlow<Double?> = _myActiveAviatorBet2.asStateFlow()
+
+    private val _myAviatorWonAmount2 = MutableStateFlow<Double?>(null)
+    val myAviatorWonAmount2: StateFlow<Double?> = _myAviatorWonAmount2.asStateFlow()
+
+    private val _myAviatorCashoutMult2 = MutableStateFlow<Double?>(null)
+    val myAviatorCashoutMult2: StateFlow<Double?> = _myAviatorCashoutMult2.asStateFlow()
+
+    private val _myQueuedAviatorBet1 = MutableStateFlow<Double?>(null)
+    val myQueuedAviatorBet1: StateFlow<Double?> = _myQueuedAviatorBet1.asStateFlow()
+
+    private val _myQueuedAviatorBet2 = MutableStateFlow<Double?>(null)
+    val myQueuedAviatorBet2: StateFlow<Double?> = _myQueuedAviatorBet2.asStateFlow()
+
+    private val _aviatorAutoCashout1 = MutableStateFlow<Double?>(null)
+    val aviatorAutoCashout1: StateFlow<Double?> = _aviatorAutoCashout1.asStateFlow()
+
+    private val _aviatorAutoCashout2 = MutableStateFlow<Double?>(null)
+    val aviatorAutoCashout2: StateFlow<Double?> = _aviatorAutoCashout2.asStateFlow()
+
+    private var myActiveBet1Id: String? = null
+    private var myActiveBet2Id: String? = null
+    private var lastSettledCrashRoundId: String = ""
+
+    private val _crashHistory = MutableStateFlow<List<AviatorHistoryItem>>(emptyList())
+    val crashHistory: StateFlow<List<AviatorHistoryItem>> = _crashHistory.asStateFlow()
+
+    private val _simulatedLobbyBets = MutableStateFlow<List<LiveBet>>(emptyList())
+    val simulatedLobbyBets: StateFlow<List<LiveBet>> = _simulatedLobbyBets.asStateFlow()
+
+    private val _aviatorOnlinePlayers = MutableStateFlow(1436)
+    val aviatorOnlinePlayers: StateFlow<Int> = _aviatorOnlinePlayers.asStateFlow()
+
+    // Real Player Bets in Aviator (Admin Panel real-time tracking)
+    private val _liveAviatorBets = MutableStateFlow<List<AviatorLiveBetRecord>>(emptyList())
+    val liveAviatorBets: StateFlow<List<AviatorLiveBetRecord>> = _liveAviatorBets.asStateFlow()
+
+    // 3 Crash : 1 High Pattern Step (1 = Crash 1, 2 = Crash 2, 3 = Crash 3, 4 = High Run)
+    private var aviator3Crash1HighCounter: Int = 0
+    private val _aviator3Crash1HighStep = MutableStateFlow(1)
+    val aviator3Crash1HighStep: StateFlow<Int> = _aviator3Crash1HighStep.asStateFlow()
+
+    private var currentTargetCrashMultiplier: Double = 2.10
+    private var forceCrashTriggered: Boolean = false
+    private val _aviatorTargetCrashDisplay = MutableStateFlow(2.10)
+    val aviatorTargetCrashDisplay: StateFlow<Double> = _aviatorTargetCrashDisplay.asStateFlow()
+    private val _lastAviatorSyncEpochMs = MutableStateFlow(0L)
+    val lastAviatorSyncEpochMs: StateFlow<Long> = _lastAviatorSyncEpochMs.asStateFlow()
+    private val _activeFlightUserId = MutableStateFlow("")
+    val activeFlightUserId: StateFlow<String> = _activeFlightUserId.asStateFlow()
+    private val _activeFlightUserName = MutableStateFlow("")
+    val activeFlightUserName: StateFlow<String> = _activeFlightUserName.asStateFlow()
+    private var currentFlightRoundId: String = ""
+    private var lastObservedRemoteRoundId: String = ""
+    private var lastObservedRemoteFlightTs: Long = 0L
+
+    // Color Prediction Game State
+    private val _parityPeriod = MutableStateFlow("20261024001")
+    val parityPeriod: StateFlow<String> = _parityPeriod.asStateFlow()
+
+    private val _parityTimerSeconds = MutableStateFlow(30)
+    val parityTimerSeconds: StateFlow<Int> = _parityTimerSeconds.asStateFlow()
+
+    private val _parityHistory = MutableStateFlow<List<ParityRoundResult>>(emptyList())
+    val parityHistory: StateFlow<List<ParityRoundResult>> = _parityHistory.asStateFlow()
+
+    private val _myActiveParityBets = MutableStateFlow<Map<String, Double>>(emptyMap())
+    val myActiveParityBets: StateFlow<Map<String, Double>> = _myActiveParityBets.asStateFlow()
+
+    private val _lastParitySettlement = MutableStateFlow<RoundSettlementSummary?>(null)
+    val lastParitySettlement: StateFlow<RoundSettlementSummary?> = _lastParitySettlement.asStateFlow()
+
+    // Big Small (Wingo) State (बड़ा / छोटा गेम)
+    private val _bigSmallPeriod = MutableStateFlow("20261027001")
+    val bigSmallPeriod: StateFlow<String> = _bigSmallPeriod.asStateFlow()
+
+    private val _bigSmallTimerSeconds = MutableStateFlow(30)
+    val bigSmallTimerSeconds: StateFlow<Int> = _bigSmallTimerSeconds.asStateFlow()
+
+    private val _bigSmallHistory = MutableStateFlow<List<BigSmallRoundResult>>(emptyList())
+    val bigSmallHistory: StateFlow<List<BigSmallRoundResult>> = _bigSmallHistory.asStateFlow()
+
+    private val _myActiveBigSmallBets = MutableStateFlow<Map<String, Double>>(emptyMap())
+    val myActiveBigSmallBets: StateFlow<Map<String, Double>> = _myActiveBigSmallBets.asStateFlow()
+
+    private val _lastBigSmallSettlement = MutableStateFlow<RoundSettlementSummary?>(null)
+    val lastBigSmallSettlement: StateFlow<RoundSettlementSummary?> = _lastBigSmallSettlement.asStateFlow()
+
+    // Fantasy Cricket State
+    private val _cricketPlayers = MutableStateFlow<List<CricketPlayer>>(emptyList())
+    val cricketPlayers: StateFlow<List<CricketPlayer>> = _cricketPlayers.asStateFlow()
+
+    private val _fantasyContests = MutableStateFlow<List<FantasyContest>>(emptyList())
+    val fantasyContests: StateFlow<List<FantasyContest>> = _fantasyContests.asStateFlow()
+
+    private val _myFantasyTeams = MutableStateFlow<List<FantasyTeam>>(emptyList())
+    val myFantasyTeams: StateFlow<List<FantasyTeam>> = _myFantasyTeams.asStateFlow()
+
+    init {
+        loadInitialData()
+        startAviatorEngine()
+        startParityTimer()
+        startBigSmallTimer()
+        startHourlyProfitEngine()
+        initCloudSync()
+        processHourlyProfitAutoCredits()
+    }
+
+    private fun startHourlyProfitEngine() {
+        scope.launch {
+            while (true) {
+                delay(30_000L)
+                try {
+                    if (_currentUser.value != null && _cryptoPositions.value.isNotEmpty()) {
+                        processHourlyProfitAutoCredits()
+                    }
+                } catch (_: Exception) {
+                }
+            }
+        }
+    }
+
+    private fun saveAdminConfigGameControlsLocal(cfg: AdminConfig) {
+        try {
+            val json = JSONObject().apply {
+                put("maintenanceMode", cfg.maintenanceMode)
+                put("maintenanceMessage", cfg.maintenanceMessage)
+                put("autoKillPlayer", cfg.autoKillPlayer)
+                put("crashMode", cfg.crashMode.name)
+                put("fixedNextCrashValue", cfg.fixedNextCrashValue)
+                put("selectedAviatorProvider", cfg.selectedAviatorProvider.id)
+                put("isAviatorAutoCrashAboveEnabled", cfg.isAviatorAutoCrashAboveEnabled)
+                put("aviatorAutoCrashAboveAmount", cfg.aviatorAutoCrashAboveAmount)
+                put("aviatorAutoCrashTargetValue", cfg.aviatorAutoCrashTargetValue)
+                put("isThreeCrashOneHighPatternEnabled", cfg.isThreeCrashOneHighPatternEnabled)
+                put("aviatorCrashPatternCount", cfg.aviatorCrashPatternCount)
+                put("providerCrashOverrides", JSONObject().apply {
+                    cfg.providerCrashOverrides.forEach { (k, v) -> put(k, v) }
+                })
+
+                // All 46 Game Enable Switches
+                put("isAviatorEnabled", cfg.isAviatorEnabled)
+                put("isColorParityEnabled", cfg.isColorParityEnabled)
+                put("isSpinEnabled", cfg.isSpinEnabled)
+                put("isTeenPattiEnabled", cfg.isTeenPattiEnabled)
+                put("isDragonTigerEnabled", cfg.isDragonTigerEnabled)
+                put("isCarRacingEnabled", cfg.isCarRacingEnabled)
+                put("isCricketBettingEnabled", cfg.isCricketBettingEnabled)
+                put("isBigSmallEnabled", cfg.isBigSmallEnabled)
+                put("isFantasyEnabled", cfg.isFantasyEnabled)
+                put("isLudoEnabled", cfg.isLudoEnabled)
+                put("isFruitsEnabled", cfg.isFruitsEnabled)
+                put("isEagleEnabled", cfg.isEagleEnabled)
+                put("isChickenRoadEnabled", cfg.isChickenRoadEnabled)
+                put("isMinesEnabled", cfg.isMinesEnabled)
+                put("isBalloonEnabled", cfg.isBalloonEnabled)
+                put("isFortuneCatchEnabled", cfg.isFortuneCatchEnabled)
+                put("isRollxSpinEnabled", cfg.isRollxSpinEnabled)
+                put("isMultiHot5Enabled", cfg.isMultiHot5Enabled)
+                put("isMineIslandEnabled", cfg.isMineIslandEnabled)
+                put("isLiveCasinoEnabled", cfg.isLiveCasinoEnabled)
+                put("isHotCricketEnabled", cfg.isHotCricketEnabled)
+                put("isTrainXEnabled", cfg.isTrainXEnabled)
+                put("isTornadoRouletteEnabled", cfg.isTornadoRouletteEnabled)
+                put("isCarXEnabled", cfg.isCarXEnabled)
+                put("isBichoEnabled", cfg.isBichoEnabled)
+                put("isRollxSmartEnabled", cfg.isRollxSmartEnabled)
+                put("isTripleChanceEnabled", cfg.isTripleChanceEnabled)
+                put("isMiniRouletteEnabled", cfg.isMiniRouletteEnabled)
+                put("isFishPrawnCrabEnabled", cfg.isFishPrawnCrabEnabled)
+                put("isPokerRouletteEnabled", cfg.isPokerRouletteEnabled)
+                put("isRoyalRummyEnabled", cfg.isRoyalRummyEnabled)
+                put("isPoolChampsEnabled", cfg.isPoolChampsEnabled)
+                put("isSnakesNumbersEnabled", cfg.isSnakesNumbersEnabled)
+                put("isBingoSkillEnabled", cfg.isBingoSkillEnabled)
+                put("isCarromEnabled", cfg.isCarromEnabled)
+                put("isFruitDartEnabled", cfg.isFruitDartEnabled)
+                put("isSpeedChessEnabled", cfg.isSpeedChessEnabled)
+                put("isFruitChopEnabled", cfg.isFruitChopEnabled)
+                put("isBlockPuzzleEnabled", cfg.isBlockPuzzleEnabled)
+                put("isSurferSharkEnabled", cfg.isSurferSharkEnabled)
+                put("isDragonGemsEnabled", cfg.isDragonGemsEnabled)
+                put("isVortexEnabled", cfg.isVortexEnabled)
+                put("isK3Enabled", cfg.isK3Enabled)
+                put("is5DEnabled", cfg.is5DEnabled)
+                put("isTrxWinEnabled", cfg.isTrxWinEnabled)
+                put("isMotoRacingEnabled", cfg.isMotoRacingEnabled)
+
+                // Core & Featured Game Outcomes
+                put("aviatorPlayerWins", cfg.aviatorPlayerWins)
+                put("aviatorOutcomeMode", cfg.aviatorOutcomeMode)
+                put("colorParityPlayerWins", cfg.colorParityPlayerWins)
+                put("colorParityOutcomeMode", cfg.colorParityOutcomeMode)
+                put("spinPlayerWins", cfg.spinPlayerWins)
+                put("spinOutcomeMode", cfg.spinOutcomeMode)
+                put("teenPattiPlayerWins", cfg.teenPattiPlayerWins)
+                put("teenPattiMode", cfg.teenPattiMode.name)
+                put("dragonTigerPlayerWins", cfg.dragonTigerPlayerWins)
+                put("dragonTigerOutcomeMode", cfg.dragonTigerOutcomeMode)
+                put("dragonTigerOverride", cfg.dragonTigerOverride?.name ?: "")
+                put("carRacingPlayerWins", cfg.carRacingPlayerWins)
+                put("carRacingOutcomeMode", cfg.carRacingOutcomeMode)
+                put("carRacingOverride", cfg.carRacingOverride?.name ?: "")
+                put("cricketPlayerWins", cfg.cricketPlayerWins)
+                put("cricketOutcomeMode", cfg.cricketOutcomeMode)
+                put("cricketBallOverride", cfg.cricketBallOverride?.name ?: "")
+                put("bigSmallPlayerWins", cfg.bigSmallPlayerWins)
+                put("bigSmallOutcomeMode", cfg.bigSmallOutcomeMode)
+                put("ludoPlayerWins", cfg.ludoPlayerWins)
+                put("ludoRigMode", cfg.ludoRigMode.name)
+                put("ludoDiceOverride", cfg.ludoDiceOverride ?: 0)
+                put("fruitsPlayerWins", cfg.fruitsPlayerWins)
+                put("fruitsOutcomeMode", cfg.fruitsOutcomeMode)
+                put("eaglePlayerWins", cfg.eaglePlayerWins)
+                put("eagleCrashTarget", cfg.eagleCrashTarget)
+                put("eagleRigMode", cfg.eagleRigMode)
+                put("chickenRoadPlayerWins", cfg.chickenRoadPlayerWins)
+                put("chickenRoadOutcomeMode", cfg.chickenRoadOutcomeMode)
+                put("chickenSafeLanes", cfg.chickenSafeLanes)
+                put("minesPlayerWins", cfg.minesPlayerWins)
+                put("minesRigMode", cfg.minesRigMode)
+                put("balloonPlayerWins", cfg.balloonPlayerWins)
+                put("balloonOutcomeMode", cfg.balloonOutcomeMode)
+                put("balloonPopTarget", cfg.balloonPopTarget)
+                put("fortuneCatchPlayerWins", cfg.fortuneCatchPlayerWins)
+                put("fortuneCatchOutcomeMode", cfg.fortuneCatchOutcomeMode)
+                put("fortuneCatchMultiplier", cfg.fortuneCatchMultiplier)
+                put("rollxSpinPlayerWins", cfg.rollxSpinPlayerWins)
+                put("rollxSpinOutcomeMode", cfg.rollxSpinOutcomeMode)
+                put("rollxSpinWinningSector", cfg.rollxSpinWinningSector)
+                put("multiHot5PlayerWins", cfg.multiHot5PlayerWins)
+                put("multiHot5Mode", cfg.multiHot5Mode)
+                put("mineIslandPlayerWins", cfg.mineIslandPlayerWins)
+                put("mineIslandOutcomeMode", cfg.mineIslandOutcomeMode)
+                put("mineIslandSafeIslands", cfg.mineIslandSafeIslands)
+                put("liveCasinoPlayerWins", cfg.liveCasinoPlayerWins)
+                put("liveCasinoOutcomeMode", cfg.liveCasinoOutcomeMode)
+                put("disabledCasinoTables", JSONArray(cfg.disabledCasinoTables))
+                put("casinoTableOutcomes", JSONObject().apply {
+                    cfg.casinoTableOutcomes.forEach { (k, v) -> put(k, v) }
+                })
+
+                // Extended 26 Game Outcomes
+                put("hotCricketPlayerWins", cfg.hotCricketPlayerWins)
+                put("hotCricketOutcomeMode", cfg.hotCricketOutcomeMode)
+                put("hotCricketFixedCrash", cfg.hotCricketFixedCrash)
+                put("trainXPlayerWins", cfg.trainXPlayerWins)
+                put("trainXOutcomeMode", cfg.trainXOutcomeMode)
+                put("tornadoRoulettePlayerWins", cfg.tornadoRoulettePlayerWins)
+                put("tornadoRouletteOutcomeMode", cfg.tornadoRouletteOutcomeMode)
+                put("tornadoRouletteForcedNumber", cfg.tornadoRouletteForcedNumber)
+                put("carXPlayerWins", cfg.carXPlayerWins)
+                put("carXOutcomeMode", cfg.carXOutcomeMode)
+                put("bichoPlayerWins", cfg.bichoPlayerWins)
+                put("bichoOutcomeMode", cfg.bichoOutcomeMode)
+                put("bichoForcedAnimal", cfg.bichoForcedAnimal)
+                put("rollxSmartPlayerWins", cfg.rollxSmartPlayerWins)
+                put("rollxSmartOutcomeMode", cfg.rollxSmartOutcomeMode)
+                put("tripleChancePlayerWins", cfg.tripleChancePlayerWins)
+                put("tripleChanceOutcomeMode", cfg.tripleChanceOutcomeMode)
+                put("tripleChanceForcedCode", cfg.tripleChanceForcedCode)
+                put("miniRoulettePlayerWins", cfg.miniRoulettePlayerWins)
+                put("miniRouletteOutcomeMode", cfg.miniRouletteOutcomeMode)
+                put("miniRouletteForcedNumber", cfg.miniRouletteForcedNumber)
+                put("fishPrawnCrabPlayerWins", cfg.fishPrawnCrabPlayerWins)
+                put("fishPrawnCrabOutcomeMode", cfg.fishPrawnCrabOutcomeMode)
+                put("pokerRoulettePlayerWins", cfg.pokerRoulettePlayerWins)
+                put("pokerRouletteOutcomeMode", cfg.pokerRouletteOutcomeMode)
+                put("royalRummyPlayerWins", cfg.royalRummyPlayerWins)
+                put("royalRummyOutcomeMode", cfg.royalRummyOutcomeMode)
+                put("poolChampsPlayerWins", cfg.poolChampsPlayerWins)
+                put("poolChampsOutcomeMode", cfg.poolChampsOutcomeMode)
+                put("snakesNumbersPlayerWins", cfg.snakesNumbersPlayerWins)
+                put("snakesNumbersOutcomeMode", cfg.snakesNumbersOutcomeMode)
+                put("bingoSkillPlayerWins", cfg.bingoSkillPlayerWins)
+                put("bingoSkillOutcomeMode", cfg.bingoSkillOutcomeMode)
+                put("carromPlayerWins", cfg.carromPlayerWins)
+                put("carromOutcomeMode", cfg.carromOutcomeMode)
+                put("fruitDartPlayerWins", cfg.fruitDartPlayerWins)
+                put("fruitDartOutcomeMode", cfg.fruitDartOutcomeMode)
+                put("speedChessPlayerWins", cfg.speedChessPlayerWins)
+                put("speedChessOutcomeMode", cfg.speedChessOutcomeMode)
+                put("fruitChopPlayerWins", cfg.fruitChopPlayerWins)
+                put("fruitChopOutcomeMode", cfg.fruitChopOutcomeMode)
+                put("blockPuzzlePlayerWins", cfg.blockPuzzlePlayerWins)
+                put("blockPuzzleOutcomeMode", cfg.blockPuzzleOutcomeMode)
+                put("surferSharkPlayerWins", cfg.surferSharkPlayerWins)
+                put("surferSharkOutcomeMode", cfg.surferSharkOutcomeMode)
+                put("dragonGemsPlayerWins", cfg.dragonGemsPlayerWins)
+                put("dragonGemsOutcomeMode", cfg.dragonGemsOutcomeMode)
+                put("vortexPlayerWins", cfg.vortexPlayerWins)
+                put("vortexOutcomeMode", cfg.vortexOutcomeMode)
+                put("k3PlayerWins", cfg.k3PlayerWins)
+                put("k3OutcomeMode", cfg.k3OutcomeMode)
+                put("fiveDPlayerWins", cfg.fiveDPlayerWins)
+                put("fiveDOutcomeMode", cfg.fiveDOutcomeMode)
+                put("trxWinPlayerWins", cfg.trxWinPlayerWins)
+                put("trxWinOutcomeMode", cfg.trxWinOutcomeMode)
+                put("motoRacingPlayerWins", cfg.motoRacingPlayerWins)
+                put("motoRacingOutcomeMode", cfg.motoRacingOutcomeMode)
+            }
+            prefs.edit().putString("admin_game_controls_json", json.toString()).apply()
+        } catch (e: Exception) {
+            Log.e("GameRepo", "saveAdminConfigGameControlsLocal failed: ${e.message}")
+        }
+    }
+
+    private fun restoreAdminConfigGameControlsLocal() {
+        val raw = prefs.getString("admin_game_controls_json", null) ?: return
+        if (raw.isBlank()) return
+        try {
+            val j = JSONObject(raw)
+            val cur = _adminConfig.value
+            val crashMode = try {
+                CrashControlMode.valueOf(j.optString("crashMode", cur.crashMode.name))
+            } catch (_: Exception) { cur.crashMode }
+            val providerId = j.optString("selectedAviatorProvider", cur.selectedAviatorProvider.id)
+            val provider = AviatorProvider.values().find { it.id == providerId } ?: cur.selectedAviatorProvider
+            val provOverrides = mutableMapOf<String, Double>()
+            j.optJSONObject("providerCrashOverrides")?.let { obj ->
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    val v = obj.optDouble(k, -1.0)
+                    if (v >= 1.01) provOverrides[k] = v
+                }
+            }
+            val disabledTables = mutableListOf<String>()
+            j.optJSONArray("disabledCasinoTables")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    arr.optString(i).takeIf { it.isNotBlank() }?.let { disabledTables.add(it) }
+                }
+            }
+            val tableOutcomes = mutableMapOf<String, String>()
+            j.optJSONObject("casinoTableOutcomes")?.let { obj ->
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    val v = obj.optString(k, "")
+                    if (v.isNotBlank()) tableOutcomes[k] = v
+                }
+            }
+            val dtOverride = j.optString("dragonTigerOverride", "").takeIf { it.isNotBlank() }?.let {
+                try { DragonTigerChoice.valueOf(it) } catch (_: Exception) { null }
+            }
+            val carOverride = j.optString("carRacingOverride", "").takeIf { it.isNotBlank() }?.let {
+                try { CarBrand.valueOf(it) } catch (_: Exception) { null }
+            }
+            val cricOverride = j.optString("cricketBallOverride", "").takeIf { it.isNotBlank() }?.let {
+                try { CricketBallOutcome.valueOf(it) } catch (_: Exception) { null }
+            }
+            val teenPattiMode = try {
+                TeenPattiRigMode.valueOf(j.optString("teenPattiMode", cur.teenPattiMode.name))
+            } catch (_: Exception) { cur.teenPattiMode }
+            val ludoMode = try {
+                LudoRigMode.valueOf(j.optString("ludoRigMode", cur.ludoRigMode.name))
+            } catch (_: Exception) { cur.ludoRigMode }
+
+            _adminConfig.value = cur.copy(
+                maintenanceMode = j.optBoolean("maintenanceMode", cur.maintenanceMode),
+                maintenanceMessage = j.optString("maintenanceMessage", cur.maintenanceMessage),
+                autoKillPlayer = j.optBoolean("autoKillPlayer", cur.autoKillPlayer),
+                crashMode = crashMode,
+                fixedNextCrashValue = j.optDouble("fixedNextCrashValue", cur.fixedNextCrashValue),
+                selectedAviatorProvider = provider,
+                isAviatorAutoCrashAboveEnabled = j.optBoolean("isAviatorAutoCrashAboveEnabled", cur.isAviatorAutoCrashAboveEnabled),
+                aviatorAutoCrashAboveAmount = j.optDouble("aviatorAutoCrashAboveAmount", cur.aviatorAutoCrashAboveAmount),
+                aviatorAutoCrashTargetValue = j.optDouble("aviatorAutoCrashTargetValue", cur.aviatorAutoCrashTargetValue),
+                isThreeCrashOneHighPatternEnabled = j.optBoolean("isThreeCrashOneHighPatternEnabled", cur.isThreeCrashOneHighPatternEnabled),
+                aviatorCrashPatternCount = j.optInt("aviatorCrashPatternCount", cur.aviatorCrashPatternCount).coerceIn(1, 10),
+                providerCrashOverrides = if (j.has("providerCrashOverrides")) provOverrides else cur.providerCrashOverrides,
+
+                isAviatorEnabled = j.optBoolean("isAviatorEnabled", cur.isAviatorEnabled),
+                isColorParityEnabled = j.optBoolean("isColorParityEnabled", cur.isColorParityEnabled),
+                isSpinEnabled = j.optBoolean("isSpinEnabled", cur.isSpinEnabled),
+                isTeenPattiEnabled = j.optBoolean("isTeenPattiEnabled", cur.isTeenPattiEnabled),
+                isDragonTigerEnabled = j.optBoolean("isDragonTigerEnabled", cur.isDragonTigerEnabled),
+                isCarRacingEnabled = j.optBoolean("isCarRacingEnabled", cur.isCarRacingEnabled),
+                isCricketBettingEnabled = j.optBoolean("isCricketBettingEnabled", cur.isCricketBettingEnabled),
+                isBigSmallEnabled = j.optBoolean("isBigSmallEnabled", cur.isBigSmallEnabled),
+                isFantasyEnabled = j.optBoolean("isFantasyEnabled", cur.isFantasyEnabled),
+                isLudoEnabled = j.optBoolean("isLudoEnabled", cur.isLudoEnabled),
+                isFruitsEnabled = j.optBoolean("isFruitsEnabled", cur.isFruitsEnabled),
+                isEagleEnabled = j.optBoolean("isEagleEnabled", cur.isEagleEnabled),
+                isChickenRoadEnabled = j.optBoolean("isChickenRoadEnabled", cur.isChickenRoadEnabled),
+                isMinesEnabled = j.optBoolean("isMinesEnabled", cur.isMinesEnabled),
+                isBalloonEnabled = j.optBoolean("isBalloonEnabled", cur.isBalloonEnabled),
+                isFortuneCatchEnabled = j.optBoolean("isFortuneCatchEnabled", cur.isFortuneCatchEnabled),
+                isRollxSpinEnabled = j.optBoolean("isRollxSpinEnabled", cur.isRollxSpinEnabled),
+                isMultiHot5Enabled = j.optBoolean("isMultiHot5Enabled", cur.isMultiHot5Enabled),
+                isMineIslandEnabled = j.optBoolean("isMineIslandEnabled", cur.isMineIslandEnabled),
+                isLiveCasinoEnabled = j.optBoolean("isLiveCasinoEnabled", cur.isLiveCasinoEnabled),
+                isHotCricketEnabled = j.optBoolean("isHotCricketEnabled", cur.isHotCricketEnabled),
+                isTrainXEnabled = j.optBoolean("isTrainXEnabled", cur.isTrainXEnabled),
+                isTornadoRouletteEnabled = j.optBoolean("isTornadoRouletteEnabled", cur.isTornadoRouletteEnabled),
+                isCarXEnabled = j.optBoolean("isCarXEnabled", cur.isCarXEnabled),
+                isBichoEnabled = j.optBoolean("isBichoEnabled", cur.isBichoEnabled),
+                isRollxSmartEnabled = j.optBoolean("isRollxSmartEnabled", cur.isRollxSmartEnabled),
+                isTripleChanceEnabled = j.optBoolean("isTripleChanceEnabled", cur.isTripleChanceEnabled),
+                isMiniRouletteEnabled = j.optBoolean("isMiniRouletteEnabled", cur.isMiniRouletteEnabled),
+                isFishPrawnCrabEnabled = j.optBoolean("isFishPrawnCrabEnabled", cur.isFishPrawnCrabEnabled),
+                isPokerRouletteEnabled = j.optBoolean("isPokerRouletteEnabled", cur.isPokerRouletteEnabled),
+                isRoyalRummyEnabled = j.optBoolean("isRoyalRummyEnabled", cur.isRoyalRummyEnabled),
+                isPoolChampsEnabled = j.optBoolean("isPoolChampsEnabled", cur.isPoolChampsEnabled),
+                isSnakesNumbersEnabled = j.optBoolean("isSnakesNumbersEnabled", cur.isSnakesNumbersEnabled),
+                isBingoSkillEnabled = j.optBoolean("isBingoSkillEnabled", cur.isBingoSkillEnabled),
+                isCarromEnabled = j.optBoolean("isCarromEnabled", cur.isCarromEnabled),
+                isFruitDartEnabled = j.optBoolean("isFruitDartEnabled", cur.isFruitDartEnabled),
+                isSpeedChessEnabled = j.optBoolean("isSpeedChessEnabled", cur.isSpeedChessEnabled),
+                isFruitChopEnabled = j.optBoolean("isFruitChopEnabled", cur.isFruitChopEnabled),
+                isBlockPuzzleEnabled = j.optBoolean("isBlockPuzzleEnabled", cur.isBlockPuzzleEnabled),
+                isSurferSharkEnabled = j.optBoolean("isSurferSharkEnabled", cur.isSurferSharkEnabled),
+                isDragonGemsEnabled = j.optBoolean("isDragonGemsEnabled", cur.isDragonGemsEnabled),
+                isVortexEnabled = j.optBoolean("isVortexEnabled", cur.isVortexEnabled),
+                isK3Enabled = j.optBoolean("isK3Enabled", cur.isK3Enabled),
+                is5DEnabled = j.optBoolean("is5DEnabled", cur.is5DEnabled),
+                isTrxWinEnabled = j.optBoolean("isTrxWinEnabled", cur.isTrxWinEnabled),
+                isMotoRacingEnabled = j.optBoolean("isMotoRacingEnabled", cur.isMotoRacingEnabled),
+
+                aviatorPlayerWins = j.optBoolean("aviatorPlayerWins", cur.aviatorPlayerWins),
+                aviatorOutcomeMode = j.optString("aviatorOutcomeMode", cur.aviatorOutcomeMode),
+                colorParityPlayerWins = j.optBoolean("colorParityPlayerWins", cur.colorParityPlayerWins),
+                colorParityOutcomeMode = j.optString("colorParityOutcomeMode", cur.colorParityOutcomeMode),
+                spinPlayerWins = j.optBoolean("spinPlayerWins", cur.spinPlayerWins),
+                spinOutcomeMode = j.optString("spinOutcomeMode", cur.spinOutcomeMode),
+                teenPattiPlayerWins = j.optBoolean("teenPattiPlayerWins", cur.teenPattiPlayerWins),
+                teenPattiMode = teenPattiMode,
+                dragonTigerPlayerWins = j.optBoolean("dragonTigerPlayerWins", cur.dragonTigerPlayerWins),
+                dragonTigerOutcomeMode = j.optString("dragonTigerOutcomeMode", cur.dragonTigerOutcomeMode),
+                dragonTigerOverride = dtOverride,
+                carRacingPlayerWins = j.optBoolean("carRacingPlayerWins", cur.carRacingPlayerWins),
+                carRacingOutcomeMode = j.optString("carRacingOutcomeMode", cur.carRacingOutcomeMode),
+                carRacingOverride = carOverride,
+                cricketPlayerWins = j.optBoolean("cricketPlayerWins", cur.cricketPlayerWins),
+                cricketOutcomeMode = j.optString("cricketOutcomeMode", cur.cricketOutcomeMode),
+                cricketBallOverride = cricOverride,
+                bigSmallPlayerWins = j.optBoolean("bigSmallPlayerWins", cur.bigSmallPlayerWins),
+                bigSmallOutcomeMode = j.optString("bigSmallOutcomeMode", cur.bigSmallOutcomeMode),
+                ludoPlayerWins = j.optBoolean("ludoPlayerWins", cur.ludoPlayerWins),
+                ludoRigMode = ludoMode,
+                ludoDiceOverride = j.optInt("ludoDiceOverride", 0).takeIf { it in 1..6 },
+                fruitsPlayerWins = j.optBoolean("fruitsPlayerWins", cur.fruitsPlayerWins),
+                fruitsOutcomeMode = j.optString("fruitsOutcomeMode", cur.fruitsOutcomeMode),
+                eaglePlayerWins = j.optBoolean("eaglePlayerWins", cur.eaglePlayerWins),
+                eagleCrashTarget = j.optDouble("eagleCrashTarget", cur.eagleCrashTarget),
+                eagleRigMode = j.optString("eagleRigMode", cur.eagleRigMode),
+                chickenRoadPlayerWins = j.optBoolean("chickenRoadPlayerWins", cur.chickenRoadPlayerWins),
+                chickenRoadOutcomeMode = j.optString("chickenRoadOutcomeMode", cur.chickenRoadOutcomeMode),
+                chickenSafeLanes = j.optInt("chickenSafeLanes", cur.chickenSafeLanes),
+                minesPlayerWins = j.optBoolean("minesPlayerWins", cur.minesPlayerWins),
+                minesRigMode = j.optString("minesRigMode", cur.minesRigMode),
+                balloonPlayerWins = j.optBoolean("balloonPlayerWins", cur.balloonPlayerWins),
+                balloonOutcomeMode = j.optString("balloonOutcomeMode", cur.balloonOutcomeMode),
+                balloonPopTarget = j.optDouble("balloonPopTarget", cur.balloonPopTarget),
+                fortuneCatchPlayerWins = j.optBoolean("fortuneCatchPlayerWins", cur.fortuneCatchPlayerWins),
+                fortuneCatchOutcomeMode = j.optString("fortuneCatchOutcomeMode", cur.fortuneCatchOutcomeMode),
+                fortuneCatchMultiplier = j.optDouble("fortuneCatchMultiplier", cur.fortuneCatchMultiplier),
+                rollxSpinPlayerWins = j.optBoolean("rollxSpinPlayerWins", cur.rollxSpinPlayerWins),
+                rollxSpinOutcomeMode = j.optString("rollxSpinOutcomeMode", cur.rollxSpinOutcomeMode),
+                rollxSpinWinningSector = j.optInt("rollxSpinWinningSector", cur.rollxSpinWinningSector),
+                multiHot5PlayerWins = j.optBoolean("multiHot5PlayerWins", cur.multiHot5PlayerWins),
+                multiHot5Mode = j.optString("multiHot5Mode", cur.multiHot5Mode),
+                mineIslandPlayerWins = j.optBoolean("mineIslandPlayerWins", cur.mineIslandPlayerWins),
+                mineIslandOutcomeMode = j.optString("mineIslandOutcomeMode", cur.mineIslandOutcomeMode),
+                mineIslandSafeIslands = j.optInt("mineIslandSafeIslands", cur.mineIslandSafeIslands),
+                liveCasinoPlayerWins = j.optBoolean("liveCasinoPlayerWins", cur.liveCasinoPlayerWins),
+                liveCasinoOutcomeMode = j.optString("liveCasinoOutcomeMode", cur.liveCasinoOutcomeMode),
+                disabledCasinoTables = if (j.has("disabledCasinoTables")) disabledTables else cur.disabledCasinoTables,
+                casinoTableOutcomes = if (j.has("casinoTableOutcomes")) tableOutcomes else cur.casinoTableOutcomes,
+
+                hotCricketPlayerWins = j.optBoolean("hotCricketPlayerWins", cur.hotCricketPlayerWins),
+                hotCricketOutcomeMode = j.optString("hotCricketOutcomeMode", cur.hotCricketOutcomeMode),
+                hotCricketFixedCrash = j.optDouble("hotCricketFixedCrash", cur.hotCricketFixedCrash),
+                trainXPlayerWins = j.optBoolean("trainXPlayerWins", cur.trainXPlayerWins),
+                trainXOutcomeMode = j.optString("trainXOutcomeMode", cur.trainXOutcomeMode),
+                tornadoRoulettePlayerWins = j.optBoolean("tornadoRoulettePlayerWins", cur.tornadoRoulettePlayerWins),
+                tornadoRouletteOutcomeMode = j.optString("tornadoRouletteOutcomeMode", cur.tornadoRouletteOutcomeMode),
+                tornadoRouletteForcedNumber = j.optInt("tornadoRouletteForcedNumber", cur.tornadoRouletteForcedNumber),
+                carXPlayerWins = j.optBoolean("carXPlayerWins", cur.carXPlayerWins),
+                carXOutcomeMode = j.optString("carXOutcomeMode", cur.carXOutcomeMode),
+                bichoPlayerWins = j.optBoolean("bichoPlayerWins", cur.bichoPlayerWins),
+                bichoOutcomeMode = j.optString("bichoOutcomeMode", cur.bichoOutcomeMode),
+                bichoForcedAnimal = j.optInt("bichoForcedAnimal", cur.bichoForcedAnimal),
+                rollxSmartPlayerWins = j.optBoolean("rollxSmartPlayerWins", cur.rollxSmartPlayerWins),
+                rollxSmartOutcomeMode = j.optString("rollxSmartOutcomeMode", cur.rollxSmartOutcomeMode),
+                tripleChancePlayerWins = j.optBoolean("tripleChancePlayerWins", cur.tripleChancePlayerWins),
+                tripleChanceOutcomeMode = j.optString("tripleChanceOutcomeMode", cur.tripleChanceOutcomeMode),
+                tripleChanceForcedCode = j.optString("tripleChanceForcedCode", cur.tripleChanceForcedCode),
+                miniRoulettePlayerWins = j.optBoolean("miniRoulettePlayerWins", cur.miniRoulettePlayerWins),
+                miniRouletteOutcomeMode = j.optString("miniRouletteOutcomeMode", cur.miniRouletteOutcomeMode),
+                miniRouletteForcedNumber = j.optInt("miniRouletteForcedNumber", cur.miniRouletteForcedNumber),
+                fishPrawnCrabPlayerWins = j.optBoolean("fishPrawnCrabPlayerWins", cur.fishPrawnCrabPlayerWins),
+                fishPrawnCrabOutcomeMode = j.optString("fishPrawnCrabOutcomeMode", cur.fishPrawnCrabOutcomeMode),
+                pokerRoulettePlayerWins = j.optBoolean("pokerRoulettePlayerWins", cur.pokerRoulettePlayerWins),
+                pokerRouletteOutcomeMode = j.optString("pokerRouletteOutcomeMode", cur.pokerRouletteOutcomeMode),
+                royalRummyPlayerWins = j.optBoolean("royalRummyPlayerWins", cur.royalRummyPlayerWins),
+                royalRummyOutcomeMode = j.optString("royalRummyOutcomeMode", cur.royalRummyOutcomeMode),
+                poolChampsPlayerWins = j.optBoolean("poolChampsPlayerWins", cur.poolChampsPlayerWins),
+                poolChampsOutcomeMode = j.optString("poolChampsOutcomeMode", cur.poolChampsOutcomeMode),
+                snakesNumbersPlayerWins = j.optBoolean("snakesNumbersPlayerWins", cur.snakesNumbersPlayerWins),
+                snakesNumbersOutcomeMode = j.optString("snakesNumbersOutcomeMode", cur.snakesNumbersOutcomeMode),
+                bingoSkillPlayerWins = j.optBoolean("bingoSkillPlayerWins", cur.bingoSkillPlayerWins),
+                bingoSkillOutcomeMode = j.optString("bingoSkillOutcomeMode", cur.bingoSkillOutcomeMode),
+                carromPlayerWins = j.optBoolean("carromPlayerWins", cur.carromPlayerWins),
+                carromOutcomeMode = j.optString("carromOutcomeMode", cur.carromOutcomeMode),
+                fruitDartPlayerWins = j.optBoolean("fruitDartPlayerWins", cur.fruitDartPlayerWins),
+                fruitDartOutcomeMode = j.optString("fruitDartOutcomeMode", cur.fruitDartOutcomeMode),
+                speedChessPlayerWins = j.optBoolean("speedChessPlayerWins", cur.speedChessPlayerWins),
+                speedChessOutcomeMode = j.optString("speedChessOutcomeMode", cur.speedChessOutcomeMode),
+                fruitChopPlayerWins = j.optBoolean("fruitChopPlayerWins", cur.fruitChopPlayerWins),
+                fruitChopOutcomeMode = j.optString("fruitChopOutcomeMode", cur.fruitChopOutcomeMode),
+                blockPuzzlePlayerWins = j.optBoolean("blockPuzzlePlayerWins", cur.blockPuzzlePlayerWins),
+                blockPuzzleOutcomeMode = j.optString("blockPuzzleOutcomeMode", cur.blockPuzzleOutcomeMode),
+                surferSharkPlayerWins = j.optBoolean("surferSharkPlayerWins", cur.surferSharkPlayerWins),
+                surferSharkOutcomeMode = j.optString("surferSharkOutcomeMode", cur.surferSharkOutcomeMode),
+                dragonGemsPlayerWins = j.optBoolean("dragonGemsPlayerWins", cur.dragonGemsPlayerWins),
+                dragonGemsOutcomeMode = j.optString("dragonGemsOutcomeMode", cur.dragonGemsOutcomeMode),
+                vortexPlayerWins = j.optBoolean("vortexPlayerWins", cur.vortexPlayerWins),
+                vortexOutcomeMode = j.optString("vortexOutcomeMode", cur.vortexOutcomeMode),
+                k3PlayerWins = j.optBoolean("k3PlayerWins", cur.k3PlayerWins),
+                k3OutcomeMode = j.optString("k3OutcomeMode", cur.k3OutcomeMode),
+                fiveDPlayerWins = j.optBoolean("fiveDPlayerWins", cur.fiveDPlayerWins),
+                fiveDOutcomeMode = j.optString("fiveDOutcomeMode", cur.fiveDOutcomeMode),
+                trxWinPlayerWins = j.optBoolean("trxWinPlayerWins", cur.trxWinPlayerWins),
+                trxWinOutcomeMode = j.optString("trxWinOutcomeMode", cur.trxWinOutcomeMode),
+                motoRacingPlayerWins = j.optBoolean("motoRacingPlayerWins", cur.motoRacingPlayerWins),
+                motoRacingOutcomeMode = j.optString("motoRacingOutcomeMode", cur.motoRacingOutcomeMode)
+            )
+        } catch (e: Exception) {
+            Log.e("GameRepo", "restoreAdminConfigGameControlsLocal failed: ${e.message}")
+        }
+    }
+
+    private fun loadInitialData() {
+        if (!prefs.contains("unique_device_id")) {
+            prefs.edit().putString("unique_device_id", "DEV_${System.currentTimeMillis()}_${(1000..9999).random()}").apply()
+        }
+        _darkThemeKey.value = prefs.getString("app_dark_theme_key", "LUXURY_DARK") ?: "LUXURY_DARK"
+        _appLanguage.value = prefs.getString("app_language", "en") ?: "en"
+        val soundOn = prefs.getBoolean("app_sound_effects_enabled", true)
+        _soundEffectsEnabled.value = soundOn
+        CasinoSoundEffects.isSoundEnabled = soundOn
+        _hapticsEnabled.value = prefs.getBoolean("app_haptics_enabled", true)
+        _favoriteGameRoutes.value = (prefs.getStringSet("favorite_game_routes", emptySet()) ?: emptySet()).toSet()
+        _biometricLoginEnabled.value = prefs.getBoolean("biometric_login_enabled", true)
+        _biometricAppLockEnabled.value = prefs.getBoolean("biometric_app_lock_enabled", false)
+        _cryptoVaultLockEnabled.value = prefs.getBoolean("crypto_vault_lock_enabled", false)
+        _lastBiometricMobile.value = prefs.getString("last_biometric_mobile", null)
+        _cryptoPositions.value = deserializeCryptoPositions(prefs.getString("crypto_positions_json", null))
+        _eNachMandates.value = ENachMandateCodec.deserialize(prefs.getString("e_nach_mandates_json", null))
+        _pfClientSeed.value = prefs.getString("pf_client_seed", "CLUB51VIP-777") ?: "CLUB51VIP-777"
+        _selectedAvatarId.value = prefs.getString("casino_3d_avatar_id", CasinoAvatarStyle.ROYAL_KING.id) ?: CasinoAvatarStyle.ROYAL_KING.id
+        // Load stored Admin PIN and UPI ID
+        val masterPin = prefs.getString("master_pin", "8888") ?: "8888"
+        val merchantUpi = prefs.getString("merchant_upi", "BHARATPE.9I0L0L0S6B386335@unitype") ?: "BHARATPE.9I0L0L0S6B386335@unitype"
+        val merchantUpi2 = prefs.getString("merchant_upi_2", "") ?: ""
+        val merchantUpi3 = prefs.getString("merchant_upi_3", "") ?: ""
+        val autoRotateUpi = prefs.getBoolean("auto_rotate_upi_enabled", true)
+        val minDep = prefs.getFloat("min_deposit", 100f).toDouble()
+        if (prefs.getInt("deposit_limit_version", 1) < 2) {
+            val prevMaxDep = prefs.getFloat("max_deposit", 2000000f)
+            prefs.edit()
+                .putFloat("max_deposit", maxOf(prevMaxDep, 2000000f))
+                .putInt("deposit_limit_version", 2)
+                .apply()
+        }
+        val maxDep = prefs.getFloat("max_deposit", 2000000f).toDouble()
+        val minWithdraw = prefs.getFloat("min_withdrawal", 100f).toDouble()
+        val bannerImg = prefs.getString("banner_custom_img", "") ?: ""
+        val bannerTitle = sanitizeBrandingText(prefs.getString("banner_title", "51CLUB") ?: "51CLUB", "51CLUB")
+        val bannerSub = sanitizeBrandingText(
+            prefs.getString("banner_subtitle", "India's #1 Luxury Gaming • Aviator • Wingo • Live Casino & Sports") ?: "",
+            "India's #1 Luxury Gaming • Aviator • Wingo • Live Casino & Sports"
+        )
+        val bannerBadge = sanitizeBrandingText(
+            prefs.getString("banner_badge", "51CLUB OFFICIAL • INSTANT UPI PAYOUT") ?: "",
+            "51CLUB OFFICIAL • INSTANT UPI PAYOUT"
+        )
+        val bannerTheme = prefs.getString("banner_theme", "LUXURY_GOLD") ?: "LUXURY_GOLD"
+        val savedHomeBanners = deserializeHomeBanners(
+            rawJson = prefs.getString("home_banners_json", null),
+            fallbackSlot1 = HomeBannerConfig(
+                slot = 1,
+                title = bannerTitle,
+                subtitle = bannerSub,
+                badge = bannerBadge,
+                theme = bannerTheme,
+                customImageUrl = bannerImg,
+                targetRoute = "AVIATOR",
+                actionText = "PLAY NOW ✈️",
+                isEnabled = true
+            )
+        )
+        val otpProxyUrl = prefs.getString("otp_backend_proxy_url", "") ?: ""
+        val gmailEnabled = prefs.getBoolean("gmail_alert_enabled", true)
+        val gmailOtpEnabled = false
+        val gmailOtpReqLogin = false
+        val rawAdminGmail = prefs.getString("admin_alert_gmail", "techboy8416@gmail.com") ?: "techboy8416@gmail.com"
+        val adminGmail = if (!prefs.getBoolean("migrated_admin_gmail_techboy8416", false) &&
+            (rawAdminGmail.isBlank() || rawAdminGmail.equals("shribhagwanv5@gmail.com", ignoreCase = true))
+        ) {
+            prefs.edit()
+                .putString("admin_alert_gmail", "techboy8416@gmail.com")
+                .putBoolean("migrated_admin_gmail_techboy8416", true)
+                .apply()
+            "techboy8416@gmail.com"
+        } else {
+            if (!prefs.getBoolean("migrated_admin_gmail_techboy8416", false)) {
+                prefs.edit().putBoolean("migrated_admin_gmail_techboy8416", true).apply()
+            }
+            rawAdminGmail
+        }
+        val sendToPlayer = prefs.getBoolean("gmail_send_player", true)
+        val sendToAdmin = prefs.getBoolean("gmail_send_admin", true)
+        val gmailWebhook = prefs.getString("gmail_webhook_url", "") ?: ""
+        val waEnabled = false
+        val waReqLogin = false
+        val waReqSignup = false
+        val waAdminNum = prefs.getString("wa_admin_number", "") ?: ""
+
+        val savedPromoCodes = deserializePromoCodes(prefs.getString("admin_promo_codes_json", null))
+        val cryptoEnabled = prefs.getBoolean("crypto_mining_enabled", true)
+        val cryptoReturnPct = prefs.getFloat("crypto_monthly_return_pct", 16.0f).toDouble()
+        if (prefs.getInt("gst_policy_version", 1) < 2) {
+            prefs.edit()
+                .putFloat("withdrawal_gst_percent", 3.0f)
+                .putInt("gst_policy_version", 2)
+                .apply()
+        }
+        val withdrawGstPct = prefs.getFloat("withdrawal_gst_percent", 3.0f).toDouble()
+        val savedCoinsCsv = prefs.getString("crypto_enabled_coins", "BTC,USDT,SOL,ETH,BNB,XRP")
+            ?: "BTC,USDT,SOL,ETH,BNB,XRP"
+        val enabledCoins = savedCoinsCsv.split(",").map { it.trim().uppercase() }.filter { it.isNotBlank() }
+            .ifEmpty { listOf("BTC", "USDT", "SOL", "ETH", "BNB", "XRP") }
+        val liveMiningVideoEnabled = prefs.getBoolean("btc_live_mining_video_enabled", true)
+        val btcLiveStreamUrl = prefs.getString(
+            "btc_live_stream_url",
+            "https://m.youtube.com/results?search_query=bitcoin+mining+farm+live+4k"
+        ) ?: "https://m.youtube.com/results?search_query=bitcoin+mining+farm+live+4k"
+        val btcMiningApyPct = prefs.getFloat("btc_mining_apy_pct", (cryptoReturnPct * 12.0).toFloat()).toDouble()
+        val btcHashrateMultiplier = prefs.getFloat("btc_hashrate_multiplier", 1.0f).toDouble()
+        val btcPoolDifficultyLabel = prefs.getString("btc_pool_difficulty_label", "AntPool • SHA-256D • 24x7 Verified")
+            ?: "AntPool • SHA-256D • 24x7 Verified"
+        val customMiningPlans = DashboardPlanCatalog.deserializePlans(prefs.getString("custom_mining_plans_json", null))
+        val eNachEnabled = prefs.getBoolean("enach_mandate_enabled", true)
+        val eNachManualApprove = prefs.getBoolean("enach_manual_approval", false)
+
+        _adminConfig.value = _adminConfig.value.copy(
+            masterPin = masterPin,
+            merchantUpiId = merchantUpi,
+            merchantUpiId2 = merchantUpi2,
+            merchantUpiId3 = merchantUpi3,
+            isAutoRotateUpiEnabled = autoRotateUpi,
+            minDepositAmount = minDep,
+            maxDepositAmount = maxDep,
+            minWithdrawalAmount = minWithdraw,
+            bannerTitle = bannerTitle,
+            bannerSubtitle = bannerSub,
+            bannerBadge = bannerBadge,
+            bannerTheme = bannerTheme,
+            bannerCustomImageUrl = bannerImg,
+            homeBanners = savedHomeBanners,
+            promoCodes = savedPromoCodes,
+            otpBackendProxyUrl = otpProxyUrl,
+            isGmailAlertEnabled = gmailEnabled,
+            isGmailOtpEnabled = gmailOtpEnabled,
+            requireGmailOtpOnLogin = gmailOtpReqLogin,
+            adminAlertGmail = adminGmail,
+            sendGmailToPlayer = sendToPlayer,
+            sendGmailToAdmin = sendToAdmin,
+            gmailWebhookUrl = gmailWebhook,
+            isWhatsAppOtpEnabled = waEnabled,
+            requireWhatsAppOtpOnLogin = waReqLogin,
+            requireWhatsAppOtpOnSignup = waReqSignup,
+            adminWhatsAppNumber = waAdminNum,
+            isCryptoMiningEnabled = cryptoEnabled,
+            cryptoMonthlyReturnPct = cryptoReturnPct,
+            withdrawalGstPercent = withdrawGstPct,
+            enabledCryptoCoins = enabledCoins,
+            isLiveMiningVideoEnabled = liveMiningVideoEnabled,
+            btcLiveStreamUrl = btcLiveStreamUrl,
+            btcMiningApyPct = btcMiningApyPct,
+            btcHashrateMultiplier = btcHashrateMultiplier,
+            btcPoolDifficultyLabel = btcPoolDifficultyLabel,
+            customMiningPlans = customMiningPlans,
+            isENachMandateEnabled = eNachEnabled,
+            requireManualENachApproval = eNachManualApprove
+        )
+        restoreAdminConfigGameControlsLocal()
+
+        // Seed Crash History
+        _crashHistory.value = listOf(
+            AviatorHistoryItem(1.45),
+            AviatorHistoryItem(3.20, isHot = true),
+            AviatorHistoryItem(1.12),
+            AviatorHistoryItem(8.40, isHot = true),
+            AviatorHistoryItem(2.05, isHot = true),
+            AviatorHistoryItem(1.02),
+            AviatorHistoryItem(4.75, isHot = true)
+        )
+
+        // Seed initial Aviator live bets lobby
+        generateSimulatedBets()
+
+        // Seed Color Parity History
+        initParityHistory()
+
+        // Seed Big Small History
+        initBigSmallHistory()
+
+        // Seed Fantasy Cricket Data
+        initFantasyData()
+
+        // Load Persisted Users or Seed Default Users
+        val savedMobilesSet = prefs.getStringSet("registered_user_mobiles", emptySet()) ?: emptySet()
+        val savedCsv = (prefs.getString("registered_mobiles_csv", "") ?: "").split(",").filter { it.isNotBlank() }
+        val allSavedMobiles = (savedMobilesSet + savedCsv).toSet()
+
+        val loadedUsers = mutableListOf<User>()
+        for (mob in allSavedMobiles) {
+            val u = loadUserFromPrefs(mob)
+            if (u != null) {
+                loadedUsers.add(u)
+            }
+        }
+        if (loadedUsers.isNotEmpty()) {
+            _allUsers.value = loadedUsers
+        } else {
+            val defaultUser = User(
+                id = "51C-7821",
+                name = "51CLUB VIP Member",
+                mobileNumber = "9876543210",
+                securityPin = "1234",
+                wallet = Wallet(depositBalance = 0.0, winningsBalance = 0.0, bonusBalance = 0.0),
+                vipTier = VipTier.BRONZE,
+                kycStatus = KycStatus.VERIFIED,
+                isFrozen = false,
+                totalGamesPlayed = 0,
+                winStreak = 0,
+                referralCode = "CLUB54321"
+            )
+            val initialList = listOf(
+                defaultUser,
+                User(
+                    id = "51C-5412",
+                    name = "Rahul Sharma",
+                    mobileNumber = "9823001122",
+                    securityPin = "1234",
+                    wallet = Wallet(depositBalance = 0.0, winningsBalance = 0.0, bonusBalance = 0.0),
+                    vipTier = VipTier.SILVER,
+                    kycStatus = KycStatus.VERIFIED,
+                    referralCode = "CLUB01122"
+                ),
+                User(
+                    id = "51C-9923",
+                    name = "Vikram Singh",
+                    mobileNumber = "9711883344",
+                    securityPin = "1234",
+                    wallet = Wallet(depositBalance = 0.0, winningsBalance = 0.0, bonusBalance = 0.0),
+                    vipTier = VipTier.GOLD,
+                    kycStatus = KycStatus.PENDING_VERIFICATION,
+                    referralCode = "CLUB83344"
+                )
+            )
+            _allUsers.value = initialList
+            initialList.forEach { saveUserLocal(it) }
+        }
+
+        // Clean initial dummy seed balance so login shows Rs 0 starting, while preserving real deposits
+        val hasResetDummySeed = prefs.getBoolean("init_zero_bal_seed_v4", false)
+        if (!hasResetDummySeed) {
+            prefs.edit().putBoolean("init_zero_bal_seed_v4", true).commit()
+            val u = loadUserFromPrefs("9876543210")
+            if (u != null && u.wallet.totalBalance == 850.0) {
+                val cleanU = u.copy(wallet = Wallet(depositBalance = 0.0, winningsBalance = 0.0, bonusBalance = 0.0))
+                saveUserLocal(cleanU)
+                updateUserInList(cleanU)
+            }
+        }
+
+        // Transactions list (restore locally persisted ledger first, else initial sample)
+        val savedTxns = deserializeTransactions(prefs.getString("transactions_json", null))
+        _transactions.value = if (savedTxns.isNotEmpty()) {
+            savedTxns.sortedByDescending { it.timestamp }
+        } else {
+            listOf(
+                TransactionRecord(
+                    id = "TXN-8801",
+                    userName = "Rahul Sharma",
+                    userMobile = "9823001122",
+                    type = TransactionType.DEPOSIT,
+                    amount = 500.0,
+                    status = TransactionStatus.PENDING,
+                    paymentMethod = "PhonePe UPI",
+                    utrNumber = "UTR389472198034",
+                    remarks = "Deposit awaiting admin verification"
+                )
+            )
+        }
+
+        // AUTO-RESTORE LOGGED-IN SESSION (Never logout on account refresh or app relaunch)
+        var activeMobile = prefs.getString("active_session_mobile", null)
+        if (activeMobile.isNullOrBlank()) {
+            activeMobile = "9876543210"
+            prefs.edit().putString("active_session_mobile", activeMobile).commit()
+        }
+        val restored = loadUserFromPrefs(activeMobile) ?: _allUsers.value.find { it.mobileNumber == activeMobile }
+        if (restored != null && !restored.isFrozen) {
+            _currentUser.value = restored
+            setupUserDocListener(restored.mobileNumber)
+        }
+    }
+
+    // =========================================================================
+    // REAL-TIME FIRESTORE CLOUD SYNCHRONIZATION (CROSS-DEVICE)
+    // =========================================================================
+
+    private var cryptoPositionsListener: ListenerRegistration? = null
+    private var eNachMandatesListener: ListenerRegistration? = null
+    private var aviatorHistoryListener: ListenerRegistration? = null
+    private var emailAlertsListener: ListenerRegistration? = null
+    private var whatsappOtpListener: ListenerRegistration? = null
+
+    fun restartCloudSync() {
+        adminConfigListener?.remove(); adminConfigListener = null
+        transactionsListener?.remove(); transactionsListener = null
+        allUsersListener?.remove(); allUsersListener = null
+        supportChatListener?.remove(); supportChatListener = null
+        cryptoPositionsListener?.remove(); cryptoPositionsListener = null
+        eNachMandatesListener?.remove(); eNachMandatesListener = null
+        aviatorBetsListener?.remove(); aviatorBetsListener = null
+        aviatorHistoryListener?.remove(); aviatorHistoryListener = null
+        aviatorStateListener?.remove(); aviatorStateListener = null
+        emailAlertsListener?.remove(); emailAlertsListener = null
+        whatsappOtpListener?.remove(); whatsappOtpListener = null
+        initCloudSync()
+        forceSyncAllUsersFromCloud()
+    }
+
+    private fun writeAdminConfigFields(
+        fields: Map<String, Any>,
+        onResult: ((Boolean, String?) -> Unit)? = null
+    ) {
+        val now = System.currentTimeMillis()
+        lastLocalAdminWriteAtMs = now
+        saveAdminConfigGameControlsLocal(_adminConfig.value)
+        val fs = firestore
+        if (fs == null) {
+            onResult?.invoke(false, "Firebase Firestore available nahi hai")
+            return
+        }
+        val payload = HashMap<String, Any>(fields).apply {
+            put("configUpdatedAt", now)
+        }
+        fs.collection("system").document("adminConfig")
+            .set(payload, SetOptions.merge())
+            .addOnSuccessListener {
+                _isCloudConnected.value = true
+                _cloudSyncError.value = null
+                onResult?.invoke(true, null)
+            }
+            .addOnFailureListener { e ->
+                Log.e("GameRepo", "writeAdminConfigFields failed: ${e.message}")
+                val err = e.localizedMessage ?: "Admin config cloud save failed"
+                _cloudSyncError.value = err
+                onResult?.invoke(false, err)
+            }
+    }
+
+    private fun applyAdminConfigSnapshot(snapshot: DocumentSnapshot) {
+        val fs = firestore ?: return
+        _isCloudConnected.value = true
+        _cloudSyncError.value = null
+        if (!snapshot.exists()) {
+            if (!snapshot.metadata.isFromCache) {
+                syncAdminConfigToCloud()
+            }
+            return
+        }
+        try {
+            val data = snapshot.data ?: return
+            val cloudConfigUpdatedAt = (data["configUpdatedAt"] as? Number)?.toLong() ?: 0L
+            val now = System.currentTimeMillis()
+            val hasRecentLocalWrite = lastLocalAdminWriteAtMs > 0L && (now - lastLocalAdminWriteAtMs) < 8_000L
+            if (hasRecentLocalWrite && (snapshot.metadata.hasPendingWrites() || snapshot.metadata.isFromCache || (cloudConfigUpdatedAt in 1L until lastLocalAdminWriteAtMs))) {
+                return
+            }
+                    val crashModeStr = data["crashMode"] as? String ?: "STANDARD_FAIR"
+                    val crashMode = try { CrashControlMode.valueOf(crashModeStr) } catch (_: Exception) { CrashControlMode.STANDARD_FAIR }
+                    val fixedNextCrash = (data["fixedNextCrashValue"] as? Number)?.toDouble() ?: 2.10
+                    val merchantUpi = data["merchantUpiId"] as? String ?: _adminConfig.value.merchantUpiId
+                    val merchantUpi2 = data["merchantUpiId2"] as? String ?: _adminConfig.value.merchantUpiId2
+                    val merchantUpi3 = data["merchantUpiId3"] as? String ?: _adminConfig.value.merchantUpiId3
+                    val autoRotateUpi = data["isAutoRotateUpiEnabled"] as? Boolean ?: _adminConfig.value.isAutoRotateUpiEnabled
+                    val isAviator = data["isAviatorEnabled"] as? Boolean ?: true
+                    val isColor = data["isColorParityEnabled"] as? Boolean ?: true
+                    val isSpin = data["isSpinEnabled"] as? Boolean ?: true
+                    val isFantasy = data["isFantasyEnabled"] as? Boolean ?: true
+                    val isTeenPatti = data["isTeenPattiEnabled"] as? Boolean ?: true
+                    val isDragonTiger = data["isDragonTigerEnabled"] as? Boolean ?: true
+                    val isCarRacing = data["isCarRacingEnabled"] as? Boolean ?: true
+                    val isCricket = data["isCricketBettingEnabled"] as? Boolean ?: true
+                    val isBigSmall = data["isBigSmallEnabled"] as? Boolean ?: true
+
+                    val providerId = data["selectedAviatorProvider"] as? String ?: "spribe"
+                    val provider = AviatorProvider.values().find { it.id == providerId } ?: AviatorProvider.SPRIBE
+
+                    val minDep = (data["minDepositAmount"] as? Number)?.toDouble() ?: 100.0
+                    val maxDep = (data["maxDepositAmount"] as? Number)?.toDouble()?.coerceAtLeast(2000000.0) ?: 2000000.0
+                    val minWithdraw = (data["minWithdrawalAmount"] as? Number)?.toDouble() ?: 100.0
+                    val bTitle = sanitizeBrandingText(data["bannerTitle"] as? String ?: _adminConfig.value.bannerTitle, "51CLUB")
+                    val bSubtitle = sanitizeBrandingText(
+                        data["bannerSubtitle"] as? String ?: _adminConfig.value.bannerSubtitle,
+                        "India's #1 Luxury Gaming • Aviator • Wingo • Live Casino & Sports"
+                    )
+                    val bBadge = sanitizeBrandingText(
+                        data["bannerBadge"] as? String ?: _adminConfig.value.bannerBadge,
+                        "51CLUB OFFICIAL • INSTANT UPI PAYOUT"
+                    )
+                    val bTheme = data["bannerTheme"] as? String ?: _adminConfig.value.bannerTheme
+                    val bCustomImg = data["bannerCustomImageUrl"] as? String ?: _adminConfig.value.bannerCustomImageUrl
+                    val cloudHomeBanners = parseHomeBannersFromCloud(
+                        rawList = data["homeBanners"] as? List<*>,
+                        fallbackSlot1 = HomeBannerConfig(
+                            slot = 1,
+                            title = bTitle,
+                            subtitle = bSubtitle,
+                            badge = bBadge,
+                            theme = bTheme,
+                            customImageUrl = bCustomImg,
+                            targetRoute = "AVIATOR",
+                            actionText = "PLAY NOW ✈️",
+                            isEnabled = true
+                        ),
+                        current = _adminConfig.value.homeBanners
+                    )
+
+                    val broadcastMsg = sanitizeBrandingText(
+                        data["broadcastMessage"] as? String ?: _adminConfig.value.broadcast.message,
+                        "Welcome to 51CLUB! Play Aviator, Wingo, Teen Patti, Ludo & Sports with Safe Vault 0.1% interest & instant UPI payouts."
+                    )
+                    val broadcastTitle = sanitizeBrandingText(
+                        data["broadcastTitle"] as? String ?: _adminConfig.value.broadcast.title,
+                        "Official Announcement"
+                    )
+                    val broadcastEnabled = data["broadcastEnabled"] as? Boolean ?: _adminConfig.value.broadcast.isEnabled
+
+                    val maintenanceMode = data["maintenanceMode"] as? Boolean ?: false
+                    val maintenanceMsg = data["maintenanceMessage"] as? String ?: "System upgrade in progress."
+
+                    val defRefBonus = (data["defaultReferralBonus"] as? Number)?.toDouble() ?: 100.0
+                    val welBonus = (data["welcomeBonusAmount"] as? Number)?.toDouble() ?: 100.0
+                    val dailyBonus = (data["dailyLoginBonus"] as? Number)?.toDouble() ?: 10.0
+                    val dailyCheckInAmt = (data["dailyCheckInAmount"] as? Number)?.toDouble() ?: 10.0
+                    val isDailyBonus = data["isDailyBonusEnabled"] as? Boolean ?: true
+
+                    val colorOverrideStr = data["colorOverride"] as? String
+                    val colorOverride = if (!colorOverrideStr.isNullOrBlank()) {
+                        try { ParityColor.valueOf(colorOverrideStr) } catch (_: Exception) { null }
+                    } else null
+                    val numOverride = (data["numberOverride"] as? Number)?.toInt()?.takeIf { it in 0..9 }
+
+                    val teenPattiModeStr = data["teenPattiMode"] as? String ?: "FAIR"
+                    val teenPattiMode = try { TeenPattiRigMode.valueOf(teenPattiModeStr) } catch (_: Exception) { TeenPattiRigMode.FAIR }
+
+                    val dragonTigerStr = data["dragonTigerOverride"] as? String
+                    val dragonTiger = if (!dragonTigerStr.isNullOrBlank()) {
+                        try { DragonTigerChoice.valueOf(dragonTigerStr) } catch (_: Exception) { null }
+                    } else null
+
+                    val carRacingStr = data["carRacingOverride"] as? String
+                    val carRacing = if (!carRacingStr.isNullOrBlank()) {
+                        try { CarBrand.valueOf(carRacingStr) } catch (_: Exception) { null }
+                    } else null
+
+                    val cricketBallStr = data["cricketBallOverride"] as? String
+                    val cricketBall = if (!cricketBallStr.isNullOrBlank()) {
+                        try { CricketBallOutcome.valueOf(cricketBallStr) } catch (_: Exception) { null }
+                    } else null
+
+                    val bigSmallChoiceStr = data["bigSmallOverride"] as? String
+                    val bigSmallChoice = if (!bigSmallChoiceStr.isNullOrBlank()) {
+                        try { BigSmallChoice.valueOf(bigSmallChoiceStr) } catch (_: Exception) { null }
+                    } else null
+                    val bigSmallNum = (data["bigSmallNumberOverride"] as? Number)?.toInt()?.takeIf { it in 0..9 }
+
+                    val cloudPromoCodes = parsePromoCodesFromCloud(
+                        rawList = data["promoCodes"] as? List<*>,
+                        current = _adminConfig.value.promoCodes
+                    )
+
+                    _adminConfig.value = _adminConfig.value.copy(
+                        crashMode = crashMode,
+                        fixedNextCrashValue = fixedNextCrash,
+                        selectedAviatorProvider = provider,
+                        merchantUpiId = merchantUpi,
+                        merchantUpiId2 = merchantUpi2,
+                        merchantUpiId3 = merchantUpi3,
+                        isAutoRotateUpiEnabled = autoRotateUpi,
+                        isAviatorEnabled = isAviator,
+                        isColorParityEnabled = isColor,
+                        isSpinEnabled = isSpin,
+                        isFantasyEnabled = isFantasy,
+                        isTeenPattiEnabled = isTeenPatti,
+                        isDragonTigerEnabled = isDragonTiger,
+                        isCarRacingEnabled = isCarRacing,
+                        isCricketBettingEnabled = isCricket,
+                        isBigSmallEnabled = isBigSmall,
+                        isLudoEnabled = data["isLudoEnabled"] as? Boolean ?: _adminConfig.value.isLudoEnabled,
+                        isFruitsEnabled = data["isFruitsEnabled"] as? Boolean ?: _adminConfig.value.isFruitsEnabled,
+                        isEagleEnabled = data["isEagleEnabled"] as? Boolean ?: _adminConfig.value.isEagleEnabled,
+                        isChickenRoadEnabled = data["isChickenRoadEnabled"] as? Boolean ?: _adminConfig.value.isChickenRoadEnabled,
+                        isMinesEnabled = data["isMinesEnabled"] as? Boolean ?: _adminConfig.value.isMinesEnabled,
+                        isBalloonEnabled = data["isBalloonEnabled"] as? Boolean ?: _adminConfig.value.isBalloonEnabled,
+                        isFortuneCatchEnabled = data["isFortuneCatchEnabled"] as? Boolean ?: _adminConfig.value.isFortuneCatchEnabled,
+                        isRollxSpinEnabled = data["isRollxSpinEnabled"] as? Boolean ?: _adminConfig.value.isRollxSpinEnabled,
+                        isMultiHot5Enabled = data["isMultiHot5Enabled"] as? Boolean ?: _adminConfig.value.isMultiHot5Enabled,
+                        isMineIslandEnabled = data["isMineIslandEnabled"] as? Boolean ?: _adminConfig.value.isMineIslandEnabled,
+                        isLiveCasinoEnabled = data["isLiveCasinoEnabled"] as? Boolean ?: _adminConfig.value.isLiveCasinoEnabled,
+                        isHotCricketEnabled = data["isHotCricketEnabled"] as? Boolean ?: _adminConfig.value.isHotCricketEnabled,
+                        isTrainXEnabled = data["isTrainXEnabled"] as? Boolean ?: _adminConfig.value.isTrainXEnabled,
+                        isTornadoRouletteEnabled = data["isTornadoRouletteEnabled"] as? Boolean ?: _adminConfig.value.isTornadoRouletteEnabled,
+                        isCarXEnabled = data["isCarXEnabled"] as? Boolean ?: _adminConfig.value.isCarXEnabled,
+                        isBichoEnabled = data["isBichoEnabled"] as? Boolean ?: _adminConfig.value.isBichoEnabled,
+                        isRollxSmartEnabled = data["isRollxSmartEnabled"] as? Boolean ?: _adminConfig.value.isRollxSmartEnabled,
+                        isTripleChanceEnabled = data["isTripleChanceEnabled"] as? Boolean ?: _adminConfig.value.isTripleChanceEnabled,
+                        isMiniRouletteEnabled = data["isMiniRouletteEnabled"] as? Boolean ?: _adminConfig.value.isMiniRouletteEnabled,
+                        isFishPrawnCrabEnabled = data["isFishPrawnCrabEnabled"] as? Boolean ?: _adminConfig.value.isFishPrawnCrabEnabled,
+                        isPokerRouletteEnabled = data["isPokerRouletteEnabled"] as? Boolean ?: _adminConfig.value.isPokerRouletteEnabled,
+                        isRoyalRummyEnabled = data["isRoyalRummyEnabled"] as? Boolean ?: _adminConfig.value.isRoyalRummyEnabled,
+                        isPoolChampsEnabled = data["isPoolChampsEnabled"] as? Boolean ?: _adminConfig.value.isPoolChampsEnabled,
+                        isSnakesNumbersEnabled = data["isSnakesNumbersEnabled"] as? Boolean ?: _adminConfig.value.isSnakesNumbersEnabled,
+                        isBingoSkillEnabled = data["isBingoSkillEnabled"] as? Boolean ?: _adminConfig.value.isBingoSkillEnabled,
+                        isCarromEnabled = data["isCarromEnabled"] as? Boolean ?: _adminConfig.value.isCarromEnabled,
+                        isFruitDartEnabled = data["isFruitDartEnabled"] as? Boolean ?: _adminConfig.value.isFruitDartEnabled,
+                        isSpeedChessEnabled = data["isSpeedChessEnabled"] as? Boolean ?: _adminConfig.value.isSpeedChessEnabled,
+                        isFruitChopEnabled = data["isFruitChopEnabled"] as? Boolean ?: _adminConfig.value.isFruitChopEnabled,
+                        isBlockPuzzleEnabled = data["isBlockPuzzleEnabled"] as? Boolean ?: _adminConfig.value.isBlockPuzzleEnabled,
+                        isSurferSharkEnabled = data["isSurferSharkEnabled"] as? Boolean ?: _adminConfig.value.isSurferSharkEnabled,
+                        isDragonGemsEnabled = data["isDragonGemsEnabled"] as? Boolean ?: _adminConfig.value.isDragonGemsEnabled,
+                        isVortexEnabled = data["isVortexEnabled"] as? Boolean ?: _adminConfig.value.isVortexEnabled,
+                        isK3Enabled = data["isK3Enabled"] as? Boolean ?: _adminConfig.value.isK3Enabled,
+                        is5DEnabled = data["is5DEnabled"] as? Boolean ?: _adminConfig.value.is5DEnabled,
+                        isTrxWinEnabled = data["isTrxWinEnabled"] as? Boolean ?: _adminConfig.value.isTrxWinEnabled,
+                        isMotoRacingEnabled = data["isMotoRacingEnabled"] as? Boolean ?: _adminConfig.value.isMotoRacingEnabled,
+                        masterPin = (data["masterPin"] as? String)?.takeIf { it.length == 4 } ?: _adminConfig.value.masterPin,
+
+                        minDepositAmount = minDep,
+                        maxDepositAmount = maxDep,
+                        minWithdrawalAmount = minWithdraw,
+                        bannerTitle = bTitle,
+                        bannerSubtitle = bSubtitle,
+                        bannerBadge = bBadge,
+                        bannerTheme = bTheme,
+                        bannerCustomImageUrl = bCustomImg,
+                        homeBanners = cloudHomeBanners,
+                        promoCodes = cloudPromoCodes,
+                        broadcast = SystemBroadcast("BC-1", broadcastTitle, broadcastMsg, broadcastEnabled),
+                        maintenanceMode = maintenanceMode,
+                        maintenanceMessage = maintenanceMsg,
+                        defaultReferralBonus = defRefBonus,
+                        welcomeBonusAmount = welBonus,
+                        dailyLoginBonus = dailyBonus,
+                        dailyCheckInAmount = dailyCheckInAmt,
+                        isDailyBonusEnabled = isDailyBonus,
+
+                        // All Games Outcome Rigging & Player Wins (खिलाड़ी जीतेगा YES / हारेगा NO)
+                        aviatorPlayerWins = data["aviatorPlayerWins"] as? Boolean ?: _adminConfig.value.aviatorPlayerWins,
+                        aviatorOutcomeMode = data["aviatorOutcomeMode"] as? String ?: _adminConfig.value.aviatorOutcomeMode,
+                        isAviatorAutoCrashAboveEnabled = data["isAviatorAutoCrashAboveEnabled"] as? Boolean ?: _adminConfig.value.isAviatorAutoCrashAboveEnabled,
+                        aviatorAutoCrashAboveAmount = (data["aviatorAutoCrashAboveAmount"] as? Number)?.toDouble() ?: _adminConfig.value.aviatorAutoCrashAboveAmount,
+                        aviatorAutoCrashTargetValue = (data["aviatorAutoCrashTargetValue"] as? Number)?.toDouble() ?: _adminConfig.value.aviatorAutoCrashTargetValue,
+                        isThreeCrashOneHighPatternEnabled = data["isThreeCrashOneHighPatternEnabled"] as? Boolean ?: _adminConfig.value.isThreeCrashOneHighPatternEnabled,
+                        aviatorCrashPatternCount = ((data["aviatorCrashPatternCount"] as? Number)?.toInt() ?: _adminConfig.value.aviatorCrashPatternCount).coerceIn(1, 10),
+                        autoKillPlayer = data["autoKillPlayer"] as? Boolean ?: _adminConfig.value.autoKillPlayer,
+                        providerCrashOverrides = (data["providerCrashOverrides"] as? Map<*, *>)?.entries
+                            ?.mapNotNull { (k, v) -> if (k is String && v is Number) k to v.toDouble() else null }
+                            ?.toMap() ?: _adminConfig.value.providerCrashOverrides,
+
+                        bigSmallPlayerWins = data["bigSmallPlayerWins"] as? Boolean ?: _adminConfig.value.bigSmallPlayerWins,
+                        bigSmallOutcomeMode = data["bigSmallOutcomeMode"] as? String
+                            ?: (data["bigSmallPlayerWins"] as? Boolean)?.let { if (it) "PLAYER_WIN" else "HOUSE_WIN" }
+                            ?: _adminConfig.value.bigSmallOutcomeMode,
+                        bigSmallOverride = bigSmallChoice,
+                        bigSmallNumberOverride = bigSmallNum,
+
+                        colorParityPlayerWins = data["colorParityPlayerWins"] as? Boolean ?: _adminConfig.value.colorParityPlayerWins,
+                        colorParityOutcomeMode = data["colorParityOutcomeMode"] as? String
+                            ?: (data["colorParityPlayerWins"] as? Boolean)?.let { if (it) "PLAYER_WIN" else "HOUSE_WIN" }
+                            ?: _adminConfig.value.colorParityOutcomeMode,
+                        colorPredictionOverride = colorOverride,
+                        colorPredictionNumberOverride = numOverride,
+
+                        spinPlayerWins = data["spinPlayerWins"] as? Boolean ?: _adminConfig.value.spinPlayerWins,
+                        spinOutcomeMode = data["spinOutcomeMode"] as? String
+                            ?: (data["spinPlayerWins"] as? Boolean)?.let { if (it) "PLAYER_WIN" else "HOUSE_WIN" }
+                            ?: _adminConfig.value.spinOutcomeMode,
+
+                        teenPattiPlayerWins = data["teenPattiPlayerWins"] as? Boolean ?: _adminConfig.value.teenPattiPlayerWins,
+                        teenPattiMode = teenPattiMode,
+
+                        dragonTigerPlayerWins = data["dragonTigerPlayerWins"] as? Boolean ?: _adminConfig.value.dragonTigerPlayerWins,
+                        dragonTigerOutcomeMode = data["dragonTigerOutcomeMode"] as? String
+                            ?: (data["dragonTigerPlayerWins"] as? Boolean)?.let { if (it) "PLAYER_WIN" else "HOUSE_WIN" }
+                            ?: _adminConfig.value.dragonTigerOutcomeMode,
+                        dragonTigerOverride = dragonTiger,
+
+                        carRacingPlayerWins = data["carRacingPlayerWins"] as? Boolean ?: _adminConfig.value.carRacingPlayerWins,
+                        carRacingOutcomeMode = data["carRacingOutcomeMode"] as? String
+                            ?: (data["carRacingPlayerWins"] as? Boolean)?.let { if (it) "PLAYER_WIN" else "HOUSE_WIN" }
+                            ?: _adminConfig.value.carRacingOutcomeMode,
+                        carRacingOverride = carRacing,
+
+                        cricketPlayerWins = data["cricketPlayerWins"] as? Boolean ?: _adminConfig.value.cricketPlayerWins,
+                        cricketOutcomeMode = data["cricketOutcomeMode"] as? String
+                            ?: (data["cricketPlayerWins"] as? Boolean)?.let { if (it) "PLAYER_WIN" else "HOUSE_WIN" }
+                            ?: _adminConfig.value.cricketOutcomeMode,
+                        cricketBallOverride = cricketBall,
+
+                        ludoPlayerWins = data["ludoPlayerWins"] as? Boolean ?: (data["ludoRigMode"] == "PLAYER_WIN"),
+                        ludoRigMode = try { LudoRigMode.valueOf(data["ludoRigMode"] as? String ?: "BOT_WIN") } catch (_: Exception) { LudoRigMode.BOT_WIN },
+                        ludoDiceOverride = (data["ludoDiceOverride"] as? Number)?.toInt()?.takeIf { it in 1..6 },
+
+                        fruitsPlayerWins = data["fruitsPlayerWins"] as? Boolean ?: _adminConfig.value.fruitsPlayerWins,
+                        fruitsOutcomeMode = data["fruitsOutcomeMode"] as? String ?: _adminConfig.value.fruitsOutcomeMode,
+
+                        eaglePlayerWins = data["eaglePlayerWins"] as? Boolean ?: _adminConfig.value.eaglePlayerWins,
+                        eagleCrashTarget = (data["eagleCrashTarget"] as? Number)?.toDouble() ?: _adminConfig.value.eagleCrashTarget,
+                        eagleRigMode = data["eagleRigMode"] as? String ?: _adminConfig.value.eagleRigMode,
+
+                        chickenRoadPlayerWins = data["chickenRoadPlayerWins"] as? Boolean ?: _adminConfig.value.chickenRoadPlayerWins,
+                        chickenRoadOutcomeMode = data["chickenRoadOutcomeMode"] as? String
+                            ?: (data["chickenRoadPlayerWins"] as? Boolean)?.let { if (it) "PLAYER_WIN" else "HOUSE_WIN" }
+                            ?: _adminConfig.value.chickenRoadOutcomeMode,
+                        chickenSafeLanes = (data["chickenSafeLanes"] as? Number)?.toInt() ?: _adminConfig.value.chickenSafeLanes,
+
+                        minesPlayerWins = data["minesPlayerWins"] as? Boolean ?: _adminConfig.value.minesPlayerWins,
+                        minesRigMode = data["minesRigMode"] as? String ?: _adminConfig.value.minesRigMode,
+
+                        balloonPlayerWins = data["balloonPlayerWins"] as? Boolean ?: _adminConfig.value.balloonPlayerWins,
+                        balloonOutcomeMode = data["balloonOutcomeMode"] as? String
+                            ?: (data["balloonPlayerWins"] as? Boolean)?.let { if (it) "PLAYER_WIN" else "HOUSE_WIN" }
+                            ?: _adminConfig.value.balloonOutcomeMode,
+                        balloonPopTarget = (data["balloonPopTarget"] as? Number)?.toDouble() ?: _adminConfig.value.balloonPopTarget,
+
+                        fortuneCatchPlayerWins = data["fortuneCatchPlayerWins"] as? Boolean ?: _adminConfig.value.fortuneCatchPlayerWins,
+                        fortuneCatchOutcomeMode = data["fortuneCatchOutcomeMode"] as? String
+                            ?: (data["fortuneCatchPlayerWins"] as? Boolean)?.let { if (it) "PLAYER_WIN" else "HOUSE_WIN" }
+                            ?: _adminConfig.value.fortuneCatchOutcomeMode,
+                        fortuneCatchMultiplier = (data["fortuneCatchMultiplier"] as? Number)?.toDouble() ?: _adminConfig.value.fortuneCatchMultiplier,
+
+                        rollxSpinPlayerWins = data["rollxSpinPlayerWins"] as? Boolean ?: _adminConfig.value.rollxSpinPlayerWins,
+                        rollxSpinOutcomeMode = data["rollxSpinOutcomeMode"] as? String
+                            ?: (data["rollxSpinPlayerWins"] as? Boolean)?.let { if (it) "PLAYER_WIN" else "HOUSE_WIN" }
+                            ?: _adminConfig.value.rollxSpinOutcomeMode,
+                        rollxSpinWinningSector = (data["rollxSpinWinningSector"] as? Number)?.toInt() ?: _adminConfig.value.rollxSpinWinningSector,
+
+                        multiHot5PlayerWins = data["multiHot5PlayerWins"] as? Boolean ?: _adminConfig.value.multiHot5PlayerWins,
+                        multiHot5Mode = data["multiHot5Mode"] as? String ?: _adminConfig.value.multiHot5Mode,
+
+                        mineIslandPlayerWins = data["mineIslandPlayerWins"] as? Boolean ?: _adminConfig.value.mineIslandPlayerWins,
+                        mineIslandOutcomeMode = data["mineIslandOutcomeMode"] as? String
+                            ?: (data["mineIslandPlayerWins"] as? Boolean)?.let { if (it) "PLAYER_WIN" else "HOUSE_WIN" }
+                            ?: _adminConfig.value.mineIslandOutcomeMode,
+                        mineIslandSafeIslands = (data["mineIslandSafeIslands"] as? Number)?.toInt() ?: _adminConfig.value.mineIslandSafeIslands,
+
+                        liveCasinoPlayerWins = data["liveCasinoPlayerWins"] as? Boolean ?: _adminConfig.value.liveCasinoPlayerWins,
+                        liveCasinoOutcomeMode = data["liveCasinoOutcomeMode"] as? String
+                            ?: if (data["liveCasinoPlayerWins"] as? Boolean == true) "PLAYER_WIN" else _adminConfig.value.liveCasinoOutcomeMode,
+                        disabledCasinoTables = (data["disabledCasinoTables"] as? List<*>)?.mapNotNull { it as? String }
+                            ?: _adminConfig.value.disabledCasinoTables,
+                        casinoTableOutcomes = (data["casinoTableOutcomes"] as? Map<*, *>)?.entries
+                            ?.mapNotNull { (k, v) -> if (k is String && v is String) k to v else null }
+                            ?.toMap() ?: _adminConfig.value.casinoTableOutcomes,
+
+                        hotCricketPlayerWins = data["hotCricketPlayerWins"] as? Boolean ?: _adminConfig.value.hotCricketPlayerWins,
+                        hotCricketOutcomeMode = data["hotCricketOutcomeMode"] as? String ?: _adminConfig.value.hotCricketOutcomeMode,
+                        hotCricketFixedCrash = (data["hotCricketFixedCrash"] as? Number)?.toDouble() ?: _adminConfig.value.hotCricketFixedCrash,
+
+                        trainXPlayerWins = data["trainXPlayerWins"] as? Boolean ?: _adminConfig.value.trainXPlayerWins,
+                        trainXOutcomeMode = data["trainXOutcomeMode"] as? String ?: _adminConfig.value.trainXOutcomeMode,
+
+                        tornadoRoulettePlayerWins = data["tornadoRoulettePlayerWins"] as? Boolean ?: _adminConfig.value.tornadoRoulettePlayerWins,
+                        tornadoRouletteOutcomeMode = data["tornadoRouletteOutcomeMode"] as? String ?: _adminConfig.value.tornadoRouletteOutcomeMode,
+                        tornadoRouletteForcedNumber = (data["tornadoRouletteForcedNumber"] as? Number)?.toInt() ?: _adminConfig.value.tornadoRouletteForcedNumber,
+
+                        carXPlayerWins = data["carXPlayerWins"] as? Boolean ?: _adminConfig.value.carXPlayerWins,
+                        carXOutcomeMode = data["carXOutcomeMode"] as? String ?: _adminConfig.value.carXOutcomeMode,
+
+                        bichoPlayerWins = data["bichoPlayerWins"] as? Boolean ?: _adminConfig.value.bichoPlayerWins,
+                        bichoOutcomeMode = data["bichoOutcomeMode"] as? String ?: _adminConfig.value.bichoOutcomeMode,
+                        bichoForcedAnimal = (data["bichoForcedAnimal"] as? Number)?.toInt() ?: _adminConfig.value.bichoForcedAnimal,
+
+                        rollxSmartPlayerWins = data["rollxSmartPlayerWins"] as? Boolean ?: _adminConfig.value.rollxSmartPlayerWins,
+                        rollxSmartOutcomeMode = data["rollxSmartOutcomeMode"] as? String ?: _adminConfig.value.rollxSmartOutcomeMode,
+
+                        tripleChancePlayerWins = data["tripleChancePlayerWins"] as? Boolean ?: _adminConfig.value.tripleChancePlayerWins,
+                        tripleChanceOutcomeMode = data["tripleChanceOutcomeMode"] as? String ?: _adminConfig.value.tripleChanceOutcomeMode,
+                        tripleChanceForcedCode = data["tripleChanceForcedCode"] as? String ?: _adminConfig.value.tripleChanceForcedCode,
+
+                        miniRoulettePlayerWins = data["miniRoulettePlayerWins"] as? Boolean ?: _adminConfig.value.miniRoulettePlayerWins,
+                        miniRouletteOutcomeMode = data["miniRouletteOutcomeMode"] as? String ?: _adminConfig.value.miniRouletteOutcomeMode,
+                        miniRouletteForcedNumber = (data["miniRouletteForcedNumber"] as? Number)?.toInt() ?: _adminConfig.value.miniRouletteForcedNumber,
+
+                        fishPrawnCrabPlayerWins = data["fishPrawnCrabPlayerWins"] as? Boolean ?: _adminConfig.value.fishPrawnCrabPlayerWins,
+                        fishPrawnCrabOutcomeMode = data["fishPrawnCrabOutcomeMode"] as? String ?: _adminConfig.value.fishPrawnCrabOutcomeMode,
+
+                        pokerRoulettePlayerWins = data["pokerRoulettePlayerWins"] as? Boolean ?: _adminConfig.value.pokerRoulettePlayerWins,
+                        pokerRouletteOutcomeMode = data["pokerRouletteOutcomeMode"] as? String ?: _adminConfig.value.pokerRouletteOutcomeMode,
+
+                        royalRummyPlayerWins = data["royalRummyPlayerWins"] as? Boolean ?: _adminConfig.value.royalRummyPlayerWins,
+                        royalRummyOutcomeMode = data["royalRummyOutcomeMode"] as? String ?: _adminConfig.value.royalRummyOutcomeMode,
+                        poolChampsPlayerWins = data["poolChampsPlayerWins"] as? Boolean ?: _adminConfig.value.poolChampsPlayerWins,
+                        poolChampsOutcomeMode = data["poolChampsOutcomeMode"] as? String ?: _adminConfig.value.poolChampsOutcomeMode,
+                        snakesNumbersPlayerWins = data["snakesNumbersPlayerWins"] as? Boolean ?: _adminConfig.value.snakesNumbersPlayerWins,
+                        snakesNumbersOutcomeMode = data["snakesNumbersOutcomeMode"] as? String ?: _adminConfig.value.snakesNumbersOutcomeMode,
+                        bingoSkillPlayerWins = data["bingoSkillPlayerWins"] as? Boolean ?: _adminConfig.value.bingoSkillPlayerWins,
+                        bingoSkillOutcomeMode = data["bingoSkillOutcomeMode"] as? String ?: _adminConfig.value.bingoSkillOutcomeMode,
+                        carromPlayerWins = data["carromPlayerWins"] as? Boolean ?: _adminConfig.value.carromPlayerWins,
+                        carromOutcomeMode = data["carromOutcomeMode"] as? String ?: _adminConfig.value.carromOutcomeMode,
+                        fruitDartPlayerWins = data["fruitDartPlayerWins"] as? Boolean ?: _adminConfig.value.fruitDartPlayerWins,
+                        fruitDartOutcomeMode = data["fruitDartOutcomeMode"] as? String ?: _adminConfig.value.fruitDartOutcomeMode,
+                        speedChessPlayerWins = data["speedChessPlayerWins"] as? Boolean ?: _adminConfig.value.speedChessPlayerWins,
+                        speedChessOutcomeMode = data["speedChessOutcomeMode"] as? String ?: _adminConfig.value.speedChessOutcomeMode,
+                        fruitChopPlayerWins = data["fruitChopPlayerWins"] as? Boolean ?: _adminConfig.value.fruitChopPlayerWins,
+                        fruitChopOutcomeMode = data["fruitChopOutcomeMode"] as? String ?: _adminConfig.value.fruitChopOutcomeMode,
+                        blockPuzzlePlayerWins = data["blockPuzzlePlayerWins"] as? Boolean ?: _adminConfig.value.blockPuzzlePlayerWins,
+                        blockPuzzleOutcomeMode = data["blockPuzzleOutcomeMode"] as? String ?: _adminConfig.value.blockPuzzleOutcomeMode,
+                        surferSharkPlayerWins = data["surferSharkPlayerWins"] as? Boolean ?: _adminConfig.value.surferSharkPlayerWins,
+                        surferSharkOutcomeMode = data["surferSharkOutcomeMode"] as? String ?: _adminConfig.value.surferSharkOutcomeMode,
+                        dragonGemsPlayerWins = data["dragonGemsPlayerWins"] as? Boolean ?: _adminConfig.value.dragonGemsPlayerWins,
+                        dragonGemsOutcomeMode = data["dragonGemsOutcomeMode"] as? String ?: _adminConfig.value.dragonGemsOutcomeMode,
+                        vortexPlayerWins = data["vortexPlayerWins"] as? Boolean ?: _adminConfig.value.vortexPlayerWins,
+                        vortexOutcomeMode = data["vortexOutcomeMode"] as? String ?: _adminConfig.value.vortexOutcomeMode,
+                        k3PlayerWins = data["k3PlayerWins"] as? Boolean ?: _adminConfig.value.k3PlayerWins,
+                        k3OutcomeMode = data["k3OutcomeMode"] as? String ?: _adminConfig.value.k3OutcomeMode,
+                        fiveDPlayerWins = data["fiveDPlayerWins"] as? Boolean ?: _adminConfig.value.fiveDPlayerWins,
+                        fiveDOutcomeMode = data["fiveDOutcomeMode"] as? String ?: _adminConfig.value.fiveDOutcomeMode,
+                        trxWinPlayerWins = data["trxWinPlayerWins"] as? Boolean ?: _adminConfig.value.trxWinPlayerWins,
+                        trxWinOutcomeMode = data["trxWinOutcomeMode"] as? String ?: _adminConfig.value.trxWinOutcomeMode,
+                        motoRacingPlayerWins = data["motoRacingPlayerWins"] as? Boolean ?: _adminConfig.value.motoRacingPlayerWins,
+                        motoRacingOutcomeMode = data["motoRacingOutcomeMode"] as? String ?: _adminConfig.value.motoRacingOutcomeMode,
+
+                        otpBackendProxyUrl = (data["otpBackendProxyUrl"] as? String)?.takeIf { it.isNotBlank() }
+                            ?: _adminConfig.value.otpBackendProxyUrl,
+                        isGmailAlertEnabled = data["isGmailAlertEnabled"] as? Boolean ?: _adminConfig.value.isGmailAlertEnabled,
+                        isGmailOtpEnabled = data["isGmailOtpEnabled"] as? Boolean ?: _adminConfig.value.isGmailOtpEnabled,
+                        requireGmailOtpOnLogin = data["requireGmailOtpOnLogin"] as? Boolean ?: _adminConfig.value.requireGmailOtpOnLogin,
+                        adminAlertGmail = run {
+                            val cloudGmail = (data["adminAlertGmail"] as? String)?.trim().orEmpty()
+                            if (cloudGmail.equals("shribhagwanv5@gmail.com", ignoreCase = true) &&
+                                !prefs.getBoolean("synced_techboy8416_cloud", false)
+                            ) {
+                                prefs.edit()
+                                    .putBoolean("synced_techboy8416_cloud", true)
+                                    .putString("admin_alert_gmail", "techboy8416@gmail.com")
+                                    .apply()
+                                fs.collection("system").document("adminConfig")
+                                    .set(hashMapOf("adminAlertGmail" to "techboy8416@gmail.com"), SetOptions.merge())
+                                "techboy8416@gmail.com"
+                            } else {
+                                cloudGmail.takeIf { it.isNotBlank() } ?: _adminConfig.value.adminAlertGmail
+                            }
+                        },
+                        sendGmailToPlayer = data["sendGmailToPlayer"] as? Boolean ?: _adminConfig.value.sendGmailToPlayer,
+                        sendGmailToAdmin = data["sendGmailToAdmin"] as? Boolean ?: _adminConfig.value.sendGmailToAdmin,
+                        gmailWebhookUrl = (data["gmailWebhookUrl"] as? String)?.takeIf { it.isNotBlank() }
+                            ?: _adminConfig.value.gmailWebhookUrl,
+
+                        isWhatsAppOtpEnabled = data["isWhatsAppOtpEnabled"] as? Boolean ?: _adminConfig.value.isWhatsAppOtpEnabled,
+                        requireWhatsAppOtpOnLogin = data["requireWhatsAppOtpOnLogin"] as? Boolean ?: _adminConfig.value.requireWhatsAppOtpOnLogin,
+                        requireWhatsAppOtpOnSignup = data["requireWhatsAppOtpOnSignup"] as? Boolean ?: _adminConfig.value.requireWhatsAppOtpOnSignup,
+                        adminWhatsAppNumber = data["adminWhatsAppNumber"] as? String ?: _adminConfig.value.adminWhatsAppNumber,
+
+                        isCryptoMiningEnabled = data["isCryptoMiningEnabled"] as? Boolean ?: _adminConfig.value.isCryptoMiningEnabled,
+                        cryptoMonthlyReturnPct = (data["cryptoMonthlyReturnPct"] as? Number)?.toDouble() ?: _adminConfig.value.cryptoMonthlyReturnPct,
+                        withdrawalGstPercent = (data["withdrawalGstPercent"] as? Number)?.toDouble() ?: _adminConfig.value.withdrawalGstPercent,
+                        enabledCryptoCoins = (data["enabledCryptoCoins"] as? List<*>)?.mapNotNull { (it as? String)?.trim()?.uppercase() }
+                            ?.takeIf { it.isNotEmpty() } ?: _adminConfig.value.enabledCryptoCoins,
+                        isLiveMiningVideoEnabled = data["isLiveMiningVideoEnabled"] as? Boolean ?: _adminConfig.value.isLiveMiningVideoEnabled,
+                        btcLiveStreamUrl = (data["btcLiveStreamUrl"] as? String)?.takeIf { it.isNotBlank() } ?: _adminConfig.value.btcLiveStreamUrl,
+                        btcMiningApyPct = (data["btcMiningApyPct"] as? Number)?.toDouble() ?: _adminConfig.value.btcMiningApyPct,
+                        btcHashrateMultiplier = (data["btcHashrateMultiplier"] as? Number)?.toDouble() ?: _adminConfig.value.btcHashrateMultiplier,
+                        btcPoolDifficultyLabel = (data["btcPoolDifficultyLabel"] as? String)?.takeIf { it.isNotBlank() } ?: _adminConfig.value.btcPoolDifficultyLabel,
+                        customMiningPlans = if (data.containsKey("customMiningPlansJson")) {
+                            val rawPlansJson = data["customMiningPlansJson"] as? String
+                            if (rawPlansJson.isNullOrBlank()) emptyList()
+                            else DashboardPlanCatalog.deserializePlans(rawPlansJson)
+                        } else {
+                            _adminConfig.value.customMiningPlans
+                        },
+                        isENachMandateEnabled = data["isENachMandateEnabled"] as? Boolean ?: _adminConfig.value.isENachMandateEnabled,
+                        requireManualENachApproval = data["requireManualENachApproval"] as? Boolean ?: _adminConfig.value.requireManualENachApproval
+                    )
+
+                    saveAdminConfigGameControlsLocal(_adminConfig.value)
+                    prefs.edit()
+                        .putString("master_pin", _adminConfig.value.masterPin)
+                        .putString("merchant_upi", merchantUpi)
+                        .putString("merchant_upi_2", merchantUpi2)
+                        .putString("merchant_upi_3", merchantUpi3)
+                        .putBoolean("auto_rotate_upi_enabled", autoRotateUpi)
+                        .putString("banner_title", bTitle)
+                        .putString("banner_subtitle", bSubtitle)
+                        .putString("banner_badge", bBadge)
+                        .putString("banner_theme", bTheme)
+                        .putString("banner_custom_img", bCustomImg)
+                        .putString("home_banners_json", serializeHomeBanners(cloudHomeBanners))
+                        .putString("admin_promo_codes_json", serializePromoCodes(cloudPromoCodes))
+                        .putBoolean("crypto_mining_enabled", _adminConfig.value.isCryptoMiningEnabled)
+                        .putFloat("crypto_monthly_return_pct", _adminConfig.value.cryptoMonthlyReturnPct.toFloat())
+                        .putFloat("withdrawal_gst_percent", _adminConfig.value.withdrawalGstPercent.toFloat())
+                        .putString("crypto_enabled_coins", _adminConfig.value.enabledCryptoCoins.joinToString(","))
+                        .putBoolean("btc_live_mining_video_enabled", _adminConfig.value.isLiveMiningVideoEnabled)
+                        .putString("btc_live_stream_url", _adminConfig.value.btcLiveStreamUrl)
+                        .putFloat("btc_mining_apy_pct", _adminConfig.value.btcMiningApyPct.toFloat())
+                        .putFloat("btc_hashrate_multiplier", _adminConfig.value.btcHashrateMultiplier.toFloat())
+                        .putString("btc_pool_difficulty_label", _adminConfig.value.btcPoolDifficultyLabel)
+                        .putString("custom_mining_plans_json", DashboardPlanCatalog.serializePlans(_adminConfig.value.customMiningPlans))
+                        .putBoolean("enach_mandate_enabled", _adminConfig.value.isENachMandateEnabled)
+                        .putBoolean("enach_manual_approval", _adminConfig.value.requireManualENachApproval)
+                        .apply()
+
+                    // Real-Time Immediate Crash / High Flight Triggers from Admin Panel (Clock-skew safe)
+                    val forceCrashTs = (data["forceCrashTimestamp"] as? Number)?.toLong() ?: 0L
+                    val forceHighTs = (data["forceNextFlightHighTimestamp"] as? Number)?.toLong() ?: 0L
+                    if (!hasProcessedInitialAdminSnapshot) {
+                        localLastObservedForceCrashTime = forceCrashTs
+                        localLastObservedForceHighTime = forceHighTs
+                        hasProcessedInitialAdminSnapshot = true
+                    } else {
+                        if (forceCrashTs != 0L && forceCrashTs != localLastObservedForceCrashTime) {
+                            localLastObservedForceCrashTime = forceCrashTs
+                            if (!isAdminMonitorOnly) {
+                                forceCrashTriggered = true
+                                currentTargetCrashMultiplier = 1.08
+                                if (_aviatorState.value == AviatorState.FLYING && _aviatorMultiplier.value >= 1.05) {
+                                    _aviatorState.value = AviatorState.CRASHED
+                                    broadcastAviatorState("CRASHED", _aviatorMultiplier.value, 0, _aviatorMultiplier.value)
+                                }
+                            }
+                        }
+                        if (forceHighTs != 0L && forceHighTs != localLastObservedForceHighTime) {
+                            localLastObservedForceHighTime = forceHighTs
+                            forceCrashTriggered = false
+                            currentTargetCrashMultiplier = 18.0
+                            val patCount = _adminConfig.value.aviatorCrashPatternCount.coerceIn(1, 10)
+                            aviator3Crash1HighCounter = patCount
+                            _aviator3Crash1HighStep.value = patCount + 1
+                        }
+                    }
+                } catch (e: Exception) {
+                    Log.e("GameRepo", "Error parsing adminConfig cloud snapshot: ${e.message}")
+                }
+    }
+
+    private fun applyTransactionsSnapshot(docs: List<DocumentSnapshot>) {
+        try {
+            val cloudTxns = docs.mapNotNull { doc ->
+                val id = doc.id
+                val userName = doc.getString("userName") ?: "Player"
+                val userMobile = doc.getString("userMobile") ?: ""
+                val typeStr = doc.getString("type") ?: "DEPOSIT"
+                val type = try { TransactionType.valueOf(typeStr) } catch (_: Exception) { TransactionType.DEPOSIT }
+                val amount = doc.getDouble("amount") ?: 0.0
+                val statusStr = doc.getString("status") ?: "PENDING"
+                val status = try { TransactionStatus.valueOf(statusStr) } catch (_: Exception) { TransactionStatus.PENDING }
+                val paymentMethod = doc.getString("paymentMethod") ?: "UPI"
+                val utr = doc.getString("utrNumber") ?: ""
+                val remarks = doc.getString("remarks") ?: ""
+                val ts = doc.getLong("timestamp") ?: System.currentTimeMillis()
+                val bankAcc = doc.getString("bankAccountNumber") ?: ""
+                val bankIfsc = doc.getString("bankIfsc") ?: ""
+                val bankHolder = doc.getString("bankHolderName") ?: ""
+                val upiId = doc.getString("upiId") ?: ""
+                val receiptImg = doc.getString("receiptImageBase64") ?: ""
+                val gstChargeVal = (doc.get("gstCharge") as? Number)?.toDouble() ?: 0.0
+                val netPayoutVal = (doc.get("netPayout") as? Number)?.toDouble() ?: 0.0
+
+                TransactionRecord(
+                    id = id,
+                    userName = userName,
+                    userMobile = userMobile,
+                    type = type,
+                    amount = amount,
+                    status = status,
+                    paymentMethod = paymentMethod,
+                    utrNumber = utr,
+                    remarks = remarks,
+                    timestamp = ts,
+                    bankAccountNumber = bankAcc,
+                    bankIfsc = bankIfsc,
+                    bankHolderName = bankHolder,
+                    upiId = upiId,
+                    receiptImageBase64 = receiptImg,
+                    gstCharge = gstChargeVal,
+                    netPayout = netPayoutVal
+                )
+            }
+            if (cloudTxns.isNotEmpty()) {
+                val sorted = cloudTxns.sortedByDescending { it.timestamp }
+                _transactions.value = sorted
+                saveTransactionsLocal(sorted)
+            }
+        } catch (e: Exception) {
+            Log.e("GameRepo", "Error parsing transactions cloud snapshot: ${e.message}")
+        }
+    }
+
+    private fun initCloudSync() {
+        val fs = firestore ?: return
+
+        // Reconcile Player App local balance with Firestore after MasterAdminActivity has a chance to set monitor mode
+        scope.launch {
+            delay(450L)
+            if (!isAdminMonitorOnly) {
+                reconcilePlayerBalanceWithCloud()
+            }
+        }
+
+        // 1. Listen to global Admin Config in Firestore (Live controls across all phones)
+        adminConfigListener = fs.collection("system").document("adminConfig")
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    Log.e("GameRepo", "adminConfigListener error: ${error.message}")
+                    _cloudSyncError.value = error.localizedMessage ?: "Admin config cloud sync error"
+                    return@addSnapshotListener
+                }
+                if (snapshot == null) return@addSnapshotListener
+                applyAdminConfigSnapshot(snapshot)
+            }
+
+        // 2. Listen to all Transactions in Firestore
+        transactionsListener = fs.collection("transactions")
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    Log.e("GameRepo", "transactionsListener error: ${error.message}")
+                    return@addSnapshotListener
+                }
+                if (snapshot == null) return@addSnapshotListener
+                _isCloudConnected.value = true
+                applyTransactionsSnapshot(snapshot.documents)
+            }
+
+        // 3. Listen to all Users in Firestore for Admin & Cross-Device balance sync
+        allUsersListener = fs.collection("users")
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    Log.e("GameRepo", "allUsersListener error: ${error.message}")
+                    _cloudSyncError.value = error.localizedMessage ?: "Users cloud sync error"
+                    return@addSnapshotListener
+                }
+                if (snapshot == null) return@addSnapshotListener
+
+                _isCloudConnected.value = true
+                _cloudSyncError.value = null
+                _lastUsersSyncEpochMs.value = System.currentTimeMillis()
+
+                val parsedCloudUsers = snapshot.documents.mapNotNull { doc ->
+                    parseFirestoreUserDoc(doc)
+                }
+
+                // Do not let an empty cache snapshot wipe local users before server responds
+                if (parsedCloudUsers.isEmpty() && snapshot.metadata.isFromCache) {
+                    return@addSnapshotListener
+                }
+
+                val mergedMap = LinkedHashMap<String, User>()
+                val docsByMobile = snapshot.documents.associateBy { doc ->
+                    (readFirestoreString(doc, "mobileNumber")?.trim()?.takeIf { it.isNotBlank() } ?: doc.id.trim())
+                }
+                for (cloudUser in parsedCloudUsers) {
+                    val mobile = cloudUser.mobileNumber
+                    val localUser = loadUserFromPrefs(mobile) ?: _allUsers.value.find { it.mobileNumber == mobile }
+                    if (!isAdminMonitorOnly && localUser != null) {
+                        val doc = docsByMobile[mobile]
+                        val cloudAdminAt = doc?.let { readFirestoreLong(it, "adminAdjustedAt") } ?: 0L
+                        val cloudUpdatedAt = doc?.let { readFirestoreLong(it, "lastUpdatedAt") } ?: 0L
+                        val localUpdatedAt = prefs.getLong("u_${mobile}_updated_at", 0L)
+                        val lastAppliedAdminAt = prefs.getLong("u_${mobile}_applied_admin_at", 0L)
+                        val hasUnappliedAdminAdjustment = cloudAdminAt > 0L && cloudAdminAt != lastAppliedAdminAt
+
+                        val keepLocal = !hasUnappliedAdminAdjustment && (
+                            (localUser.wallet.totalBalance > 0.0 &&
+                                cloudUser.wallet.totalBalance == 0.0 &&
+                                cloudAdminAt == 0L) ||
+                            (localUpdatedAt > cloudUpdatedAt &&
+                                snapshot.metadata.isFromCache)
+                        )
+                        if (keepLocal) {
+                            mergedMap[mobile] = localUser
+                            if (!snapshot.metadata.isFromCache) {
+                                syncUserToCloud(localUser)
+                            }
+                        } else {
+                            mergedMap[mobile] = cloudUser
+                            if (hasUnappliedAdminAdjustment || cloudUpdatedAt > localUpdatedAt) {
+                                saveUserLocal(cloudUser)
+                                val ed = prefs.edit()
+                                if (cloudUpdatedAt > localUpdatedAt) {
+                                    ed.putLong("u_${mobile}_updated_at", cloudUpdatedAt)
+                                }
+                                if (hasUnappliedAdminAdjustment && _currentUser.value?.mobileNumber != mobile) {
+                                    ed.putLong("u_${mobile}_applied_admin_at", cloudAdminAt)
+                                }
+                                ed.apply()
+                            }
+                        }
+                    } else {
+                        mergedMap[mobile] = cloudUser
+                        saveUserLocal(cloudUser)
+                    }
+                }
+
+                // Preserve active Player user if not yet present in Firestore and push immediately
+                val cur = _currentUser.value
+                if (!isAdminMonitorOnly && cur != null && cur.mobileNumber.isNotBlank() && !mergedMap.containsKey(cur.mobileNumber)) {
+                    mergedMap[cur.mobileNumber] = cur
+                    if (!snapshot.metadata.isFromCache) {
+                        syncUserToCloud(cur)
+                    }
+                }
+
+                // In Player App, also upload any other local non-seed user with balance if missing from server snapshot
+                if (!isAdminMonitorOnly && !snapshot.metadata.isFromCache) {
+                    _allUsers.value.forEach { localU ->
+                        if (localU.mobileNumber.isNotBlank() && !mergedMap.containsKey(localU.mobileNumber)) {
+                            mergedMap[localU.mobileNumber] = localU
+                            if (localU.wallet.totalBalance > 0.0) {
+                                syncUserToCloud(localU)
+                            }
+                        }
+                    }
+                }
+
+                if (mergedMap.isNotEmpty()) {
+                    val sortedUsers = sortUsersForDisplay(mergedMap.values.toList())
+                    _allUsers.value = sortedUsers
+                    if (!isAdminMonitorOnly && cur != null) {
+                        val updatedCur = sortedUsers.find { it.mobileNumber == cur.mobileNumber || it.id == cur.id }
+                        if (updatedCur != null) {
+                            _currentUser.value = updatedCur
+                            val doc = docsByMobile[updatedCur.mobileNumber]
+                            val cloudAdminAt = doc?.let { readFirestoreLong(it, "adminAdjustedAt") } ?: 0L
+                            if (cloudAdminAt > 0L) {
+                                prefs.edit().putLong("u_${updatedCur.mobileNumber}_applied_admin_at", cloudAdminAt).apply()
+                            }
+                        }
+                    }
+                }
+            }
+
+        // 4. Listen to support_chats in Firestore for Admin and Players
+        supportChatListener = fs.collection("support_chats")
+            .addSnapshotListener { snapshot, error ->
+                if (error != null || snapshot == null) return@addSnapshotListener
+                try {
+                    val cloudMsgs = snapshot.documents.mapNotNull { doc ->
+                        val id = doc.id
+                        val userId = doc.getString("userId") ?: ""
+                        val userName = doc.getString("userName") ?: "Player"
+                        val userMobile = doc.getString("userMobile") ?: ""
+                        val sender = doc.getString("sender") ?: "user"
+                        val text = doc.getString("text") ?: ""
+                        val attachTypeStr = doc.getString("attachmentType") ?: "NONE"
+                        val attachType = try { ChatAttachmentType.valueOf(attachTypeStr) } catch (_: Exception) { ChatAttachmentType.NONE }
+                        val attachUri = doc.getString("attachmentUri") ?: ""
+                        val attachFileName = doc.getString("attachmentFileName") ?: ""
+                        val ts = doc.getLong("timestamp") ?: System.currentTimeMillis()
+
+                        SupportChatMessage(
+                            id = id,
+                            userId = userId,
+                            userName = userName,
+                            userMobile = userMobile,
+                            sender = sender,
+                            text = text,
+                            attachmentType = attachType,
+                            attachmentUri = attachUri,
+                            attachmentFileName = attachFileName,
+                            timestamp = ts
+                        )
+                    }
+                    if (cloudMsgs.isNotEmpty()) {
+                        _supportMessages.value = cloudMsgs.sortedBy { it.timestamp }
+                    }
+                } catch (e: Exception) {
+                    Log.e("GameRepo", "Error parsing support chats: ${e.message}")
+                }
+            }
+
+        // 4b. Listen to Crypto Mining & Investment positions in Firestore
+        cryptoPositionsListener = fs.collection("crypto_investments")
+            .addSnapshotListener { snapshot, error ->
+                if (error != null || snapshot == null) return@addSnapshotListener
+                try {
+                    val cloudPositions = snapshot.documents.mapNotNull { doc ->
+                        val id = doc.getString("id") ?: doc.id
+                        val mobile = doc.getString("userMobile") ?: return@mapNotNull null
+                        val coinId = doc.getString("coinId") ?: "BTC"
+                        val principal = (doc.get("principalInr") as? Number)?.toDouble() ?: 0.0
+                        val monthlyPct = (doc.get("monthlyReturnPct") as? Number)?.toDouble() ?: 16.0
+                        val durationMonths = (doc.get("durationMonths") as? Number)?.toInt() ?: 1
+                        val isCompounded = doc.getBoolean("isCompounded") ?: false
+                        val startedAtMs = (doc.get("startedAtMs") as? Number)?.toLong() ?: System.currentTimeMillis()
+                        val lastClaimedAtMs = (doc.get("lastClaimedAtMs") as? Number)?.toLong() ?: startedAtMs
+                        val totalClaimedInr = (doc.get("totalClaimedInr") as? Number)?.toDouble() ?: 0.0
+                        val isActive = doc.getBoolean("isActive") ?: true
+                        val planName = doc.getString("planName") ?: ""
+                        val durationDays = (doc.get("durationDays") as? Number)?.toInt() ?: 0
+                        val lastDailyWithdrawDate = doc.getString("lastDailyWithdrawDate") ?: ""
+                        val dailyWithdrawCount = (doc.get("dailyWithdrawCount") as? Number)?.toInt() ?: 0
+                        val lastHourlyCreditAtMs = (doc.get("lastHourlyCreditAtMs") as? Number)?.toLong() ?: startedAtMs
+                        val totalHourlyCreditedInr = (doc.get("totalHourlyCreditedInr") as? Number)?.toDouble() ?: 0.0
+                        val hourlyCreditsCount = (doc.get("hourlyCreditsCount") as? Number)?.toInt() ?: 0
+                        CryptoInvestmentPosition(
+                            id = id,
+                            userMobile = mobile,
+                            coinId = coinId,
+                            principalInr = principal,
+                            monthlyReturnPct = monthlyPct,
+                            durationMonths = durationMonths,
+                            isCompounded = isCompounded,
+                            startedAtMs = startedAtMs,
+                            lastClaimedAtMs = lastClaimedAtMs,
+                            totalClaimedInr = totalClaimedInr,
+                            isActive = isActive,
+                            planName = planName,
+                            durationDays = durationDays,
+                            lastDailyWithdrawDate = lastDailyWithdrawDate,
+                            dailyWithdrawCount = dailyWithdrawCount,
+                            lastHourlyCreditAtMs = if (lastHourlyCreditAtMs > 0L) lastHourlyCreditAtMs else startedAtMs,
+                            totalHourlyCreditedInr = totalHourlyCreditedInr,
+                            hourlyCreditsCount = hourlyCreditsCount
+                        )
+                    }
+                    if (cloudPositions.isNotEmpty()) {
+                        val merged = (_cryptoPositions.value + cloudPositions)
+                            .associateBy { it.id }
+                            .values
+                            .sortedByDescending { it.startedAtMs }
+                        _cryptoPositions.value = merged
+                        prefs.edit().putString("crypto_positions_json", serializeCryptoPositions(merged)).apply()
+                        processHourlyProfitAutoCredits()
+                    }
+                } catch (e: Exception) {
+                    Log.e("GameRepo", "Error parsing crypto investments: ${e.message}")
+                }
+            }
+
+        // 4c. Listen to e-NACH Bank Mandates in Firestore (ANGPT MINING + Admin sync)
+        eNachMandatesListener = fs.collection("e_nach_mandates")
+            .addSnapshotListener { snapshot, error ->
+                if (error != null || snapshot == null) return@addSnapshotListener
+                try {
+                    val cloudMandates = snapshot.documents.mapNotNull { doc ->
+                        val id = doc.getString("id") ?: doc.id
+                        val mobile = doc.getString("userMobile") ?: return@mapNotNull null
+                        val freq = ENachFrequency.entries.find {
+                            it.name.equals(doc.getString("frequency"), ignoreCase = true)
+                        } ?: ENachFrequency.MONTHLY
+                        val mode = ENachAuthMode.entries.find {
+                            it.name.equals(doc.getString("authMode"), ignoreCase = true)
+                        } ?: ENachAuthMode.NETBANKING
+                        val status = ENachMandateStatus.entries.find {
+                            it.name.equals(doc.getString("status"), ignoreCase = true)
+                        } ?: ENachMandateStatus.PENDING_ESIGN
+                        ENachMandateRecord(
+                            id = id,
+                            umrn = doc.getString("umrn") ?: "",
+                            userMobile = mobile,
+                            userName = doc.getString("userName") ?: "Investor",
+                            bankName = doc.getString("bankName") ?: "",
+                            accountNumber = doc.getString("accountNumber") ?: "",
+                            ifscCode = doc.getString("ifscCode") ?: "",
+                            accountHolderName = doc.getString("accountHolderName") ?: "",
+                            maxAmountInr = (doc.get("maxAmountInr") as? Number)?.toDouble() ?: 0.0,
+                            frequency = freq,
+                            authMode = mode,
+                            linkedPlanTitle = doc.getString("linkedPlanTitle") ?: "Auto-Invest SIP & Wallet Top-Up",
+                            aadhaarMasked = doc.getString("aadhaarMasked") ?: "",
+                            eSignTxnRef = doc.getString("eSignTxnRef") ?: "",
+                            status = status,
+                            eSignVerified = doc.getBoolean("eSignVerified") ?: false,
+                            totalDebitsCount = (doc.get("totalDebitsCount") as? Number)?.toInt() ?: 0,
+                            totalDebitedInr = (doc.get("totalDebitedInr") as? Number)?.toDouble() ?: 0.0,
+                            createdAtMs = (doc.get("createdAtMs") as? Number)?.toLong() ?: System.currentTimeMillis(),
+                            lastDebitAtMs = (doc.get("lastDebitAtMs") as? Number)?.toLong() ?: 0L,
+                            remarks = doc.getString("remarks") ?: ""
+                        )
+                    }
+                    if (cloudMandates.isNotEmpty()) {
+                        val merged = (_eNachMandates.value + cloudMandates)
+                            .associateBy { it.id }
+                            .values
+                            .sortedByDescending { it.createdAtMs }
+                        _eNachMandates.value = merged
+                        prefs.edit().putString("e_nach_mandates_json", ENachMandateCodec.serialize(merged)).apply()
+                    }
+                } catch (e: Exception) {
+                    Log.e("GameRepo", "Error parsing e-NACH mandates: ${e.message}")
+                }
+            }
+
+        // 5. Listen to live player Aviator & all games bets in Firestore (Cross-phone real-time sync)
+        aviatorBetsListener = fs.collection("aviatorBets")
+            .orderBy("timestamp", com.google.firebase.firestore.Query.Direction.DESCENDING)
+            .limit(30)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null || snapshot == null) return@addSnapshotListener
+                try {
+                    val bets = snapshot.documents.mapNotNull { doc ->
+                        val bId = doc.getString("betId") ?: doc.id
+                        val uName = doc.getString("userName") ?: "Player"
+                        if (bId.startsWith("TEST_") || uName.contains("Rahul Verma") || uName.contains("टेस्ट")) {
+                            doc.reference.delete()
+                            return@mapNotNull null
+                        }
+                        val uId = doc.getString("userId") ?: ""
+                        val uMobile = doc.getString("userMobile") ?: ""
+                        val amt = (doc.get("amount") as? Number)?.toDouble() ?: 0.0
+                        val mult = (doc.get("cashedOutMultiplier") as? Number)?.toDouble()
+                        val winAmt = (doc.get("winAmount") as? Number)?.toDouble() ?: 0.0
+                        val st = doc.getString("status") ?: "ACTIVE"
+                        val ts = (doc.get("timestamp") as? Number)?.toLong() ?: System.currentTimeMillis()
+                        val isReal = doc.getBoolean("isRealPlayer") ?: (doc.get("isRealPlayer") as? Boolean ?: true)
+                        val gName = doc.getString("gameName") ?: "✈️ Spribe Aviator"
+                        val bDet = doc.getString("betDetails") ?: "Live Bet"
+                        AviatorLiveBetRecord(bId, uId, uName, uMobile, amt, mult, winAmt, st, ts, isReal, gName, bDet)
+                    }.filter { it.isRealPlayer && (it.status == "ACTIVE" || (System.currentTimeMillis() - it.timestamp) < 3600000L) }
+                     .sortedWith(compareByDescending<AviatorLiveBetRecord> { it.status == "ACTIVE" }.thenByDescending { it.timestamp })
+
+                    _liveAviatorBets.value = bets
+                } catch (e: Exception) {
+                    Log.e("GameRepo", "Error parsing aviatorBets: ${e.message}")
+                }
+            }
+
+        // 6. Listen to Aviator Crash Results from Database (Latest 20 crash multipliers ordered newest first)
+        aviatorHistoryListener = fs.collection("aviator_history")
+            .orderBy("timestamp", com.google.firebase.firestore.Query.Direction.DESCENDING)
+            .limit(20)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null || snapshot == null) return@addSnapshotListener
+                try {
+                    val history = snapshot.documents.mapNotNull { doc ->
+                        val mult = doc.getDouble("multiplier") ?: return@mapNotNull null
+                        val isHot = doc.getBoolean("isHot") ?: (mult >= 2.0)
+                        val ts = doc.getLong("timestamp") ?: 0L
+                        Pair(AviatorHistoryItem(mult, isHot), ts)
+                    }.sortedByDescending { it.second }.map { it.first }
+                    if (history.isNotEmpty()) {
+                        _crashHistory.value = history.take(15)
+                    }
+                } catch (e: Exception) {
+                    Log.e("GameRepo", "Error parsing aviator history: ${e.message}")
+                }
+            }
+
+        // 7. Cross-Device Real-Time Aviator Engine Synchronization
+        // Admin Monitor AND non-leader Player instances follow the authoritative active Player Game ID in lockstep.
+        aviatorStateListener = fs.collection("games").document("aviator_state")
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    Log.e("GameRepo", "aviatorStateListener error: ${error.message}")
+                    _cloudSyncError.value = error.localizedMessage ?: "Aviator sync error"
+                    return@addSnapshotListener
+                }
+                if (snapshot == null || !snapshot.exists()) return@addSnapshotListener
+                try {
+                    val ownerDeviceId = snapshot.getString("ownerDeviceId") ?: snapshot.getString("updatedBy") ?: ""
+                    val ownerUserId = snapshot.getString("ownerUserId") ?: ""
+                    val ownerUserName = snapshot.getString("ownerUserName") ?: ""
+                    val ownerHasBet = snapshot.getBoolean("ownerHasBet") ?: false
+                    val ownerOnAviator = snapshot.getBoolean("ownerOnAviator") ?: false
+
+                    if (ownerUserId.isNotBlank()) _activeFlightUserId.value = ownerUserId
+                    if (ownerUserName.isNotBlank()) _activeFlightUserName.value = ownerUserName
+
+                    val remoteStateStr = snapshot.getString("state") ?: return@addSnapshotListener
+                    val remoteMult = sanitizeMoney(snapshot.getDouble("multiplier"), 1000.0).coerceAtLeast(1.00)
+                    val remoteCountdown = snapshot.getLong("countdown")?.toInt() ?: 5
+                    val remoteTargetCrash = sanitizeMoney(snapshot.getDouble("targetCrash"), 1000.0).coerceAtLeast(1.01)
+                    val remoteRoundId = snapshot.getString("roundId") ?: ""
+                    val remoteTs = snapshot.getLong("timestamp") ?: 0L
+                    val remoteOnline = snapshot.getLong("onlinePlayers")?.toInt()
+
+                    val isFromRemoteDevice = ownerDeviceId.isNotEmpty() && ownerDeviceId != myDeviceId
+                    if (isFromRemoteDevice && !snapshot.metadata.isFromCache) {
+                        remoteLeaderDeviceId = ownerDeviceId
+                        remoteLeaderUpdatedAtMs = System.currentTimeMillis()
+                        remoteLeaderHasBet = ownerHasBet
+                        remoteLeaderOnAviator = ownerOnAviator
+                    }
+
+                    // If THIS device is the active leader echoing its own write, keep local loop authoritative
+                    if (!isAdminMonitorOnly && ownerDeviceId == myDeviceId) {
+                        return@addSnapshotListener
+                    }
+
+                    // If this is a Player device currently holding an active bet, don't let an idle remote device hijack it
+                    val myHasBet = _myActiveAviatorBet.value != null || _myActiveAviatorBet2.value != null
+                    if (!isAdminMonitorOnly && myHasBet && !ownerHasBet) {
+                        return@addSnapshotListener
+                    }
+
+                    if (remoteOnline != null && remoteOnline > 0) {
+                        _aviatorOnlinePlayers.value = remoteOnline
+                    }
+                    if (remoteTs != lastObservedRemoteFlightTs && !snapshot.metadata.isFromCache) {
+                        lastObservedRemoteFlightTs = remoteTs
+                        _lastAviatorSyncEpochMs.value = System.currentTimeMillis()
+                    } else if (_lastAviatorSyncEpochMs.value == 0L && remoteTs != lastObservedRemoteFlightTs) {
+                        lastObservedRemoteFlightTs = remoteTs
+                        _lastAviatorSyncEpochMs.value = System.currentTimeMillis()
+                    }
+
+                    _aviatorTargetCrashDisplay.value = remoteTargetCrash
+                    currentTargetCrashMultiplier = remoteTargetCrash
+                    lastObservedRemoteMult = remoteMult
+
+                    when (remoteStateStr) {
+                        "WAITING_BETS" -> {
+                            val isNewRound = remoteRoundId.isNotEmpty() && remoteRoundId != lastObservedRemoteRoundId
+                            val prevState = _aviatorState.value
+                            lastObservedRemoteRoundId = remoteRoundId
+                            _aviatorState.value = AviatorState.WAITING_BETS
+                            _aviatorMultiplier.value = 1.00
+                            _aviatorCountdown.value = remoteCountdown
+                            if (isNewRound || prevState != AviatorState.WAITING_BETS) {
+                                _myAviatorWonAmount.value = null
+                                _myAviatorWonAmount2.value = null
+                                _myAviatorCashoutMult1.value = null
+                                _myAviatorCashoutMult2.value = null
+                                generateSimulatedBets()
+                                if (!isAdminMonitorOnly) {
+                                    processQueuedAviatorBets()
+                                }
+                            }
+                        }
+                        "FLYING" -> {
+                            val isNewRound = remoteRoundId.isNotEmpty() && remoteRoundId != lastObservedRemoteRoundId
+                            lastObservedRemoteRoundId = remoteRoundId
+                            _aviatorState.value = AviatorState.FLYING
+                            if (isNewRound || remoteMult >= _aviatorMultiplier.value || kotlin.math.abs(remoteMult - _aviatorMultiplier.value) > 0.08) {
+                                _aviatorMultiplier.value = remoteMult
+                            }
+                            if (!isAdminMonitorOnly) {
+                                checkAndTriggerAutoCashout(remoteMult)
+                            }
+                            updateSimulatedCashouts(remoteMult)
+                        }
+                        "CRASHED" -> {
+                            lastObservedRemoteRoundId = remoteRoundId
+                            _aviatorState.value = AviatorState.CRASHED
+                            _aviatorMultiplier.value = remoteMult
+                            if (!isAdminMonitorOnly) {
+                                settleUnclaimedAviatorLosses(remoteRoundId, remoteMult)
+                            }
+                            if (remoteMult > 1.0) {
+                                val exists = _crashHistory.value.firstOrNull()?.multiplier == remoteMult
+                                if (!exists) {
+                                    _crashHistory.value = listOf(
+                                        AviatorHistoryItem(remoteMult, isHot = remoteMult >= 2.0)
+                                    ) + _crashHistory.value.take(15)
+                                }
+                            }
+                        }
+                    }
+                } catch (e: Exception) {
+                    Log.e("GameRepo", "Error parsing live aviator_state: ${e.message}")
+                }
+            }
+
+        // 8. Listen to Gmail Deposit/Withdrawal Alert Logs in Firestore
+        emailAlertsListener = fs.collection("email_alerts")
+            .orderBy("timestamp", com.google.firebase.firestore.Query.Direction.DESCENDING)
+            .limit(40)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null || snapshot == null) return@addSnapshotListener
+                try {
+                    val logs = snapshot.documents.mapNotNull { doc ->
+                        EmailAlertLog(
+                            id = doc.id,
+                            txnId = doc.getString("txnId") ?: "",
+                            type = doc.getString("type") ?: "DEPOSIT",
+                            amount = (doc.get("amount") as? Number)?.toDouble() ?: 0.0,
+                            playerName = doc.getString("playerName") ?: "Player",
+                            playerMobile = doc.getString("playerMobile") ?: "",
+                            recipients = doc.getString("recipients") ?: "",
+                            subject = doc.getString("subject") ?: "",
+                            body = doc.getString("body") ?: "",
+                            deliveryStatus = doc.getString("deliveryStatus") ?: "GMAIL_APP_READY",
+                            detailMessage = doc.getString("detailMessage") ?: "",
+                            timestamp = (doc.get("timestamp") as? Number)?.toLong() ?: System.currentTimeMillis()
+                        )
+                    }
+                    if (logs.isNotEmpty()) {
+                        _emailAlertLogs.value = logs
+                    }
+                } catch (e: Exception) {
+                    Log.e("GameRepo", "Error parsing email_alerts: ${e.message}")
+                }
+            }
+
+        // 9. Listen to WhatsApp OTP Logs in Firestore
+        whatsappOtpListener = fs.collection("whatsapp_otp_logs")
+            .orderBy("timestamp", com.google.firebase.firestore.Query.Direction.DESCENDING)
+            .limit(40)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null || snapshot == null) return@addSnapshotListener
+                try {
+                    val waLogs = snapshot.documents.mapNotNull { doc ->
+                        WhatsAppOtpLog(
+                            id = doc.id,
+                            mobile = doc.getString("mobile") ?: "",
+                            purpose = doc.getString("purpose") ?: "LOGIN",
+                            otpCode = doc.getString("otpCode") ?: "****",
+                            playerName = doc.getString("playerName") ?: "",
+                            messagePreview = doc.getString("messagePreview") ?: "",
+                            deliveryStatus = doc.getString("deliveryStatus") ?: "NO_API_CONFIGURED",
+                            detailMessage = doc.getString("detailMessage") ?: "",
+                            verified = doc.getBoolean("verified") ?: false,
+                            timestamp = (doc.get("timestamp") as? Number)?.toLong() ?: System.currentTimeMillis(),
+                            channel = doc.getString("channel") ?: "WHATSAPP",
+                            recipient = doc.getString("recipient") ?: (doc.getString("mobile") ?: "")
+                        )
+                    }
+                    if (waLogs.isNotEmpty()) {
+                        _whatsAppOtpLogs.value = waLogs
+                    }
+                } catch (e: Exception) {
+                    Log.e("GameRepo", "Error parsing whatsapp_otp_logs: ${e.message}")
+                }
+            }
+    }
+
+    fun sendChatMessage(msg: SupportChatMessage) {
+        val existing = _supportMessages.value.filter { it.id != msg.id }
+        _supportMessages.value = existing + msg
+        val fs = firestore ?: return
+        val docData = hashMapOf(
+            "userId" to msg.userId,
+            "userName" to msg.userName,
+            "userMobile" to msg.userMobile,
+            "sender" to msg.sender,
+            "text" to msg.text,
+            "attachmentType" to msg.attachmentType.name,
+            "attachmentUri" to msg.attachmentUri,
+            "attachmentFileName" to msg.attachmentFileName,
+            "timestamp" to msg.timestamp
+        )
+        fs.collection("support_chats").document(msg.id).set(docData, SetOptions.merge())
+    }
+
+    fun sendAdminReply(targetMobile: String, replyText: String, adminName: String = "VIP Admin") {
+        val reply = SupportChatMessage(
+            id = "ADM_MSG-${System.currentTimeMillis()}",
+            userId = targetMobile,
+            userName = adminName,
+            userMobile = targetMobile,
+            sender = "admin",
+            text = replyText,
+            timestamp = System.currentTimeMillis()
+        )
+        sendChatMessage(reply)
+        logAudit("SUPPORT_REPLY", targetMobile, "Admin replied: $replyText")
+    }
+
+    // =========================================================================
+    // LOCAL PERSISTENCE HELPERS (PRESERVE GAME ID & EXACT WALLET BALANCE)
+    // =========================================================================
+
+    private fun sanitizeBrandingText(raw: String?, fallback: String): String {
+        val trimmed = raw?.trim().orEmpty()
+        if (trimmed.isBlank()) return fallback
+        if (!_isMiningOnlyMode.value) {
+            val hasMiningText = trimmed.contains("ANGPT", ignoreCase = true) ||
+                trimmed.contains("MINING", ignoreCase = true) ||
+                trimmed.contains("CRYPTO_MINING", ignoreCase = true)
+            if (hasMiningText) return fallback
+        }
+        return trimmed
+    }
+
+    private fun sanitizeUserName(raw: String?): String {
+        val trimmed = raw?.trim().orEmpty()
+        return when {
+            trimmed.isBlank() -> if (_isMiningOnlyMode.value) "ANGPT VIP Investor" else "51CLUB VIP Member"
+            !_isMiningOnlyMode.value && (
+                trimmed.equals("ANGPT VIP Investor", ignoreCase = true) ||
+                    trimmed.equals("ANGPT Investor", ignoreCase = true)
+                ) -> "51CLUB VIP Member"
+            else -> trimmed
+        }
+    }
+
+    private fun sanitizeMoney(value: Double?, maxCap: Double = 10_000_000.0): Double {
+        if (value == null || !value.isFinite() || value < 0.0) return 0.0
+        return value.coerceAtMost(maxCap)
+    }
+
+    fun saveUserLocal(user: User) {
+        val safeDep = sanitizeMoney(user.wallet.depositBalance)
+        val safeWin = sanitizeMoney(user.wallet.winningsBalance)
+        val safeBon = sanitizeMoney(user.wallet.bonusBalance)
+        val safeWon = sanitizeMoney(user.totalWonAmount)
+        val safeLost = sanitizeMoney(user.totalLostAmount)
+        val safeRef = sanitizeMoney(user.referralEarnings)
+
+        val editor = prefs.edit()
+        editor.putString("u_${user.mobileNumber}_id", user.id)
+        editor.putString("u_${user.mobileNumber}_name", user.name)
+        editor.putString("u_${user.mobileNumber}_mobile", user.mobileNumber)
+        editor.putString("u_${user.mobileNumber}_pin", user.securityPin)
+        editor.putFloat("u_${user.mobileNumber}_dep", safeDep.toFloat())
+        editor.putFloat("u_${user.mobileNumber}_win", safeWin.toFloat())
+        editor.putFloat("u_${user.mobileNumber}_bon", safeBon.toFloat())
+        editor.putString("u_${user.mobileNumber}_dep_str", safeDep.toString())
+        editor.putString("u_${user.mobileNumber}_win_str", safeWin.toString())
+        editor.putString("u_${user.mobileNumber}_bon_str", safeBon.toString())
+        editor.putString("u_${user.mobileNumber}_vip", user.vipTier.name)
+        editor.putString("u_${user.mobileNumber}_kyc", user.kycStatus.name)
+        editor.putBoolean("u_${user.mobileNumber}_frozen", user.isFrozen)
+        editor.putString("u_${user.mobileNumber}_reason", user.freezeReason)
+        editor.putInt("u_${user.mobileNumber}_games", user.totalGamesPlayed)
+        editor.putInt("u_${user.mobileNumber}_streak", user.winStreak)
+        editor.putFloat("u_${user.mobileNumber}_won", safeWon.toFloat())
+        editor.putFloat("u_${user.mobileNumber}_lost", safeLost.toFloat())
+        editor.putString("u_${user.mobileNumber}_won_str", safeWon.toString())
+        editor.putString("u_${user.mobileNumber}_lost_str", safeLost.toString())
+        editor.putString("u_${user.mobileNumber}_ref_code", user.referralCode)
+        editor.putInt("u_${user.mobileNumber}_referrals", user.totalReferrals)
+        editor.putFloat("u_${user.mobileNumber}_ref_earnings", safeRef.toFloat())
+        editor.putString("u_${user.mobileNumber}_ref_earnings_str", safeRef.toString())
+        editor.putString("u_${user.mobileNumber}_ref_by", user.referredBy)
+        editor.putString("u_${user.mobileNumber}_reg_date", user.registeredDate)
+        editor.putString("u_${user.mobileNumber}_bank_acc", user.savedBank.accountNumber)
+        editor.putString("u_${user.mobileNumber}_bank_ifsc", user.savedBank.ifscCode)
+        editor.putString("u_${user.mobileNumber}_bank_holder", user.savedBank.holderName)
+        editor.putString("u_${user.mobileNumber}_bank_name", user.savedBank.bankName)
+        editor.putString("u_${user.mobileNumber}_bank_upi", user.savedBank.upiId)
+        editor.putString("u_${user.mobileNumber}_email", user.email)
+        editor.putBoolean("u_${user.mobileNumber}_email_alerts", user.emailAlertsEnabled)
+        editor.putString("u_${user.mobileNumber}_safe_vault_str", sanitizeMoney(user.safeVaultBalance).toString())
+        editor.putLong("u_${user.mobileNumber}_safe_last_at", user.safeLastInterestAt)
+        editor.putInt("u_${user.mobileNumber}_checkin_streak", user.dailyCheckInStreak)
+        editor.putString("u_${user.mobileNumber}_checkin_date", user.lastCheckInDate)
+        editor.putString("u_${user.mobileNumber}_daily_dep_limit_str", sanitizeMoney(user.dailyDepositLimit).toString())
+        editor.putString("u_${user.mobileNumber}_avatar_id", user.avatarId.ifBlank { "vip_queen" })
+        editor.putString("u_${user.mobileNumber}_custom_avatar_b64", user.customAvatarBase64)
+        editor.putString("u_${user.mobileNumber}_kyc_full_name", user.kycFullName)
+        editor.putString("u_${user.mobileNumber}_kyc_pan", user.kycPanNumber)
+        editor.putString("u_${user.mobileNumber}_kyc_aadhaar", user.kycAadhaarNumber)
+        editor.putLong("u_${user.mobileNumber}_kyc_submitted_at", user.kycSubmittedAt)
+        editor.putString("u_${user.mobileNumber}_kyc_remarks", user.kycRemarks)
+
+        val currentMobiles = prefs.getStringSet("registered_user_mobiles", emptySet()) ?: emptySet()
+        val newMobiles = HashSet(currentMobiles).apply { add(user.mobileNumber) }
+        editor.putStringSet("registered_user_mobiles", newMobiles)
+
+        val existingCsv = prefs.getString("registered_mobiles_csv", "") ?: ""
+        val csvList = existingCsv.split(",").filter { it.isNotBlank() }.toMutableSet()
+        csvList.add(user.mobileNumber)
+        editor.putString("registered_mobiles_csv", csvList.joinToString(","))
+
+        // Maintain active session so user is never logged out unexpectedly
+        if (_currentUser.value?.mobileNumber == user.mobileNumber || prefs.getString("active_session_mobile", null) == null) {
+            editor.putString("active_session_mobile", user.mobileNumber)
+        }
+        editor.commit()
+    }
+
+    fun loadUserFromPrefs(mobile: String): User? {
+        val id = prefs.getString("u_${mobile}_id", null) ?: return null
+        val name = sanitizeUserName(prefs.getString("u_${mobile}_name", "51CLUB VIP Member"))
+        val pin = prefs.getString("u_${mobile}_pin", "1234") ?: "1234"
+        val dep = sanitizeMoney(prefs.getString("u_${mobile}_dep_str", null)?.toDoubleOrNull() ?: prefs.getFloat("u_${mobile}_dep", 0.0f).toDouble())
+        val win = sanitizeMoney(prefs.getString("u_${mobile}_win_str", null)?.toDoubleOrNull() ?: prefs.getFloat("u_${mobile}_win", 0.0f).toDouble())
+        val bon = sanitizeMoney(prefs.getString("u_${mobile}_bon_str", null)?.toDoubleOrNull() ?: prefs.getFloat("u_${mobile}_bon", 0.0f).toDouble())
+        val vipStr = prefs.getString("u_${mobile}_vip", "BRONZE") ?: "BRONZE"
+        val vip = try { VipTier.valueOf(vipStr) } catch (_: Exception) { VipTier.BRONZE }
+        val kycStr = prefs.getString("u_${mobile}_kyc", "NOT_SUBMITTED") ?: "NOT_SUBMITTED"
+        val kyc = try { KycStatus.valueOf(kycStr) } catch (_: Exception) { KycStatus.NOT_SUBMITTED }
+        val frozen = prefs.getBoolean("u_${mobile}_frozen", false)
+        val reason = prefs.getString("u_${mobile}_reason", "") ?: ""
+        val games = prefs.getInt("u_${mobile}_games", 0)
+        val streak = prefs.getInt("u_${mobile}_streak", 0)
+        val won = sanitizeMoney(prefs.getString("u_${mobile}_won_str", null)?.toDoubleOrNull() ?: prefs.getFloat("u_${mobile}_won", 0.0f).toDouble())
+        val lost = sanitizeMoney(prefs.getString("u_${mobile}_lost_str", null)?.toDoubleOrNull() ?: prefs.getFloat("u_${mobile}_lost", 0.0f).toDouble())
+        val refCode = prefs.getString("u_${mobile}_ref_code", "SG${mobile.takeLast(5)}") ?: "SG${mobile.takeLast(5)}"
+        val referrals = prefs.getInt("u_${mobile}_referrals", 0)
+        val refEarnings = sanitizeMoney(prefs.getString("u_${mobile}_ref_earnings_str", null)?.toDoubleOrNull() ?: prefs.getFloat("u_${mobile}_ref_earnings", 0.0f).toDouble())
+        val refBy = prefs.getString("u_${mobile}_ref_by", "") ?: ""
+        val regDate = prefs.getString("u_${mobile}_reg_date", "2026-10-24") ?: "2026-10-24"
+        val bankAcc = prefs.getString("u_${mobile}_bank_acc", "") ?: ""
+        val bankIfsc = prefs.getString("u_${mobile}_bank_ifsc", "") ?: ""
+        val bankHolder = prefs.getString("u_${mobile}_bank_holder", "") ?: ""
+        val bankName = prefs.getString("u_${mobile}_bank_name", "") ?: ""
+        val bankUpi = prefs.getString("u_${mobile}_bank_upi", "") ?: ""
+        val email = prefs.getString("u_${mobile}_email", "") ?: ""
+        val emailAlerts = prefs.getBoolean("u_${mobile}_email_alerts", true)
+        val safeVaultBal = sanitizeMoney(prefs.getString("u_${mobile}_safe_vault_str", null)?.toDoubleOrNull() ?: 0.0)
+        val safeLastAt = prefs.getLong("u_${mobile}_safe_last_at", 0L)
+        val checkInStreak = prefs.getInt("u_${mobile}_checkin_streak", 0)
+        val lastCheckIn = prefs.getString("u_${mobile}_checkin_date", "") ?: ""
+        val dailyDepLimit = sanitizeMoney(prefs.getString("u_${mobile}_daily_dep_limit_str", null)?.toDoubleOrNull() ?: 0.0)
+        val avatarId = prefs.getString("u_${mobile}_avatar_id", "vip_queen")?.ifBlank { "vip_queen" } ?: "vip_queen"
+        val customAvatarBase64 = prefs.getString("u_${mobile}_custom_avatar_b64", "") ?: ""
+        val kycFullName = prefs.getString("u_${mobile}_kyc_full_name", "") ?: ""
+        val kycPan = prefs.getString("u_${mobile}_kyc_pan", "") ?: ""
+        val kycAadhaar = prefs.getString("u_${mobile}_kyc_aadhaar", "") ?: ""
+        val kycSubmittedAt = prefs.getLong("u_${mobile}_kyc_submitted_at", 0L)
+        val kycRemarks = prefs.getString("u_${mobile}_kyc_remarks", "") ?: ""
+
+        return User(
+            id = id,
+            name = name,
+            mobileNumber = mobile,
+            securityPin = pin,
+            wallet = Wallet(depositBalance = dep, winningsBalance = win, bonusBalance = bon),
+            vipTier = vip,
+            kycStatus = kyc,
+            isFrozen = frozen,
+            freezeReason = reason,
+            totalGamesPlayed = games,
+            winStreak = streak,
+            totalWonAmount = won,
+            totalLostAmount = lost,
+            referralCode = refCode,
+            totalReferrals = referrals,
+            referralEarnings = refEarnings,
+            referredBy = refBy,
+            registeredDate = regDate,
+            savedBank = SavedBankAccount(
+                accountNumber = bankAcc,
+                ifscCode = bankIfsc,
+                holderName = bankHolder,
+                bankName = bankName,
+                upiId = bankUpi
+            ),
+            email = email,
+            emailAlertsEnabled = emailAlerts,
+            safeVaultBalance = safeVaultBal,
+            safeLastInterestAt = safeLastAt,
+            dailyCheckInStreak = checkInStreak,
+            lastCheckInDate = lastCheckIn,
+            dailyDepositLimit = dailyDepLimit,
+            avatarId = avatarId,
+            customAvatarBase64 = customAvatarBase64,
+            kycFullName = kycFullName,
+            kycPanNumber = kycPan,
+            kycAadhaarNumber = kycAadhaar,
+            kycSubmittedAt = kycSubmittedAt,
+            kycRemarks = kycRemarks
+        )
+    }
+
+    /**
+     * Requirement: "Acount refress karne ke bad logout na ho Loging karne ka ballence jitana acount me rahega utana show karana chahiye"
+     * Explicit refresh function to synchronize latest wallet balances without ever logging the user out.
+     */
+    fun refreshUserBalance(): Result<User> {
+        val cur = _currentUser.value
+        val mobile = cur?.mobileNumber ?: prefs.getString("active_session_mobile", "9876543210") ?: "9876543210"
+        val localUser = loadUserFromPrefs(mobile) ?: _allUsers.value.find { it.mobileNumber == mobile }
+
+        val userToUpdate = when {
+            cur != null && localUser != null -> {
+                val maxDep = Math.max(cur.wallet.depositBalance, localUser.wallet.depositBalance)
+                val maxWin = Math.max(cur.wallet.winningsBalance, localUser.wallet.winningsBalance)
+                val maxBon = Math.max(cur.wallet.bonusBalance, localUser.wallet.bonusBalance)
+                cur.copy(
+                    wallet = Wallet(depositBalance = maxDep, winningsBalance = maxWin, bonusBalance = maxBon)
+                )
+            }
+            localUser != null -> localUser
+            cur != null -> cur
+            else -> {
+                _allUsers.value.firstOrNull() ?: User(
+                    id = "51C-7821",
+                    name = "51CLUB VIP Member",
+                    mobileNumber = "9876543210",
+                    wallet = Wallet(depositBalance = 0.0, winningsBalance = 0.0, bonusBalance = 0.0)
+                )
+            }
+        }
+
+        _currentUser.value = userToUpdate
+        prefs.edit().putString("active_session_mobile", userToUpdate.mobileNumber).commit()
+        saveUserLocal(userToUpdate)
+        syncUserToCloud(userToUpdate)
+        if (!isAdminMonitorOnly) {
+            setupUserDocListener(userToUpdate.mobileNumber)
+            reconcilePlayerBalanceWithCloud()
+        }
+        return Result.success(userToUpdate)
+    }
+
+    // =========================================================================
+    // AUTH & USER SESSIONS
+    // =========================================================================
+
+    /**
+     * Requirement: "Logout hone ke bad loging kare to vahi game I'd show hona chahiye jitana balence rahega iatna show ho jaye"
+     * Requirement: "Refar ka link bhi ho, 1 refer 100 rupees"
+     */
+    fun registerUser(
+        name: String,
+        mobile: String,
+        pin: String,
+        referralCode: String = "",
+        email: String = "",
+        emailAlertsEnabled: Boolean = true
+    ): Result<User> {
+        val cleanMobile = mobile.trim()
+        if (cleanMobile.length != 10) {
+            return Result.failure(Exception("Please enter a valid 10-digit mobile number"))
+        }
+        if (name.isBlank()) {
+            return Result.failure(Exception("Please enter your name"))
+        }
+        if (pin.length < 4) {
+            return Result.failure(Exception("Password/PIN must be at least 4 characters"))
+        }
+        val cleanEmail = email.trim()
+        if (cleanEmail.isNotBlank() && !GmailAlertSender.isValidEmail(cleanEmail)) {
+            return Result.failure(Exception("Kripya sahi Gmail ID dalein (e.g. name@gmail.com)"))
+        }
+
+        val existing = _allUsers.value.find { it.mobileNumber == cleanMobile } ?: loadUserFromPrefs(cleanMobile)
+        if (existing != null) {
+            return Result.failure(Exception("This mobile number is already registered! Please switch to Login."))
+        }
+
+        val cleanRef = referralCode.trim()
+        var welcomeBonus = 0.0
+        var referredByMobile = ""
+
+        // Referral reward: 1 refer = 100 rupees for referrer + 100 rupees welcome bonus for new player!
+        if (cleanRef.isNotBlank()) {
+            val referrer = _allUsers.value.find {
+                it.referralCode.equals(cleanRef, ignoreCase = true) || it.mobileNumber == cleanRef
+            } ?: loadUserFromPrefs(cleanRef)
+
+            if (referrer != null) {
+                referredByMobile = referrer.mobileNumber
+                val updatedReferrer = referrer.copy(
+                    wallet = referrer.wallet.copy(bonusBalance = referrer.wallet.bonusBalance + 100.0),
+                    totalReferrals = referrer.totalReferrals + 1,
+                    referralEarnings = referrer.referralEarnings + 100.0
+                )
+                updateUserInList(updatedReferrer)
+                syncUserToCloud(updatedReferrer)
+
+                addTransaction(
+                    TransactionRecord(
+                        id = "REF-${System.currentTimeMillis() % 100000}",
+                        userName = referrer.name,
+                        userMobile = referrer.mobileNumber,
+                        type = TransactionType.GAME_WIN,
+                        amount = 100.0,
+                        status = TransactionStatus.APPROVED,
+                        paymentMethod = "Referral Bonus",
+                        remarks = "1 Refer = ₹100 reward for inviting $name ($cleanMobile)"
+                    )
+                )
+                welcomeBonus = 100.0
+            }
+        }
+
+        val newUser = User(
+            id = "SG-${Random.nextInt(1000, 9999)}",
+            name = name.trim(),
+            mobileNumber = cleanMobile,
+            securityPin = pin.trim(),
+            wallet = Wallet(depositBalance = 0.0, winningsBalance = 0.0, bonusBalance = welcomeBonus),
+            vipTier = VipTier.BRONZE,
+            kycStatus = KycStatus.NOT_SUBMITTED,
+            referralCode = "SG${cleanMobile.takeLast(5)}",
+            referredBy = referredByMobile,
+            registeredDate = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date()),
+            email = cleanEmail,
+            emailAlertsEnabled = emailAlertsEnabled
+        )
+
+        _allUsers.value = _allUsers.value + newUser
+        _currentUser.value = newUser
+        saveUserLocal(newUser)
+        prefs.edit()
+            .putString("active_session_mobile", newUser.mobileNumber)
+            .putString("last_biometric_mobile", newUser.mobileNumber)
+            .commit()
+        _lastBiometricMobile.value = newUser.mobileNumber
+        logAudit("USER_SIGNUP", newUser.mobileNumber, "New player registered. Game ID: ${newUser.id}, Gmail: ${cleanEmail.ifBlank { "None" }}, Referral Bonus: ₹$welcomeBonus")
+
+        if (welcomeBonus > 0) {
+            addTransaction(
+                TransactionRecord(
+                    id = "WEL-${System.currentTimeMillis() % 100000}",
+                    userName = newUser.name,
+                    userMobile = newUser.mobileNumber,
+                    type = TransactionType.GAME_WIN,
+                    amount = 100.0,
+                    status = TransactionStatus.APPROVED,
+                    paymentMethod = "Welcome Bonus",
+                    remarks = "Welcome Referral Bonus ₹100 applied using code $cleanRef"
+                )
+            )
+        }
+
+        syncUserToCloud(newUser)
+        setupUserDocListener(newUser.mobileNumber)
+
+        return Result.success(newUser)
+    }
+
+    fun loginWithCredentials(mobile: String, pinOrOtp: String): Result<User> {
+        val cleanMobile = mobile.trim()
+        if (cleanMobile.length != 10) {
+            return Result.failure(Exception("Please enter a valid 10-digit mobile number"))
+        }
+
+        // Always load freshest saved user from storage so real MRP balance is preserved across logout/login
+        val saved = loadUserFromPrefs(cleanMobile)
+        val existing = saved ?: _allUsers.value.find { it.mobileNumber == cleanMobile }
+        if (saved != null) {
+            updateUserInList(saved)
+        }
+
+        if (existing != null) {
+            if (existing.isFrozen) {
+                return Result.failure(Exception("Account is suspended: ${existing.freezeReason}"))
+            }
+            if (existing.securityPin.isNotBlank() && pinOrOtp.isNotBlank() &&
+                existing.securityPin != pinOrOtp && pinOrOtp != _adminConfig.value.masterPin) {
+                return Result.failure(Exception("Galat Password / PIN! Kripya sahi password dalein."))
+            }
+
+            // CRITICAL: Preserve exact Game ID and exact existing REAL MRP Wallet balance!
+            val loggedIn = saved ?: existing
+            _currentUser.value = loggedIn
+            prefs.edit()
+                .putString("active_session_mobile", loggedIn.mobileNumber)
+                .putString("last_biometric_mobile", loggedIn.mobileNumber)
+                .commit()
+            _lastBiometricMobile.value = loggedIn.mobileNumber
+            logAudit("USER_LOGIN", loggedIn.mobileNumber, "User logged in with Game ID: ${loggedIn.id}, Real Balance: ₹${loggedIn.wallet.totalBalance}")
+            syncUserToCloud(loggedIn)
+            setupUserDocListener(loggedIn.mobileNumber)
+            saveUserLocal(loggedIn)
+            return Result.success(loggedIn)
+        } else {
+            // Auto register if user does not exist yet
+            return loginWithMobile(cleanMobile, "Player ${cleanMobile.takeLast(4)}")
+        }
+    }
+
+    fun loginWithMobile(mobile: String, name: String = "Player"): Result<User> {
+        val cleanMobile = mobile.trim()
+        if (cleanMobile.length < 10) {
+            return Result.failure(Exception("Please enter a valid 10-digit mobile number"))
+        }
+
+        val existing = _allUsers.value.find { it.mobileNumber == cleanMobile } ?: loadUserFromPrefs(cleanMobile)
+        val isBrandNewLocal = existing == null
+        val user = if (existing != null) {
+            if (existing.isFrozen) {
+                return Result.failure(Exception("Account is suspended: ${existing.freezeReason}"))
+            }
+            existing
+        } else {
+            val newUser = User(
+                id = "SG-${Random.nextInt(1000, 9999)}",
+                name = if (name.isNotBlank()) name else "Player ${cleanMobile.takeLast(4)}",
+                mobileNumber = cleanMobile,
+                wallet = Wallet(depositBalance = 0.0, winningsBalance = 0.0, bonusBalance = 0.0),
+                vipTier = VipTier.BRONZE,
+                kycStatus = KycStatus.NOT_SUBMITTED,
+                referralCode = "SG${cleanMobile.takeLast(5)}"
+            )
+            _allUsers.value = sortUsersForDisplay(_allUsers.value + newUser)
+            newUser
+        }
+
+        _currentUser.value = user
+        prefs.edit().putString("active_session_mobile", user.mobileNumber).commit()
+        logAudit("USER_LOGIN", user.mobileNumber, "User logged in. Game ID ${user.id}, Balance ₹${user.wallet.totalBalance}")
+        saveUserLocal(user)
+
+        if (isBrandNewLocal && firestore != null) {
+            // Check Firestore first so a returning player on a fresh install doesn't overwrite their real cloud balance with ₹0
+            firestore!!.collection("users").document(cleanMobile).get(Source.SERVER)
+                .addOnSuccessListener { doc ->
+                    if (doc.exists()) {
+                        val cloudUser = parseFirestoreUserDoc(doc)
+                        if (cloudUser != null) {
+                            _currentUser.value = cloudUser
+                            updateUserInList(cloudUser)
+                            saveUserLocal(cloudUser)
+                            _allUsers.value = sortUsersForDisplay(_allUsers.value)
+                        }
+                    } else {
+                        syncUserToCloud(user)
+                    }
+                }
+                .addOnFailureListener {
+                    // Fallback check default source; do not blindly clobber with ₹0 if offline
+                    firestore!!.collection("users").document(cleanMobile).get()
+                        .addOnSuccessListener { doc ->
+                            if (doc.exists()) {
+                                val cloudUser = parseFirestoreUserDoc(doc)
+                                if (cloudUser != null) {
+                                    _currentUser.value = cloudUser
+                                    updateUserInList(cloudUser)
+                                    saveUserLocal(cloudUser)
+                                }
+                            } else {
+                                syncUserToCloud(user)
+                            }
+                        }
+                }
+        } else {
+            syncUserToCloud(user)
+        }
+        setupUserDocListener(user.mobileNumber)
+        processHourlyProfitAutoCredits()
+
+        return Result.success(user)
+    }
+
+    private fun readFirestoreDouble(doc: DocumentSnapshot, field: String): Double? {
+        val raw = doc.get(field) ?: return null
+        return when (raw) {
+            is Number -> raw.toDouble()
+            is String -> raw.toDoubleOrNull()
+            else -> null
+        }
+    }
+
+    private fun readFirestoreLong(doc: DocumentSnapshot, field: String): Long? {
+        val raw = doc.get(field) ?: return null
+        return when (raw) {
+            is Number -> raw.toLong()
+            is String -> raw.toLongOrNull()
+            else -> null
+        }
+    }
+
+    private fun readFirestoreBoolean(doc: DocumentSnapshot, field: String): Boolean? {
+        val raw = doc.get(field) ?: return null
+        return when (raw) {
+            is Boolean -> raw
+            is String -> raw.equals("true", ignoreCase = true)
+            is Number -> raw.toInt() != 0
+            else -> null
+        }
+    }
+
+    private fun readFirestoreString(doc: DocumentSnapshot, field: String): String? {
+        val raw = doc.get(field) ?: return null
+        return raw as? String ?: raw.toString()
+    }
+
+    private fun parseFirestoreUserDoc(doc: DocumentSnapshot): User? {
+        return try {
+            val mobile = readFirestoreString(doc, "mobileNumber")?.trim()?.takeIf { it.isNotBlank() }
+                ?: doc.id.trim()
+            if (mobile.isBlank()) return null
+
+            val local = loadUserFromPrefs(mobile) ?: _allUsers.value.find { it.mobileNumber == mobile }
+            val id = readFirestoreString(doc, "id")?.takeIf { it.isNotBlank() }
+                ?: (local?.id ?: "51C-${mobile.takeLast(4)}")
+            val name = sanitizeUserName(
+                readFirestoreString(doc, "name")?.takeIf { it.isNotBlank() }
+                    ?: (local?.name ?: "51CLUB Player ${mobile.takeLast(4)}")
+            )
+            val pin = readFirestoreString(doc, "securityPin")?.takeIf { it.isNotBlank() }
+                ?: (local?.securityPin ?: "1234")
+
+            val rawDep = readFirestoreDouble(doc, "depositBalance")
+            val rawWin = readFirestoreDouble(doc, "winningsBalance")
+            val rawBon = readFirestoreDouble(doc, "bonusBalance")
+            val rawRefEarn = readFirestoreDouble(doc, "referralEarnings")
+
+            val dep = sanitizeMoney(rawDep ?: local?.wallet?.depositBalance)
+            val win = sanitizeMoney(rawWin ?: local?.wallet?.winningsBalance)
+            val bon = sanitizeMoney(rawBon ?: local?.wallet?.bonusBalance)
+            val refEarn = sanitizeMoney(rawRefEarn ?: local?.referralEarnings)
+
+            // Auto-repair corrupted Infinity / NaN balances in Firestore
+            if ((rawDep != null && !rawDep.isFinite()) ||
+                (rawWin != null && !rawWin.isFinite()) ||
+                (rawBon != null && !rawBon.isFinite()) ||
+                (rawRefEarn != null && !rawRefEarn.isFinite())
+            ) {
+                firestore?.collection("users")?.document(mobile)?.update(
+                    mapOf(
+                        "depositBalance" to dep,
+                        "winningsBalance" to win,
+                        "bonusBalance" to bon,
+                        "referralEarnings" to refEarn
+                    )
+                )
+            }
+
+            val vipStr = readFirestoreString(doc, "vipTier")
+            val vipTier = if (!vipStr.isNullOrBlank()) {
+                try { VipTier.valueOf(vipStr) } catch (_: Exception) { local?.vipTier ?: VipTier.BRONZE }
+            } else {
+                local?.vipTier ?: VipTier.BRONZE
+            }
+            val kycStr = readFirestoreString(doc, "kycStatus")
+            val kycStatus = if (!kycStr.isNullOrBlank()) {
+                try { KycStatus.valueOf(kycStr) } catch (_: Exception) { local?.kycStatus ?: KycStatus.NOT_SUBMITTED }
+            } else {
+                local?.kycStatus ?: KycStatus.NOT_SUBMITTED
+            }
+
+            val isFrozen = readFirestoreBoolean(doc, "isFrozen") ?: (local?.isFrozen ?: false)
+            val freezeReason = readFirestoreString(doc, "freezeReason") ?: (local?.freezeReason ?: "")
+            val refCode = readFirestoreString(doc, "referralCode")?.takeIf { it.isNotBlank() }
+                ?: (local?.referralCode ?: "SG${mobile.takeLast(5)}")
+            val totalRef = readFirestoreLong(doc, "totalReferrals")?.toInt() ?: (local?.totalReferrals ?: 0)
+            val referredBy = readFirestoreString(doc, "referredBy") ?: (local?.referredBy ?: "")
+            val totalGames = readFirestoreLong(doc, "totalGamesPlayed")?.toInt() ?: (local?.totalGamesPlayed ?: 0)
+            val winStreak = readFirestoreLong(doc, "winStreak")?.toInt() ?: (local?.winStreak ?: 0)
+            val totalWon = sanitizeMoney(readFirestoreDouble(doc, "totalWonAmount") ?: local?.totalWonAmount)
+            val totalLost = sanitizeMoney(readFirestoreDouble(doc, "totalLostAmount") ?: local?.totalLostAmount)
+            val regDate = readFirestoreString(doc, "registeredDate")?.takeIf { it.isNotBlank() }
+                ?: (local?.registeredDate ?: "2026-10-24")
+
+            val bankAcc = readFirestoreString(doc, "bankAccountNumber") ?: (local?.savedBank?.accountNumber ?: "")
+            val bankIfsc = readFirestoreString(doc, "bankIfsc") ?: (local?.savedBank?.ifscCode ?: "")
+            val bankHolder = readFirestoreString(doc, "bankHolderName") ?: (local?.savedBank?.holderName ?: "")
+            val bankName = readFirestoreString(doc, "bankName") ?: (local?.savedBank?.bankName ?: "")
+            val bankUpi = readFirestoreString(doc, "upiId") ?: (local?.savedBank?.upiId ?: "")
+            val email = readFirestoreString(doc, "email") ?: (local?.email ?: "")
+            val emailAlertsEnabled = readFirestoreBoolean(doc, "emailAlertsEnabled") ?: (local?.emailAlertsEnabled ?: true)
+            val safeVaultBalance = sanitizeMoney(readFirestoreDouble(doc, "safeVaultBalance") ?: local?.safeVaultBalance)
+            val safeLastInterestAt = readFirestoreLong(doc, "safeLastInterestAt") ?: (local?.safeLastInterestAt ?: 0L)
+            val dailyCheckInStreak = readFirestoreLong(doc, "dailyCheckInStreak")?.toInt() ?: (local?.dailyCheckInStreak ?: 0)
+            val lastCheckInDate = readFirestoreString(doc, "lastCheckInDate") ?: (local?.lastCheckInDate ?: "")
+            val dailyDepositLimit = sanitizeMoney(readFirestoreDouble(doc, "dailyDepositLimit") ?: local?.dailyDepositLimit)
+            val avatarId = readFirestoreString(doc, "avatarId")?.takeIf { it.isNotBlank() }
+                ?: (local?.avatarId?.ifBlank { "vip_queen" } ?: "vip_queen")
+            val customAvatarBase64 = readFirestoreString(doc, "customAvatarBase64") ?: (local?.customAvatarBase64 ?: "")
+            val kycFullName = readFirestoreString(doc, "kycFullName") ?: (local?.kycFullName ?: "")
+            val kycPanNumber = readFirestoreString(doc, "kycPanNumber") ?: (local?.kycPanNumber ?: "")
+            val kycAadhaarNumber = readFirestoreString(doc, "kycAadhaarNumber") ?: (local?.kycAadhaarNumber ?: "")
+            val kycSubmittedAt = readFirestoreLong(doc, "kycSubmittedAt") ?: (local?.kycSubmittedAt ?: 0L)
+            val kycRemarks = readFirestoreString(doc, "kycRemarks") ?: (local?.kycRemarks ?: "")
+
+            User(
+                id = id,
+                name = name,
+                mobileNumber = mobile,
+                securityPin = pin,
+                wallet = Wallet(depositBalance = dep, winningsBalance = win, bonusBalance = bon),
+                vipTier = vipTier,
+                kycStatus = kycStatus,
+                isFrozen = isFrozen,
+                freezeReason = freezeReason,
+                totalGamesPlayed = totalGames,
+                winStreak = winStreak,
+                totalWonAmount = totalWon,
+                totalLostAmount = totalLost,
+                referralCode = refCode,
+                totalReferrals = totalRef,
+                referralEarnings = refEarn,
+                referredBy = referredBy,
+                registeredDate = regDate,
+                savedBank = SavedBankAccount(
+                    accountNumber = bankAcc,
+                    ifscCode = bankIfsc,
+                    holderName = bankHolder,
+                    bankName = bankName,
+                    upiId = bankUpi
+                ),
+                email = email,
+                emailAlertsEnabled = emailAlertsEnabled,
+                safeVaultBalance = safeVaultBalance,
+                safeLastInterestAt = safeLastInterestAt,
+                dailyCheckInStreak = dailyCheckInStreak,
+                lastCheckInDate = lastCheckInDate,
+                dailyDepositLimit = dailyDepositLimit,
+                avatarId = avatarId,
+                customAvatarBase64 = customAvatarBase64,
+                kycFullName = kycFullName,
+                kycPanNumber = kycPanNumber,
+                kycAadhaarNumber = kycAadhaarNumber,
+                kycSubmittedAt = kycSubmittedAt,
+                kycRemarks = kycRemarks
+            )
+        } catch (e: Exception) {
+            Log.e("GameRepo", "Failed parsing user doc ${doc.id}: ${e.message}")
+            null
+        }
+    }
+
+    private fun sortUsersForDisplay(list: List<User>): List<User> {
+        val dummyMobiles = setOf("9876543210", "9823001122", "9711883344")
+        return list.distinctBy { it.mobileNumber }
+            .sortedWith(
+                compareByDescending<User> { it.wallet.totalBalance > 0.0 }
+                    .thenByDescending { it.wallet.totalBalance }
+                    .thenBy { it.mobileNumber in dummyMobiles }
+                    .thenBy { it.name.lowercase() }
+            )
+    }
+
+    fun forceSyncAllUsersFromCloud(onResult: (Boolean, String) -> Unit = { _, _ -> }) {
+        val fs = firestore
+        if (fs == null) {
+            onResult(false, "Firebase Firestore available nahi hai")
+            return
+        }
+
+        fun handleSnapshot(docs: List<DocumentSnapshot>) {
+            val cloudUsers = docs.mapNotNull { parseFirestoreUserDoc(it) }
+            val merged = LinkedHashMap<String, User>()
+            cloudUsers.forEach { u ->
+                merged[u.mobileNumber] = u
+                saveUserLocal(u)
+            }
+            // Keep active Player session visible if not yet uploaded
+            val cur = _currentUser.value
+            if (!isAdminMonitorOnly && cur != null && cur.mobileNumber.isNotBlank() && !merged.containsKey(cur.mobileNumber)) {
+                merged[cur.mobileNumber] = cur
+                syncUserToCloud(cur)
+            }
+            if (merged.isNotEmpty()) {
+                val sorted = sortUsersForDisplay(merged.values.toList())
+                _allUsers.value = sorted
+                if (!isAdminMonitorOnly && cur != null) {
+                    sorted.find { it.mobileNumber == cur.mobileNumber || it.id == cur.id }?.let {
+                        _currentUser.value = it
+                    }
+                }
+            }
+            _isCloudConnected.value = true
+            _cloudSyncError.value = null
+            _lastUsersSyncEpochMs.value = System.currentTimeMillis()
+            scope.launch(Dispatchers.Main) {
+                onResult(true, "✅ ${cloudUsers.size} Players live Firestore se sync ho gaye!")
+            }
+        }
+
+        // Refresh adminConfig from server and apply snapshot so two devices stay synchronized
+        fs.collection("system").document("adminConfig").get(Source.SERVER)
+            .addOnSuccessListener { snap ->
+                applyAdminConfigSnapshot(snap)
+            }
+            .addOnFailureListener {
+                fs.collection("system").document("adminConfig").get()
+                    .addOnSuccessListener { snap -> applyAdminConfigSnapshot(snap) }
+            }
+
+        // Refresh transactions from server so Admin Approvals tab updates immediately
+        fs.collection("transactions").get(Source.SERVER)
+            .addOnSuccessListener { snap -> applyTransactionsSnapshot(snap.documents) }
+            .addOnFailureListener {
+                fs.collection("transactions").get()
+                    .addOnSuccessListener { snap -> applyTransactionsSnapshot(snap.documents) }
+            }
+
+        fs.collection("users").get(Source.SERVER)
+            .addOnSuccessListener { snapshot -> handleSnapshot(snapshot.documents) }
+            .addOnFailureListener { serverErr ->
+                fs.collection("users").get()
+                    .addOnSuccessListener { fallbackSnap -> handleSnapshot(fallbackSnap.documents) }
+                    .addOnFailureListener { err ->
+                        val msg = err.localizedMessage ?: serverErr.localizedMessage ?: "Cloud fetch failed"
+                        _cloudSyncError.value = msg
+                        scope.launch(Dispatchers.Main) {
+                            onResult(false, "❌ Sync error: $msg")
+                        }
+                    }
+            }
+    }
+
+    private fun reconcilePlayerBalanceWithCloud() {
+        if (isAdminMonitorOnly) return
+        val fs = firestore ?: return
+        val cur = _currentUser.value ?: return
+        if (cur.mobileNumber.isBlank()) return
+
+        fun applyDoc(doc: DocumentSnapshot) {
+            if (!doc.exists()) {
+                // Player exists locally (e.g. ₹17,157) but was never uploaded to Firestore -> push immediately!
+                syncUserToCloud(cur)
+                return
+            }
+            val cloudUser = parseFirestoreUserDoc(doc) ?: return
+            val cloudAdminAt = readFirestoreLong(doc, "adminAdjustedAt") ?: 0L
+            val cloudUpdatedAt = readFirestoreLong(doc, "lastUpdatedAt") ?: 0L
+            val localUpdatedAt = prefs.getLong("u_${cur.mobileNumber}_updated_at", 0L)
+            val lastAppliedAdminAt = prefs.getLong("u_${cur.mobileNumber}_applied_admin_at", 0L)
+            val hasUnappliedAdminAdjustment = cloudAdminAt > 0L && cloudAdminAt != lastAppliedAdminAt
+            val localTotal = sanitizeMoney(cur.wallet.totalBalance)
+            val cloudTotal = sanitizeMoney(cloudUser.wallet.totalBalance)
+
+            when {
+                hasUnappliedAdminAdjustment || cloudUpdatedAt > localUpdatedAt -> {
+                    if (!hasUnappliedAdminAdjustment && cloudTotal == 0.0 && localTotal > 0.0 && cloudAdminAt == 0L) {
+                        // Guard against stale 0.0 cloud doc wiping local non-zero player balance
+                        syncUserToCloud(cur)
+                    } else {
+                        _currentUser.value = cloudUser
+                        updateUserInList(cloudUser)
+                        saveUserLocal(cloudUser)
+                        val editor = prefs.edit()
+                        if (cloudUpdatedAt > localUpdatedAt) editor.putLong("u_${cur.mobileNumber}_updated_at", cloudUpdatedAt)
+                        if (hasUnappliedAdminAdjustment) editor.putLong("u_${cur.mobileNumber}_applied_admin_at", cloudAdminAt)
+                        editor.apply()
+                    }
+                }
+                localTotal != cloudTotal && !hasUnappliedAdminAdjustment -> {
+                    syncUserToCloud(cur)
+                }
+            }
+        }
+
+        fs.collection("users").document(cur.mobileNumber).get(Source.SERVER)
+            .addOnSuccessListener { doc -> applyDoc(doc) }
+            .addOnFailureListener {
+                // Fallback to default source or upload local balance if non-zero
+                fs.collection("users").document(cur.mobileNumber).get()
+                    .addOnSuccessListener { doc -> applyDoc(doc) }
+                    .addOnFailureListener {
+                        if (cur.wallet.totalBalance > 0.0) {
+                            syncUserToCloud(cur)
+                        }
+                    }
+            }
+    }
+
+    private fun setupUserDocListener(mobile: String) {
+        if (isAdminMonitorOnly || mobile.isBlank()) return
+        val fs = firestore ?: return
+        userDocListener?.remove()
+        userDocListener = fs.collection("users").document(mobile)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    _cloudSyncError.value = error.localizedMessage ?: "User sync error"
+                    return@addSnapshotListener
+                }
+                if (snapshot == null) return@addSnapshotListener
+                _isCloudConnected.value = true
+                _cloudSyncError.value = null
+
+                val cur = _currentUser.value ?: return@addSnapshotListener
+                if (!snapshot.exists()) {
+                    if (!snapshot.metadata.isFromCache && cur.mobileNumber == mobile) {
+                        syncUserToCloud(cur)
+                    }
+                    return@addSnapshotListener
+                }
+
+                val cloudUser = parseFirestoreUserDoc(snapshot) ?: return@addSnapshotListener
+                val cloudAdminAt = readFirestoreLong(snapshot, "adminAdjustedAt") ?: 0L
+                val cloudUpdatedAt = readFirestoreLong(snapshot, "lastUpdatedAt") ?: 0L
+                val localUpdatedAt = prefs.getLong("u_${mobile}_updated_at", 0L)
+                val lastAppliedAdminAt = prefs.getLong("u_${mobile}_applied_admin_at", 0L)
+                val hasUnappliedAdminAdjustment = cloudAdminAt > 0L && cloudAdminAt != lastAppliedAdminAt
+
+                if (!hasUnappliedAdminAdjustment && localUpdatedAt > cloudUpdatedAt && (snapshot.metadata.isFromCache || (localUpdatedAt - cloudUpdatedAt) < 15_000L)) {
+                    return@addSnapshotListener
+                }
+
+                if (!hasUnappliedAdminAdjustment && cloudUser.wallet.totalBalance == 0.0 && cur.wallet.totalBalance > 0.0 && cloudAdminAt == 0L) {
+                    if (!snapshot.metadata.isFromCache) {
+                        syncUserToCloud(cur)
+                    }
+                    return@addSnapshotListener
+                }
+
+                val merged = cur.copy(
+                    id = cloudUser.id,
+                    name = cloudUser.name,
+                    wallet = cloudUser.wallet,
+                    vipTier = cloudUser.vipTier,
+                    kycStatus = cloudUser.kycStatus,
+                    isFrozen = cloudUser.isFrozen,
+                    freezeReason = cloudUser.freezeReason,
+                    email = cloudUser.email,
+                    emailAlertsEnabled = cloudUser.emailAlertsEnabled,
+                    savedBank = cloudUser.savedBank,
+                    totalReferrals = cloudUser.totalReferrals,
+                    referralEarnings = cloudUser.referralEarnings,
+                    referredBy = cloudUser.referredBy.ifBlank { cur.referredBy },
+                    kycFullName = cloudUser.kycFullName.ifBlank { cur.kycFullName },
+                    kycPanNumber = cloudUser.kycPanNumber.ifBlank { cur.kycPanNumber },
+                    kycAadhaarNumber = cloudUser.kycAadhaarNumber.ifBlank { cur.kycAadhaarNumber },
+                    kycSubmittedAt = maxOf(cloudUser.kycSubmittedAt, cur.kycSubmittedAt),
+                    kycRemarks = cloudUser.kycRemarks.ifBlank { cur.kycRemarks }
+                )
+                _currentUser.value = merged
+                updateUserInList(merged)
+                saveUserLocal(merged)
+                val editor = prefs.edit()
+                if (cloudUpdatedAt > localUpdatedAt) {
+                    editor.putLong("u_${mobile}_updated_at", cloudUpdatedAt)
+                }
+                if (hasUnappliedAdminAdjustment) {
+                    editor.putLong("u_${mobile}_applied_admin_at", cloudAdminAt)
+                }
+                editor.apply()
+            }
+    }
+
+    private fun syncUserToCloud(user: User, isAdminAction: Boolean = false) {
+        if (user.mobileNumber.isBlank()) return
+        val now = System.currentTimeMillis()
+        prefs.edit().putLong("u_${user.mobileNumber}_updated_at", now).apply()
+        saveUserLocal(user)
+
+        val fs = firestore ?: return
+        val safeDep = sanitizeMoney(user.wallet.depositBalance)
+        val safeWin = sanitizeMoney(user.wallet.winningsBalance)
+        val safeBon = sanitizeMoney(user.wallet.bonusBalance)
+        val safeWon = sanitizeMoney(user.totalWonAmount)
+        val safeLost = sanitizeMoney(user.totalLostAmount)
+        val safeRefEarn = sanitizeMoney(user.referralEarnings)
+
+        val map = hashMapOf<String, Any>(
+            "id" to user.id,
+            "name" to user.name,
+            "mobileNumber" to user.mobileNumber,
+            "securityPin" to user.securityPin,
+            "depositBalance" to safeDep,
+            "winningsBalance" to safeWin,
+            "bonusBalance" to safeBon,
+            "totalBalance" to (safeDep + safeWin + safeBon),
+            "vipTier" to user.vipTier.name,
+            "kycStatus" to user.kycStatus.name,
+            "isFrozen" to user.isFrozen,
+            "freezeReason" to user.freezeReason,
+            "totalGamesPlayed" to user.totalGamesPlayed,
+            "winStreak" to user.winStreak,
+            "totalWonAmount" to safeWon,
+            "totalLostAmount" to safeLost,
+            "referralCode" to user.referralCode,
+            "totalReferrals" to user.totalReferrals,
+            "referralEarnings" to safeRefEarn,
+            "referredBy" to user.referredBy,
+            "registeredDate" to user.registeredDate,
+            "bankAccountNumber" to user.savedBank.accountNumber,
+            "bankIfsc" to user.savedBank.ifscCode,
+            "bankHolderName" to user.savedBank.holderName,
+            "bankName" to user.savedBank.bankName,
+            "upiId" to user.savedBank.upiId,
+            "email" to user.email,
+            "emailAlertsEnabled" to user.emailAlertsEnabled,
+            "safeVaultBalance" to sanitizeMoney(user.safeVaultBalance),
+            "safeLastInterestAt" to user.safeLastInterestAt,
+            "dailyCheckInStreak" to user.dailyCheckInStreak,
+            "lastCheckInDate" to user.lastCheckInDate,
+            "dailyDepositLimit" to sanitizeMoney(user.dailyDepositLimit),
+            "avatarId" to user.avatarId.ifBlank { "vip_queen" },
+            "customAvatarBase64" to user.customAvatarBase64,
+            "kycFullName" to user.kycFullName,
+            "kycPanNumber" to user.kycPanNumber,
+            "kycAadhaarNumber" to user.kycAadhaarNumber,
+            "kycSubmittedAt" to user.kycSubmittedAt,
+            "kycRemarks" to user.kycRemarks,
+            "lastUpdatedAt" to now
+        )
+        if (isAdminAction) {
+            map["adminAdjustedAt"] = now
+        }
+        fs.collection("users").document(user.mobileNumber).set(map, SetOptions.merge())
+            .addOnSuccessListener {
+                _isCloudConnected.value = true
+                _cloudSyncError.value = null
+            }
+            .addOnFailureListener { e ->
+                Log.e("GameRepo", "syncUserToCloud failed for ${user.mobileNumber}: ${e.message}")
+                _cloudSyncError.value = e.localizedMessage ?: "Cloud sync failed"
+            }
+    }
+
+    fun logout() {
+        val cur = _currentUser.value
+        if (cur != null) {
+            saveUserLocal(cur)
+            syncUserToCloud(cur)
+        }
+        prefs.edit().remove("active_session_mobile").commit()
+        userDocListener?.remove()
+        _currentUser.value = null
+        _myActiveAviatorBet.value = null
+        _myAviatorWonAmount.value = null
+        _myActiveAviatorBet2.value = null
+        _myAviatorWonAmount2.value = null
+    }
+
+    /**
+     * Requirement: "Admin panel add ballence deduct option hona hona chahiye"
+     * Allows Admin to explicitly Add Balance or Deduct Balance for any user.
+     */
+    fun adminAdjustBalance(
+        userIdOrMobile: String,
+        amount: Double,
+        isAdd: Boolean,
+        walletType: String = "DEPOSIT", // "DEPOSIT", "WINNINGS", "BONUS", "TOTAL"
+        remark: String = ""
+    ): Result<User> {
+        val user = _allUsers.value.find { it.mobileNumber == userIdOrMobile || it.id == userIdOrMobile }
+            ?: return Result.failure(Exception("User with ID or Mobile $userIdOrMobile not found"))
+
+        val absAmount = Math.abs(amount)
+        if (absAmount <= 0.0) {
+            return Result.failure(Exception("Amount must be greater than 0"))
+        }
+
+        val delta = if (isAdd) absAmount else -absAmount
+        var depDelta = 0.0
+        var winDelta = 0.0
+        var bonDelta = 0.0
+
+        when (walletType.uppercase()) {
+            "DEPOSIT" -> {
+                if (!isAdd && user.wallet.depositBalance < absAmount) {
+                    depDelta = -user.wallet.depositBalance
+                } else {
+                    depDelta = delta
+                }
+            }
+            "WINNINGS" -> {
+                if (!isAdd && user.wallet.winningsBalance < absAmount) {
+                    winDelta = -user.wallet.winningsBalance
+                } else {
+                    winDelta = delta
+                }
+            }
+            "BONUS" -> {
+                if (!isAdd && user.wallet.bonusBalance < absAmount) {
+                    bonDelta = -user.wallet.bonusBalance
+                } else {
+                    bonDelta = delta
+                }
+            }
+            else -> {
+                // "TOTAL" or default: if deduct, deduct from deposit first, then winnings, then bonus
+                if (!isAdd) {
+                    var remaining = absAmount
+                    val depDeduct = Math.min(user.wallet.depositBalance, remaining)
+                    depDelta = -depDeduct
+                    remaining -= depDeduct
+
+                    val winDeduct = Math.min(user.wallet.winningsBalance, remaining)
+                    winDelta = -winDeduct
+                    remaining -= winDeduct
+
+                    val bonDeduct = Math.min(user.wallet.bonusBalance, remaining)
+                    bonDelta = -bonDeduct
+                } else {
+                    depDelta = delta
+                }
+            }
+        }
+
+        val actionType = if (isAdd) "ADD" else "DEDUCT"
+        val customRemark = if (remark.isNotBlank()) remark else "Admin $actionType ₹$absAmount ($walletType)"
+        adjustUserWallet(user.mobileNumber, depDelta, winDelta, bonDelta, customRemark)
+
+        val updated = _allUsers.value.find { it.mobileNumber == user.mobileNumber } ?: user
+        return Result.success(updated)
+    }
+
+    // =========================================================================
+    // REFERRAL SYSTEM (1 REFER = 100 RUPEES)
+    // =========================================================================
+
+    fun getReferralLink(user: User): String {
+        return if (_isMiningOnlyMode.value) {
+            "https://angptmining.app/download?ref=${user.referralCode}"
+        } else {
+            "https://51club.app/download?ref=${user.referralCode}"
+        }
+    }
+
+    fun getReferralShareMessage(user: User): String {
+        return if (_isMiningOnlyMode.value) {
+            "👑 *ANGPT MINING* 👑\n\n" +
+                "Live APY Bitcoin Cloud Mining, 60D / 90D / 180D Plans & Dual ₹ INR + USDT Rewards!\n\n" +
+                "🎁 *Mera Refer Code use karo aur pao ₹100 Free Bonus!*\n" +
+                "👉 Refer Code: *${user.referralCode}*\n\n" +
+                "📲 App Download Link:\nhttps://angptmining.app/download?ref=${user.referralCode}"
+        } else {
+            "👑 *51CLUB* 👑\n\n" +
+                "Play Aviator, Wingo, Teen Patti, Live Casino & Sports with Instant UPI Withdrawals!\n\n" +
+                "🎁 *Mera Refer Code use karo aur pao ₹100 Free Bonus!*\n" +
+                "👉 Refer Code: *${user.referralCode}*\n\n" +
+                "📲 App Download Link:\nhttps://51club.app/download?ref=${user.referralCode}"
+        }
+    }
+
+    fun claimSimulatedReferralReward(friendName: String = "Friend"): Result<Double> {
+        val user = _currentUser.value ?: return Result.failure(Exception("No user logged in"))
+        val bonusReward = 100.0 // 1 refer = 100 rupees
+        val updatedUser = user.copy(
+            wallet = user.wallet.copy(bonusBalance = user.wallet.bonusBalance + bonusReward),
+            totalReferrals = user.totalReferrals + 1,
+            referralEarnings = user.referralEarnings + bonusReward
+        )
+        _currentUser.value = updatedUser
+        updateUserInList(updatedUser)
+        syncUserToCloud(updatedUser)
+
+        addTransaction(
+            TransactionRecord(
+                id = "REF-${System.currentTimeMillis() % 100000}",
+                userName = user.name,
+                userMobile = user.mobileNumber,
+                type = TransactionType.GAME_WIN,
+                amount = bonusReward,
+                status = TransactionStatus.APPROVED,
+                paymentMethod = "Referral Reward",
+                remarks = "1 Refer = ₹100: Successfully invited $friendName"
+            )
+        )
+        return Result.success(updatedUser.wallet.totalBalance)
+    }
+
+    fun applyReferralCodeInSettings(
+        rawCode: String,
+        onResult: (Result<String>) -> Unit
+    ) {
+        val cur = _currentUser.value
+        if (cur == null) {
+            onResult(Result.failure(Exception("Pehle account me login karein")))
+            return
+        }
+        val cleanCode = rawCode.trim()
+        if (cleanCode.isBlank()) {
+            onResult(Result.failure(Exception("Kripya sahi Refer Code ya Referrer Mobile Number dalein")))
+            return
+        }
+        if (cur.referredBy.isNotBlank()) {
+            onResult(Result.failure(Exception("Refer code pehle hi apply ho chuka hai (${cur.referredBy})")))
+            return
+        }
+        val cleanDigits = cleanCode.filter { it.isDigit() }.takeLast(10)
+        if (cleanCode.equals(cur.referralCode, ignoreCase = true) ||
+            (cleanDigits.length == 10 && cleanDigits == cur.mobileNumber)
+        ) {
+            onResult(Result.failure(Exception("Aap apna khud ka Refer Code apply nahi kar sakte!")))
+            return
+        }
+
+        val bonusReward = _adminConfig.value.defaultReferralBonus.coerceAtLeast(100.0)
+
+        fun finalizeWithReferrer(referrerInput: User) {
+            if (referrerInput.mobileNumber == cur.mobileNumber) {
+                onResult(Result.failure(Exception("Aap apna khud ka Refer Code apply nahi kar sakte!")))
+                return
+            }
+
+            // Re-check latest user state
+            val latestCur = _currentUser.value ?: cur
+            if (latestCur.referredBy.isNotBlank()) {
+                onResult(Result.failure(Exception("Refer code pehle hi apply ho chuka hai (${latestCur.referredBy})")))
+                return
+            }
+
+            val updatedReferrer = referrerInput.copy(
+                wallet = referrerInput.wallet.copy(bonusBalance = referrerInput.wallet.bonusBalance + bonusReward),
+                totalReferrals = referrerInput.totalReferrals + 1,
+                referralEarnings = referrerInput.referralEarnings + bonusReward
+            )
+            updateUserInList(updatedReferrer)
+            syncUserToCloud(updatedReferrer, isAdminAction = true)
+
+            addTransaction(
+                TransactionRecord(
+                    id = "REF-${System.currentTimeMillis() % 100000}",
+                    userName = updatedReferrer.name,
+                    userMobile = updatedReferrer.mobileNumber,
+                    type = TransactionType.GAME_WIN,
+                    amount = bonusReward,
+                    status = TransactionStatus.APPROVED,
+                    paymentMethod = "Referral Bonus",
+                    remarks = "1 Refer = ₹${bonusReward.toInt()} reward (${latestCur.name} ne Settings se code ${updatedReferrer.referralCode} lagaya)"
+                )
+            )
+
+            val updatedCur = latestCur.copy(
+                referredBy = updatedReferrer.mobileNumber,
+                wallet = latestCur.wallet.copy(bonusBalance = latestCur.wallet.bonusBalance + bonusReward)
+            )
+            _currentUser.value = updatedCur
+            updateUserInList(updatedCur)
+            syncUserToCloud(updatedCur)
+
+            addTransaction(
+                TransactionRecord(
+                    id = "WEL-${System.currentTimeMillis() % 100000}",
+                    userName = updatedCur.name,
+                    userMobile = updatedCur.mobileNumber,
+                    type = TransactionType.GAME_WIN,
+                    amount = bonusReward,
+                    status = TransactionStatus.APPROVED,
+                    paymentMethod = "Refer Code Bonus",
+                    remarks = "Settings me Refer Code ${updatedReferrer.referralCode} (${updatedReferrer.name}) apply kiya • ₹${bonusReward.toInt()} Bonus"
+                )
+            )
+
+            logAudit(
+                "SETTINGS_REFER_APPLIED",
+                updatedCur.mobileNumber,
+                "Applied refer code ${updatedReferrer.referralCode} (${updatedReferrer.name}) | Referrer Count now: ${updatedReferrer.totalReferrals}"
+            )
+            onResult(
+                Result.success(
+                    "✅ Refer Code ${updatedReferrer.referralCode} apply ho gaya! ${updatedReferrer.name} ka Refer Count (${updatedReferrer.totalReferrals}) update aur ₹${bonusReward.toInt()} Bonus add ho gaya!"
+                )
+            )
+        }
+
+        val localMatch = _allUsers.value.find {
+            it.referralCode.equals(cleanCode, ignoreCase = true) ||
+                (cleanDigits.length == 10 && it.mobileNumber == cleanDigits)
+        } ?: (if (cleanDigits.length == 10) loadUserFromPrefs(cleanDigits) else null)
+
+        val fs = firestore
+        if (fs == null) {
+            if (localMatch != null) {
+                finalizeWithReferrer(localMatch)
+            } else {
+                onResult(Result.failure(Exception("Refer Code '$cleanCode' nahi mila! Sahi code ya mobile number check karein.")))
+            }
+            return
+        }
+
+        // Fetch freshest referrer record from Firestore so refer count never overwrites an increment
+        if (localMatch != null) {
+            fs.collection("users").document(localMatch.mobileNumber).get(Source.SERVER)
+                .addOnSuccessListener { doc ->
+                    val cloudRef = if (doc != null && doc.exists()) parseFirestoreUserDoc(doc) else null
+                    val mergedRef = if (cloudRef != null) {
+                        cloudRef.copy(
+                            totalReferrals = maxOf(cloudRef.totalReferrals, localMatch.totalReferrals),
+                            referralEarnings = maxOf(cloudRef.referralEarnings, localMatch.referralEarnings)
+                        )
+                    } else localMatch
+                    finalizeWithReferrer(mergedRef)
+                }
+                .addOnFailureListener {
+                    finalizeWithReferrer(localMatch)
+                }
+            return
+        }
+
+        // Not found locally: query Firestore by referralCode (upper & original) or mobile document ID
+        fs.collection("users")
+            .whereEqualTo("referralCode", cleanCode.uppercase(java.util.Locale.US))
+            .limit(1)
+            .get()
+            .addOnSuccessListener { snap ->
+                val doc = snap.documents.firstOrNull()
+                val parsed = doc?.let { parseFirestoreUserDoc(it) }
+                if (parsed != null) {
+                    finalizeWithReferrer(parsed)
+                } else if (cleanDigits.length == 10) {
+                    fs.collection("users").document(cleanDigits).get()
+                        .addOnSuccessListener { mobDoc ->
+                            val byMob = if (mobDoc != null && mobDoc.exists()) parseFirestoreUserDoc(mobDoc) else null
+                            if (byMob != null) {
+                                finalizeWithReferrer(byMob)
+                            } else {
+                                onResult(Result.failure(Exception("Refer Code '$cleanCode' nahi mila! Sahi code ya 10-digit mobile number dalein.")))
+                            }
+                        }
+                        .addOnFailureListener { e ->
+                            onResult(Result.failure(Exception("Refer Code verify failed: ${e.localizedMessage ?: "Network error"}")))
+                        }
+                } else {
+                    onResult(Result.failure(Exception("Refer Code '$cleanCode' nahi mila! Sahi code check karein.")))
+                }
+            }
+            .addOnFailureListener { e ->
+                onResult(Result.failure(Exception("Refer Code verify failed: ${e.localizedMessage ?: "Network error"}")))
+            }
+    }
+
+    // =========================================================================
+    // AVIATOR GAME ENGINE
+    // =========================================================================
+
+    private fun round2(value: Double): Double =
+        kotlin.math.round(value.coerceAtLeast(0.0) * 100.0) / 100.0
+
+    private fun shouldThisDeviceLeadAviator(): Boolean {
+        if (isAdminMonitorOnly) return false
+        val hasRemoteLeader = remoteLeaderDeviceId.isNotEmpty() &&
+            remoteLeaderDeviceId != myDeviceId &&
+            (System.currentTimeMillis() - remoteLeaderUpdatedAtMs) < 4000L
+        if (!hasRemoteLeader) return true
+
+        val myHasBet = _myActiveAviatorBet.value != null || _myActiveAviatorBet2.value != null
+        if (myHasBet && !remoteLeaderHasBet) return true
+        if (isOnAviatorScreen && !remoteLeaderOnAviator) return true
+        return false
+    }
+
+    private fun broadcastAviatorState(
+        stateStr: String,
+        mult: Double,
+        countdown: Int,
+        targetCrash: Double
+    ) {
+        if (isAdminMonitorOnly) return
+        val curUser = _currentUser.value
+        val userId = curUser?.id ?: "SG-GUEST"
+        val userName = curUser?.name ?: "Player"
+        val hasBet = _myActiveAviatorBet.value != null || _myActiveAviatorBet2.value != null
+        _activeFlightUserId.value = userId
+        _activeFlightUserName.value = userName
+        _aviatorTargetCrashDisplay.value = targetCrash
+
+        firestore?.collection("games")?.document("aviator_state")?.set(
+            hashMapOf(
+                "state" to stateStr,
+                "multiplier" to mult,
+                "countdown" to countdown,
+                "targetCrash" to targetCrash,
+                "roundId" to currentFlightRoundId,
+                "onlinePlayers" to _aviatorOnlinePlayers.value,
+                "ownerDeviceId" to myDeviceId,
+                "ownerUserId" to userId,
+                "ownerUserName" to userName,
+                "ownerHasBet" to hasBet,
+                "ownerOnAviator" to isOnAviatorScreen,
+                "providerName" to _adminConfig.value.selectedAviatorProvider.brandName,
+                "updatedBy" to myDeviceId,
+                "timestamp" to System.currentTimeMillis()
+            )
+        )
+    }
+
+    private fun settleUnclaimedAviatorLosses(roundKey: String, crashedAt: Double) {
+        if (roundKey.isNotEmpty() && roundKey == lastSettledCrashRoundId) return
+        lastSettledCrashRoundId = roundKey
+
+        if (_myActiveAviatorBet.value != null && _myAviatorWonAmount.value == null) {
+            val lostAmount = _myActiveAviatorBet.value ?: 0.0
+            recordLoss(lostAmount, "Aviator Plane Flew Away at ${round2(crashedAt)}x (Bet 1)")
+            _myActiveAviatorBet.value = null
+            myActiveBet1Id = null
+        }
+        if (_myActiveAviatorBet2.value != null && _myAviatorWonAmount2.value == null) {
+            val lostAmount = _myActiveAviatorBet2.value ?: 0.0
+            recordLoss(lostAmount, "Aviator Plane Flew Away at ${round2(crashedAt)}x (Bet 2)")
+            _myActiveAviatorBet2.value = null
+            myActiveBet2Id = null
+        }
+    }
+
+    private fun checkAndTriggerAutoCashout(currentMult: Double) {
+        if (isAdminMonitorOnly || _aviatorState.value != AviatorState.FLYING) return
+        val auto1 = _aviatorAutoCashout1.value
+        if (auto1 != null && _myActiveAviatorBet.value != null && _myAviatorWonAmount.value == null && currentMult >= auto1) {
+            cashOutAviator(panelIndex = 1)
+        }
+        val auto2 = _aviatorAutoCashout2.value
+        if (auto2 != null && _myActiveAviatorBet2.value != null && _myAviatorWonAmount2.value == null && currentMult >= auto2) {
+            cashOutAviator(panelIndex = 2)
+        }
+    }
+
+    private fun processQueuedAviatorBets() {
+        val q1 = _myQueuedAviatorBet1.value
+        if (q1 != null) {
+            _myQueuedAviatorBet1.value = null
+            if (_myActiveAviatorBet.value == null) {
+                placeAviatorBet(q1, panelIndex = 1)
+            }
+        }
+        val q2 = _myQueuedAviatorBet2.value
+        if (q2 != null) {
+            _myQueuedAviatorBet2.value = null
+            if (_myActiveAviatorBet2.value == null) {
+                placeAviatorBet(q2, panelIndex = 2)
+            }
+        }
+    }
+
+    private fun startAviatorEngine() {
+        scope.launch {
+            // Brief startup yield so MasterAdminActivity can enable monitor mode before first tick
+            delay(400L)
+            while (isActive) {
+                try {
+                    // Admin Monitor Mode OR Follower Player Mode: smoothly track live multiplier
+                    // right alongside the authoritative Cloud Leader without drifting > 0.08x ahead.
+                    if (isAdminMonitorOnly || !shouldThisDeviceLeadAviator()) {
+                        if (_aviatorState.value == AviatorState.FLYING) {
+                            val syncAgeMs = System.currentTimeMillis() - _lastAviatorSyncEpochMs.value
+                            val current = _aviatorMultiplier.value
+                            val ceiling = _aviatorTargetCrashDisplay.value
+                            val remoteAnchor = lastObservedRemoteMult
+                            if (syncAgeMs in 1L..3500L &&
+                                current < (remoteAnchor + 0.08) &&
+                                current < (ceiling - 0.02).coerceAtLeast(1.00)
+                            ) {
+                                val step = when {
+                                    current < 2.0 -> 0.02
+                                    current < 5.0 -> 0.04
+                                    current < 10.0 -> 0.08
+                                    else -> 0.14
+                                }
+                                val next = round2(current + step)
+                                if (next <= (remoteAnchor + 0.08) && next < ceiling) {
+                                    _aviatorMultiplier.value = next
+                                    checkAndTriggerAutoCashout(next)
+                                }
+                            }
+                            delay(65L)
+                        } else {
+                            delay(200L)
+                        }
+                        continue
+                    }
+
+                    // Check if we took over leadership mid-round (e.g. player placed bet at 2s left or remote leader dropped mid-flight)
+                    val resumingMidCountdown = _aviatorState.value == AviatorState.WAITING_BETS &&
+                        _aviatorCountdown.value in 1..4 &&
+                        currentFlightRoundId.isEmpty().not()
+                    val resumingMidFlight = _aviatorState.value == AviatorState.FLYING &&
+                        _aviatorMultiplier.value > 1.00
+
+                    if (!resumingMidFlight) {
+                        // 1. Waiting for bets phase (Authoritative Leader)
+                        val startCd = if (resumingMidCountdown) _aviatorCountdown.value.coerceIn(1, 5) else {
+                            currentFlightRoundId = "RND_${System.currentTimeMillis()}"
+                            _aviatorState.value = AviatorState.WAITING_BETS
+                            _aviatorMultiplier.value = 1.00
+                            _myAviatorWonAmount.value = null
+                            _myAviatorWonAmount2.value = null
+                            _myAviatorCashoutMult1.value = null
+                            _myAviatorCashoutMult2.value = null
+                            forceCrashTriggered = false
+                            generateSimulatedBets()
+                            processQueuedAviatorBets()
+                            5
+                        }
+
+                        for (cd in startCd downTo 1) {
+                            if (isAdminMonitorOnly) break
+                            _aviatorCountdown.value = cd
+                            broadcastAviatorState("WAITING_BETS", 1.00, cd, _aviatorTargetCrashDisplay.value)
+                            delay(1000)
+                            // Yield ONLY if another player who also has an active bet/screen takes over cleanly before takeoff
+                            if (!shouldThisDeviceLeadAviator() && _myActiveAviatorBet.value == null && _myActiveAviatorBet2.value == null) {
+                                break
+                            }
+                        }
+                        if (isAdminMonitorOnly) continue
+                        if (!shouldThisDeviceLeadAviator() && _myActiveAviatorBet.value == null && _myActiveAviatorBet2.value == null) continue
+
+                        // Check maintenance mode
+                        if (_adminConfig.value.maintenanceMode || !_adminConfig.value.isAviatorEnabled) {
+                            delay(3000)
+                            continue
+                        }
+
+                        // 2. Flying Phase
+                        _aviatorState.value = AviatorState.FLYING
+                        currentTargetCrashMultiplier = calculateNextCrashPoint(advancePatternCounter = true)
+                        _aviatorMultiplier.value = 1.00
+                        broadcastAviatorState("FLYING", 1.00, 0, currentTargetCrashMultiplier)
+                    } else {
+                        if (currentTargetCrashMultiplier <= _aviatorMultiplier.value) {
+                            currentTargetCrashMultiplier = calculateNextCrashPoint(advancePatternCounter = false)
+                                .coerceAtLeast(_aviatorMultiplier.value + 0.10)
+                        }
+                    }
+
+                    var currentMult = _aviatorMultiplier.value.coerceAtLeast(1.00)
+                    val speedDelay = 65L
+                    var tickCount = 0
+                    while (_aviatorState.value == AviatorState.FLYING && !isAdminMonitorOnly) {
+                        val cfg = _adminConfig.value
+                        val activeBetTotal = (_myActiveAviatorBet.value ?: 0.0) + (_myActiveAviatorBet2.value ?: 0.0)
+                        val hasActiveBet = activeBetTotal > 0.0
+                        val providerOverrideTarget = cfg.providerCrashOverrides[cfg.selectedAviatorProvider.id]
+                        if (forceCrashTriggered ||
+                            currentMult >= currentTargetCrashMultiplier ||
+                            (cfg.autoKillPlayer && hasActiveBet && currentMult >= 1.01) ||
+                            (cfg.aviatorOutcomeMode == "HOUSE_WIN" && currentMult >= 1.10) ||
+                            (cfg.aviatorOutcomeMode == "AUTO" && cfg.crashMode == CrashControlMode.RIGGED_FIXED && currentMult >= cfg.fixedNextCrashValue) ||
+                            (cfg.aviatorOutcomeMode == "AUTO" && providerOverrideTarget != null && providerOverrideTarget >= 1.01 && currentMult >= providerOverrideTarget) ||
+                            (cfg.aviatorOutcomeMode == "AUTO" && cfg.isAviatorAutoCrashAboveEnabled && activeBetTotal > cfg.aviatorAutoCrashAboveAmount && currentMult >= cfg.aviatorAutoCrashTargetValue)
+                        ) {
+                            break
+                        }
+                        val increment = when {
+                            currentMult < 2.0 -> 0.02
+                            currentMult < 5.0 -> 0.04
+                            currentMult < 10.0 -> 0.08
+                            else -> 0.14
+                        }
+                        currentMult = round2(currentMult + increment)
+                        _aviatorMultiplier.value = currentMult
+
+                        // Trigger auto-cashout before next crash tick if target reached (and not blocked by autoKill)
+                        if (!cfg.autoKillPlayer && currentMult < currentTargetCrashMultiplier) {
+                            checkAndTriggerAutoCashout(currentMult)
+                        }
+
+                        tickCount++
+                        if (tickCount % 3 == 0) {
+                            updateSimulatedCashouts(currentMult)
+                            // Broadcast every ~195ms so Admin & other phones stay locked to this exact flight
+                            broadcastAviatorState("FLYING", currentMult, 0, currentTargetCrashMultiplier)
+                        }
+                        delay(speedDelay)
+                    }
+
+                    // 3. Crashed Phase
+                    _aviatorState.value = AviatorState.CRASHED
+                    val crashedAt = _aviatorMultiplier.value
+                    broadcastAviatorState("CRASHED", crashedAt, 0, currentTargetCrashMultiplier)
+
+                    // If user did not cash out before crash, bets are lost
+                    settleUnclaimedAviatorLosses(currentFlightRoundId, crashedAt)
+
+                    // Update live bets status to CRASHED for un-cashed bets
+                    _liveAviatorBets.value = _liveAviatorBets.value.map { bet ->
+                        if (bet.status == "ACTIVE") {
+                            firestore?.collection("aviatorBets")?.document(bet.betId)?.update(
+                                mapOf("status" to "CRASHED")
+                            )
+                            bet.copy(status = "CRASHED")
+                        } else bet
+                    }
+
+                    // Append to crash history and persist to Firestore database for cross-phone recent results
+                    val newHistory = listOf(
+                        AviatorHistoryItem(crashedAt, isHot = crashedAt >= 2.0)
+                    ) + _crashHistory.value.take(15)
+                    _crashHistory.value = newHistory
+
+                    firestore?.collection("aviator_history")?.document("CRASH_${System.currentTimeMillis()}")?.set(
+                        hashMapOf(
+                            "multiplier" to crashedAt,
+                            "isHot" to (crashedAt >= 2.0),
+                            "timestamp" to System.currentTimeMillis()
+                        )
+                    )
+
+                    delay(3000)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.e("GameRepo", "Aviator engine loop error recovered: ${e.message}")
+                    delay(500L)
+                }
+            }
+        }
+    }
+
+    private fun calculateNextCrashPoint(advancePatternCounter: Boolean = true): Double {
+        val config = _adminConfig.value
+        val activeBet = (_myActiveAviatorBet.value ?: 0.0) + (_myActiveAviatorBet2.value ?: 0.0)
+
+        // 0. PLAYER HARANA MODE (KILLER MODE): इस ऑप्शन का मकसद गेम खेलने वाले को हर हाल में हराना है
+        if (config.autoKillPlayer && activeBet > 0.0) {
+            return 1.01
+        }
+
+        // 1. EXPLICIT ADMIN YES / NO MODE
+        if (config.aviatorOutcomeMode == "HOUSE_WIN") {
+            return 1.10
+        } else if (config.aviatorOutcomeMode == "PLAYER_WIN") {
+            return round2(Random.nextDouble(12.0, 25.0))
+        }
+
+        // 2. INDIVIDUAL PROVIDER CRASH OVERRIDE (अलग-अलग कंपनी कंट्रोल)
+        val activeProvider = config.selectedAviatorProvider
+        val providerOverride = config.providerCrashOverrides[activeProvider.id]
+        if (providerOverride != null && providerOverride >= 1.01) {
+            return round2(providerOverride.coerceAtLeast(1.01))
+        }
+
+        // 3. BET LIMIT CRASH RULE (₹X से ज्यादा लगाने पर तुरंत क्रैश)
+        if (config.isAviatorAutoCrashAboveEnabled && activeBet > config.aviatorAutoCrashAboveAmount) {
+            return round2(config.aviatorAutoCrashTargetValue.coerceAtLeast(1.01))
+        }
+
+        // 4. GLOBAL FIXED CRASH MULTIPLIER
+        if (config.crashMode == CrashControlMode.RIGGED_FIXED) {
+            return round2(config.fixedNextCrashValue.coerceAtLeast(1.01))
+        }
+
+        // 5. HOUSE ADVANTAGE PROTECT
+        if (config.crashMode == CrashControlMode.HOUSE_PROFIT) {
+            return round2(Random.nextDouble(1.02, 1.20))
+        }
+
+        // 6. BONUS BOOST / PROMOTION RUN
+        if (config.crashMode == CrashControlMode.BONUS_BOOST) {
+            return round2(Random.nextDouble(12.0, 38.0))
+        }
+
+        // 7. 1..10 CRASH : 1 HIGH PATTERN (1 से 10 चांस क्रैश : 1 बार ऊपर)
+        if (config.isThreeCrashOneHighPatternEnabled || config.crashMode == CrashControlMode.THREE_CRASH_ONE_HIGH) {
+            val patternCount = config.aviatorCrashPatternCount.coerceIn(1, 10)
+            val cycleLen = patternCount + 1
+            val stepCounter = if (advancePatternCounter) {
+                aviator3Crash1HighCounter = (aviator3Crash1HighCounter + 1) % cycleLen
+                _aviator3Crash1HighStep.value = if (aviator3Crash1HighCounter == 0) cycleLen else aviator3Crash1HighCounter
+                aviator3Crash1HighCounter
+            } else {
+                (aviator3Crash1HighCounter + 1) % cycleLen
+            }
+
+            return if (stepCounter != 0) {
+                round2(Random.nextDouble(1.01, 1.15))
+            } else {
+                round2(Random.nextDouble(4.50, 18.50))
+            }
+        }
+
+        // 8. If player did not place bet, fly high to attract players
+        if (activeBet <= 0.0) {
+            val rand = Random.nextDouble(0.0, 100.0)
+            val mult = when {
+                rand < 25.0 -> Random.nextDouble(1.25, 3.00)
+                rand < 65.0 -> Random.nextDouble(4.00, 14.00)
+                else -> Random.nextDouble(15.00, 32.00)
+            }
+            return round2(mult)
+        }
+
+        // 9. STANDARD FAIR RNG
+        val rand = Random.nextDouble(0.0, 100.0)
+        val mult = when {
+            rand < 25.0 -> 1.08
+            rand < 65.0 -> Random.nextDouble(1.10, 2.10)
+            rand < 85.0 -> Random.nextDouble(2.10, 5.00)
+            else -> Random.nextDouble(5.00, 18.00)
+        }
+        return round2(mult)
+    }
+
+    fun setAviatorAutoCashout(panelIndex: Int, targetMultiplier: Double?) {
+        val clean = targetMultiplier?.takeIf { it >= 1.05 }?.let { round2(it) }
+        if (panelIndex == 1) {
+            _aviatorAutoCashout1.value = clean
+        } else {
+            _aviatorAutoCashout2.value = clean
+        }
+    }
+
+    fun queueNextRoundAviatorBet(amount: Double, panelIndex: Int = 1): Boolean {
+        val user = _currentUser.value ?: return false
+        if (amount <= 0.0 || user.wallet.totalBalance < amount) return false
+        if (_aviatorState.value == AviatorState.WAITING_BETS) {
+            return placeAviatorBet(amount, panelIndex)
+        }
+        if (panelIndex == 1) {
+            _myQueuedAviatorBet1.value = amount
+        } else {
+            _myQueuedAviatorBet2.value = amount
+        }
+        return true
+    }
+
+    fun cancelQueuedAviatorBet(panelIndex: Int = 1) {
+        if (panelIndex == 1) {
+            _myQueuedAviatorBet1.value = null
+        } else {
+            _myQueuedAviatorBet2.value = null
+        }
+    }
+
+    fun cancelAviatorBet(panelIndex: Int = 1): Boolean {
+        if (_aviatorState.value != AviatorState.WAITING_BETS) return false
+        val betAmt = if (panelIndex == 1) _myActiveAviatorBet.value else _myActiveAviatorBet2.value
+        if (betAmt == null || betAmt <= 0.0) return false
+        val user = _currentUser.value ?: return false
+
+        val refundedUser = user.copy(
+            wallet = user.wallet.copy(
+                depositBalance = sanitizeMoney(user.wallet.depositBalance + betAmt)
+            )
+        )
+        _currentUser.value = refundedUser
+        updateUserInList(refundedUser)
+        syncUserToCloud(refundedUser)
+
+        val cancelledId = if (panelIndex == 1) {
+            _myActiveAviatorBet.value = null
+            myActiveBet1Id.also { myActiveBet1Id = null }
+        } else {
+            _myActiveAviatorBet2.value = null
+            myActiveBet2Id.also { myActiveBet2Id = null }
+        }
+
+        if (cancelledId != null) {
+            _liveAviatorBets.value = _liveAviatorBets.value.filterNot { it.betId == cancelledId }
+            firestore?.collection("aviatorBets")?.document(cancelledId)?.delete()
+        }
+        broadcastAviatorState(_aviatorState.value.name, _aviatorMultiplier.value, _aviatorCountdown.value, currentTargetCrashMultiplier)
+        return true
+    }
+
+    fun placeAviatorBet(amount: Double, panelIndex: Int = 1): Boolean {
+        val user = _currentUser.value ?: return false
+        if (_aviatorState.value != AviatorState.WAITING_BETS) return false
+        if (panelIndex == 1 && _myActiveAviatorBet.value != null) return false
+        if (panelIndex == 2 && _myActiveAviatorBet2.value != null) return false
+        if (user.wallet.totalBalance < amount || amount <= 0) return false
+
+        deductBetAmount(amount, "Aviator Bet $panelIndex Placed")
+        if (panelIndex == 1) {
+            _myActiveAviatorBet.value = amount
+            _myAviatorWonAmount.value = null
+            _myAviatorCashoutMult1.value = null
+        } else {
+            _myActiveAviatorBet2.value = amount
+            _myAviatorWonAmount2.value = null
+            _myAviatorCashoutMult2.value = null
+        }
+        playGameSound()
+
+        currentTargetCrashMultiplier = calculateNextCrashPoint(advancePatternCounter = false)
+        forceCrashTriggered = false
+        broadcastAviatorState(_aviatorState.value.name, _aviatorMultiplier.value, _aviatorCountdown.value, currentTargetCrashMultiplier)
+
+        // Live Real Player Bet Recording for Admin Panel
+        val betRecord = AviatorLiveBetRecord(
+            betId = "BET_${System.currentTimeMillis()}_${user.id.takeLast(4)}_p$panelIndex",
+            userId = user.id,
+            userName = "${user.name} (Bet $panelIndex)",
+            userMobile = user.mobileNumber,
+            amount = amount,
+            status = "ACTIVE",
+            timestamp = System.currentTimeMillis(),
+            isRealPlayer = true,
+            gameName = "✈️ ${_adminConfig.value.selectedAviatorProvider.brandName}",
+            betDetails = "Panel $panelIndex (₹${amount.toInt()})"
+        )
+        if (panelIndex == 1) {
+            myActiveBet1Id = betRecord.betId
+        } else {
+            myActiveBet2Id = betRecord.betId
+        }
+        _liveAviatorBets.value = (listOf(betRecord) + _liveAviatorBets.value.filter { it.betId != betRecord.betId }).take(50)
+
+        // Write to Firestore so Admin on separate phone sees it in real time
+        firestore?.collection("aviatorBets")?.document(betRecord.betId)?.set(
+            hashMapOf(
+                "betId" to betRecord.betId,
+                "userId" to betRecord.userId,
+                "userName" to betRecord.userName,
+                "userMobile" to betRecord.userMobile,
+                "amount" to betRecord.amount,
+                "status" to "ACTIVE",
+                "timestamp" to betRecord.timestamp,
+                "isRealPlayer" to true,
+                "gameName" to "✈️ ${_adminConfig.value.selectedAviatorProvider.brandName}",
+                "betDetails" to "Panel $panelIndex (₹${amount.toInt()})"
+            )
+        )
+
+        return true
+    }
+
+    fun testSimulatePlayerBet(amount: Double = 100.0, playerName: String = "Test", mobile: String = "0000000000") {
+        // Disabled per user instruction: "Test dav ka option remove kar do, Dav lagaye tabhi show kare"
+    }
+
+    fun cashOutAviator(panelIndex: Int = 1): Double? {
+        val user = _currentUser.value ?: return null
+        val bet = (if (panelIndex == 1) _myActiveAviatorBet.value else _myActiveAviatorBet2.value) ?: return null
+        if (_aviatorState.value != AviatorState.FLYING) return null
+
+        // PLAYER HARANA MODE (KILLER MODE): यदि ऑन है तो कैशआउट करते ही प्लेन तुरंत क्रैश हो जाएगा!
+        if (_adminConfig.value.autoKillPlayer) {
+            forceCrashTriggered = true
+            currentTargetCrashMultiplier = _aviatorMultiplier.value
+            _aviatorState.value = AviatorState.CRASHED
+            broadcastAviatorState("CRASHED", _aviatorMultiplier.value, 0, currentTargetCrashMultiplier)
+            return null
+        }
+
+        val currentMult = round2(_aviatorMultiplier.value.coerceAtLeast(1.00))
+        val winnings = sanitizeMoney(round2(bet * currentMult))
+
+        // Credit winnings to user
+        val updatedWallet = user.wallet.copy(
+            winningsBalance = sanitizeMoney(sanitizeMoney(user.wallet.winningsBalance) + winnings)
+        )
+        val updatedUser = user.copy(
+            wallet = updatedWallet,
+            totalWonAmount = sanitizeMoney(sanitizeMoney(user.totalWonAmount) + winnings),
+            winStreak = user.winStreak + 1,
+            totalGamesPlayed = user.totalGamesPlayed + 1
+        )
+        _currentUser.value = updatedUser
+        updateUserInList(updatedUser)
+        syncUserToCloud(updatedUser)
+
+        val targetBetId = if (panelIndex == 1) {
+            _myAviatorWonAmount.value = winnings
+            _myAviatorCashoutMult1.value = currentMult
+            _myActiveAviatorBet.value = null
+            myActiveBet1Id.also { myActiveBet1Id = null }
+        } else {
+            _myAviatorWonAmount2.value = winnings
+            _myAviatorCashoutMult2.value = currentMult
+            _myActiveAviatorBet2.value = null
+            myActiveBet2Id.also { myActiveBet2Id = null }
+        }
+
+        // Update exact live bet record in Admin view & Cloud
+        _liveAviatorBets.value = _liveAviatorBets.value.map { b ->
+            val matches = if (targetBetId != null) b.betId == targetBetId else (b.userMobile == user.mobileNumber && b.status == "ACTIVE")
+            if (matches && b.status == "ACTIVE") {
+                firestore?.collection("aviatorBets")?.document(b.betId)?.update(
+                    mapOf(
+                        "status" to "CASHED_OUT",
+                        "cashedOutMultiplier" to currentMult,
+                        "winAmount" to winnings
+                    )
+                )
+                b.copy(status = "CASHED_OUT", cashedOutMultiplier = currentMult, winAmount = winnings)
+            } else b
+        }
+
+        addTransaction(
+            TransactionRecord(
+                id = "WIN-${Random.nextInt(10000, 99999)}",
+                userName = user.name,
+                userMobile = user.mobileNumber,
+                type = TransactionType.GAME_WIN,
+                amount = winnings,
+                status = TransactionStatus.APPROVED,
+                paymentMethod = "Aviator Cashout (${currentMult}x)",
+                remarks = "Cashed out at ${currentMult}x with bet ₹${bet}"
+            )
+        )
+        playGameSound()
+        return winnings
+    }
+
+    fun forceCrashNow() {
+        forceCrashTriggered = true
+        if (_aviatorState.value == AviatorState.FLYING) {
+            _aviatorState.value = AviatorState.CRASHED
+        }
+        val crashedAt = _aviatorMultiplier.value
+        broadcastAviatorState("CRASHED", crashedAt, 0, crashedAt.coerceAtLeast(1.01))
+
+        // Broadcast ONLY the immediate round crash timestamp (do NOT permanently lock crashMode to RIGGED_FIXED)
+        writeAdminConfigFields(
+            hashMapOf("forceCrashTimestamp" to System.currentTimeMillis())
+        )
+        logAudit("FORCE_CRASH", "System", "Admin manually crashed current Aviator flight at ${round2(crashedAt)}x")
+    }
+
+    fun forceCrashAviatorNow() = forceCrashNow()
+
+    private fun generateSimulatedBets() {
+        // Vary active player count dynamically (between 1350 and 1650)
+        _aviatorOnlinePlayers.value = Random.nextInt(1380, 1620)
+
+        val betAmounts = listOf(100.0, 200.0, 300.0, 500.0, 800.0, 1000.0, 1500.0, 2000.0, 3000.0, 5000.0)
+        val selectedNames = FAKE_AVIATOR_USER_POOL.shuffled().take(Random.nextInt(10, 13))
+
+        val bets = selectedNames.map { name ->
+            val roll = Random.nextDouble(100.0)
+            val target = when {
+                roll < 40.0 -> Random.nextDouble(1.12, 1.65)
+                roll < 75.0 -> Random.nextDouble(1.66, 2.80)
+                roll < 90.0 -> Random.nextDouble(2.81, 5.50)
+                else -> Random.nextDouble(5.51, 15.00)
+            }
+            val formattedTarget = kotlin.math.round(target * 100.0) / 100.0
+
+            LiveBet(
+                username = name,
+                betAmount = betAmounts.random(),
+                cashOutMultiplier = null,
+                cashedOut = false,
+                targetMultiplier = formattedTarget
+            )
+        }
+        _simulatedLobbyBets.value = bets
+
+        // liveAviatorBets contains strictly REAL active player bets
+        _liveAviatorBets.value = _liveAviatorBets.value.filter {
+            it.isRealPlayer &&
+            !it.betId.startsWith("TEST_") &&
+            !it.userName.contains("Rahul Verma") &&
+            (it.status == "ACTIVE" || (System.currentTimeMillis() - it.timestamp) < 180000)
+        }
+    }
+
+    private fun updateSimulatedCashouts(mult: Double) {
+        val currentBets = _simulatedLobbyBets.value
+        var simChanged = false
+        val updated = currentBets.map { bet ->
+            if (!bet.cashedOut && mult >= bet.targetMultiplier) {
+                simChanged = true
+                bet.copy(cashedOut = true, cashOutMultiplier = bet.targetMultiplier)
+            } else {
+                bet
+            }
+        }
+        if (simChanged) {
+            _simulatedLobbyBets.value = updated
+        }
+
+        // Only allocate & emit liveAviatorBets if a non-real bet actually transitioned
+        val curLive = _liveAviatorBets.value
+        if (curLive.any { !it.isRealPlayer && it.status == "ACTIVE" && mult >= (it.cashedOutMultiplier ?: 1.5) }) {
+            _liveAviatorBets.value = curLive.map { b ->
+                if (!b.isRealPlayer && b.status == "ACTIVE" && mult >= (b.cashedOutMultiplier ?: 1.5)) {
+                    b.copy(status = "CASHED_OUT", winAmount = b.amount * (b.cashedOutMultiplier ?: 1.5))
+                } else b
+            }
+        }
+    }
+
+    // =========================================================================
+    // COLOR PREDICTION / PARITY ENGINE
+    // =========================================================================
+
+    private fun startParityTimer() {
+        scope.launch {
+            while (isActive) {
+                for (sec in 30 downTo 1) {
+                    _parityTimerSeconds.value = sec
+                    delay(1000)
+                }
+                resolveParityRound()
+            }
+        }
+    }
+
+    private fun initParityHistory() {
+        val sample = listOf(
+            ParityRoundResult("20261024001", 3, listOf(ParityColor.GREEN), 2450.0),
+            ParityRoundResult("20261024002", 0, listOf(ParityColor.RED, ParityColor.VIOLET), 3100.0),
+            ParityRoundResult("20261024003", 8, listOf(ParityColor.RED), 1980.0),
+            ParityRoundResult("20261024004", 5, listOf(ParityColor.GREEN, ParityColor.VIOLET), 4200.0),
+            ParityRoundResult("20261024005", 2, listOf(ParityColor.RED), 3650.0)
+        )
+        _parityHistory.value = sample
+    }
+
+    internal fun resolveParityRound() {
+        val config = _adminConfig.value
+        val nextPeriod = (System.currentTimeMillis() % 1000000).toString()
+
+        val activeBets = _myActiveParityBets.value
+        val parityMode = config.colorParityOutcomeMode.ifBlank {
+            if (config.colorParityPlayerWins) "PLAYER_WIN" else "HOUSE_WIN"
+        }
+        val winningNumber = when {
+            config.colorPredictionNumberOverride != null -> config.colorPredictionNumberOverride
+            config.colorPredictionOverride == ParityColor.GREEN -> listOf(1, 3, 7, 9).random()
+            config.colorPredictionOverride == ParityColor.RED -> listOf(2, 4, 6, 8).random()
+            config.colorPredictionOverride == ParityColor.VIOLET -> listOf(0, 5).random()
+            parityMode == "PLAYER_WIN" && activeBets.isNotEmpty() -> {
+                val numBet = activeBets.keys.find { it in listOf("0","1","2","3","4","5","6","7","8","9") }
+                if (numBet != null) {
+                    numBet.toInt()
+                } else if (activeBets.containsKey("GREEN")) {
+                    listOf(1, 3, 7, 9).random()
+                } else if (activeBets.containsKey("RED")) {
+                    listOf(2, 4, 6, 8).random()
+                } else if (activeBets.containsKey("VIOLET")) {
+                    listOf(0, 5).random()
+                } else {
+                    listOf(1, 3, 7, 9).random()
+                }
+            }
+            parityMode == "HOUSE_WIN" && activeBets.isNotEmpty() -> {
+                val forbiddenNumbers = mutableSetOf<Int>()
+                if (activeBets.containsKey("GREEN")) forbiddenNumbers.addAll(listOf(1, 3, 5, 7, 9))
+                if (activeBets.containsKey("RED")) forbiddenNumbers.addAll(listOf(0, 2, 4, 6, 8))
+                if (activeBets.containsKey("VIOLET")) forbiddenNumbers.addAll(listOf(0, 5))
+                activeBets.keys.forEach { key ->
+                    key.toIntOrNull()?.let { forbiddenNumbers.add(it) }
+                }
+                val allowed = (0..9).filter { it !in forbiddenNumbers }
+                if (allowed.isNotEmpty()) allowed.random() else if (activeBets.containsKey("GREEN")) 2 else 1
+            }
+            else -> Random.nextInt(0, 10)
+        }
+
+        val colors = when (winningNumber) {
+            0 -> listOf(ParityColor.RED, ParityColor.VIOLET)
+            5 -> listOf(ParityColor.GREEN, ParityColor.VIOLET)
+            1, 3, 7, 9 -> listOf(ParityColor.GREEN)
+            else -> listOf(ParityColor.RED)
+        }
+
+        val roundResult = ParityRoundResult(
+            periodId = _parityPeriod.value,
+            winningNumber = winningNumber,
+            winningColors = colors,
+            totalPool = Random.nextDouble(1500.0, 7500.0)
+        )
+
+        // Award payout to active bets
+        var totalWon = 0.0
+        activeBets.forEach { (betKey, betAmt) ->
+            if (betKey == "GREEN" && colors.contains(ParityColor.GREEN)) {
+                totalWon += betAmt * (if (colors.contains(ParityColor.VIOLET)) 1.5 else 2.0)
+            } else if (betKey == "RED" && colors.contains(ParityColor.RED)) {
+                totalWon += betAmt * (if (colors.contains(ParityColor.VIOLET)) 1.5 else 2.0)
+            } else if (betKey == "VIOLET" && colors.contains(ParityColor.VIOLET)) {
+                totalWon += betAmt * 4.5
+            } else if (betKey == winningNumber.toString()) {
+                totalWon += betAmt * 9.0
+            }
+        }
+        val totalBetInRound = activeBets.values.sum()
+        if (totalWon > 0.0) {
+            recordWin(totalWon, "Color Prediction Win: Period #${_parityPeriod.value}")
+        }
+        if (totalBetInRound > 0.0) {
+            _lastParitySettlement.value = RoundSettlementSummary(
+                gameType = "COLOR_PREDICTION",
+                periodId = _parityPeriod.value,
+                winningNumber = winningNumber,
+                choice = if (winningNumber >= 5) BigSmallChoice.BIG else BigSmallChoice.SMALL,
+                colors = colors,
+                totalBetAmount = totalBetInRound,
+                wonAmount = totalWon
+            )
+        }
+        _myActiveParityBets.value = emptyMap()
+
+        _parityHistory.value = listOf(roundResult) + _parityHistory.value.take(19)
+        _parityPeriod.value = nextPeriod
+
+        if (!isAdminMonitorOnly && activeBets.isNotEmpty() && (config.colorPredictionOverride != null || config.colorPredictionNumberOverride != null)) {
+            _adminConfig.value = _adminConfig.value.copy(
+                colorPredictionOverride = null,
+                colorPredictionNumberOverride = null
+            )
+            writeAdminConfigFields(
+                hashMapOf(
+                    "colorOverride" to "",
+                    "numberOverride" to -1
+                )
+            )
+        }
+    }
+
+    fun playColorBet(color: ParityColor?, number: Int?, betAmount: Double): Boolean {
+        val user = _currentUser.value ?: return false
+        if (user.wallet.totalBalance < betAmount || betAmount <= 0) return false
+        if (_parityTimerSeconds.value <= 5) return false
+
+        deductBetAmount(betAmount, "Color Prediction Bet: ${color?.name ?: number}")
+        val key = color?.name ?: number.toString()
+        val currentBets = _myActiveParityBets.value.toMutableMap()
+        currentBets[key] = (currentBets[key] ?: 0.0) + betAmount
+        _myActiveParityBets.value = currentBets
+        playGameSound()
+        return true
+    }
+
+    // =========================================================================
+    // BIG SMALL WINGO GAME ENGINE (बड़ा / छोटा गेम)
+    // =========================================================================
+
+    private fun startBigSmallTimer() {
+        scope.launch {
+            while (isActive) {
+                for (sec in 30 downTo 1) {
+                    _bigSmallTimerSeconds.value = sec
+                    delay(1000)
+                }
+                resolveBigSmallRound()
+            }
+        }
+    }
+
+    private fun initBigSmallHistory() {
+        val sample = listOf(
+            BigSmallRoundResult("20261027001", 7, BigSmallChoice.BIG, ParityColor.GREEN, 54200.0),
+            BigSmallRoundResult("20261027002", 2, BigSmallChoice.SMALL, ParityColor.RED, 48100.0),
+            BigSmallRoundResult("20261027003", 9, BigSmallChoice.BIG, ParityColor.GREEN, 61300.0),
+            BigSmallRoundResult("20261027004", 4, BigSmallChoice.SMALL, ParityColor.RED, 39500.0),
+            BigSmallRoundResult("20261027005", 0, BigSmallChoice.SMALL, ParityColor.RED, 57000.0),
+            BigSmallRoundResult("20261027006", 8, BigSmallChoice.BIG, ParityColor.RED, 72000.0)
+        )
+        _bigSmallHistory.value = sample
+    }
+
+    internal fun resolveBigSmallRound() {
+        val config = _adminConfig.value
+        val nextPeriod = (System.currentTimeMillis() % 1000000).toString()
+
+        val activeBets = _myActiveBigSmallBets.value
+        val bigSmallMode = config.bigSmallOutcomeMode.ifBlank {
+            if (config.bigSmallPlayerWins) "PLAYER_WIN" else "HOUSE_WIN"
+        }
+        val winningNumber = when {
+            config.bigSmallNumberOverride != null -> config.bigSmallNumberOverride
+            config.bigSmallOverride == BigSmallChoice.BIG -> listOf(5, 6, 7, 8, 9).random()
+            config.bigSmallOverride == BigSmallChoice.SMALL -> listOf(0, 1, 2, 3, 4).random()
+            bigSmallMode == "PLAYER_WIN" && activeBets.isNotEmpty() -> {
+                val numBet = activeBets.keys.find { it in listOf("0","1","2","3","4","5","6","7","8","9") }
+                if (numBet != null) {
+                    numBet.toInt()
+                } else if (activeBets.containsKey("SMALL")) {
+                    listOf(1, 2, 3, 4).random()
+                } else {
+                    listOf(6, 7, 8, 9).random()
+                }
+            }
+            bigSmallMode == "HOUSE_WIN" && activeBets.isNotEmpty() -> {
+                val forbiddenNumbers = mutableSetOf<Int>()
+                if (activeBets.containsKey("BIG")) forbiddenNumbers.addAll(listOf(5, 6, 7, 8, 9))
+                if (activeBets.containsKey("SMALL")) forbiddenNumbers.addAll(listOf(0, 1, 2, 3, 4))
+                activeBets.keys.forEach { key ->
+                    key.toIntOrNull()?.let { forbiddenNumbers.add(it) }
+                }
+                val allowed = (0..9).filter { it !in forbiddenNumbers }
+                if (allowed.isNotEmpty()) allowed.random() else if (activeBets.containsKey("BIG")) 2 else 7
+            }
+            else -> Random.nextInt(0, 10)
+        }
+
+        val choice = if (winningNumber >= 5) BigSmallChoice.BIG else BigSmallChoice.SMALL
+        val color = when (winningNumber) {
+            0 -> ParityColor.VIOLET
+            5 -> ParityColor.VIOLET
+            1, 3, 7, 9 -> ParityColor.GREEN
+            else -> ParityColor.RED
+        }
+
+        val roundResult = BigSmallRoundResult(
+            periodId = _bigSmallPeriod.value,
+            winningNumber = winningNumber,
+            choice = choice,
+            color = color,
+            totalPool = Random.nextDouble(25000.0, 95000.0)
+        )
+
+        // Calculate winnings for active bets in this round
+        var totalWon = 0.0
+
+        activeBets.forEach { (betKey, betAmt) ->
+            if (betKey == "BIG" && choice == BigSmallChoice.BIG) {
+                totalWon += betAmt * 2.0
+            } else if (betKey == "SMALL" && choice == BigSmallChoice.SMALL) {
+                totalWon += betAmt * 2.0
+            } else if (betKey == winningNumber.toString()) {
+                totalWon += betAmt * 9.0
+            }
+        }
+
+        val totalBetInRound = activeBets.values.sum()
+        if (totalWon > 0.0) {
+            recordWin(totalWon, "Big Small Win: Round #${_bigSmallPeriod.value} ($choice #$winningNumber)")
+        }
+        if (totalBetInRound > 0.0) {
+            _lastBigSmallSettlement.value = RoundSettlementSummary(
+                gameType = "BIG_SMALL",
+                periodId = _bigSmallPeriod.value,
+                winningNumber = winningNumber,
+                choice = choice,
+                colors = listOf(color),
+                totalBetAmount = totalBetInRound,
+                wonAmount = totalWon
+            )
+        }
+
+        _myActiveBigSmallBets.value = emptyMap()
+        _bigSmallHistory.value = listOf(roundResult) + _bigSmallHistory.value.take(24)
+        _bigSmallPeriod.value = nextPeriod
+
+        // Reset one-time overrides only after a real player bet round on the Player device
+        if (!isAdminMonitorOnly && activeBets.isNotEmpty() && (config.bigSmallOverride != null || config.bigSmallNumberOverride != null)) {
+            _adminConfig.value = _adminConfig.value.copy(
+                bigSmallOverride = null,
+                bigSmallNumberOverride = null
+            )
+            writeAdminConfigFields(
+                hashMapOf(
+                    "bigSmallOverride" to "",
+                    "bigSmallNumberOverride" to -1
+                )
+            )
+        }
+    }
+
+    fun placeBigSmallBet(betKey: String, amount: Double): Boolean {
+        val user = _currentUser.value ?: return false
+        if (user.wallet.totalBalance < amount || amount <= 0) return false
+        if (_bigSmallTimerSeconds.value <= 5) return false
+
+        deductBetAmount(amount, "Big Small Bet: $betKey (₹$amount)")
+        val currentBets = _myActiveBigSmallBets.value.toMutableMap()
+        currentBets[betKey] = (currentBets[betKey] ?: 0.0) + amount
+        _myActiveBigSmallBets.value = currentBets
+        playGameSound()
+        return true
+    }
+
+    fun setBigSmallOverride(choice: BigSmallChoice?, number: Int?) {
+        _adminConfig.value = _adminConfig.value.copy(
+            bigSmallOverride = choice,
+            bigSmallNumberOverride = number
+        )
+        writeAdminConfigFields(
+            hashMapOf(
+                "bigSmallOverride" to (choice?.name ?: ""),
+                "bigSmallNumberOverride" to (number ?: -1)
+            )
+        )
+        logAudit("BIG_SMALL_RIG", "Admin", "Choice: ${choice?.name ?: "FAIR"}, Num: $number")
+    }
+
+    // =========================================================================
+    // 51CLUB LUCKY SPIN WHEEL
+    // =========================================================================
+
+    fun playSpinWheel(betAmount: Double, onResult: (SpinSector, Double) -> Unit): Boolean {
+        val user = _currentUser.value ?: return false
+        if (user.wallet.totalBalance < betAmount || betAmount <= 0) return false
+
+        deductBetAmount(betAmount, "51CLUB Spin Bet")
+
+        val sectors = listOf(
+            SpinSector(1, "0x (Try Again)", 0.0, 0xFF64748B),
+            SpinSector(2, "2x Double", 2.0, 0xFF00E676),
+            SpinSector(3, "0.5x Half", 0.5, 0xFFFFB800),
+            SpinSector(4, "5x Mega Win", 5.0, 0xFF9C27B0),
+            SpinSector(5, "1.5x Return", 1.5, 0xFF2979FF),
+            SpinSector(6, "10x JACKPOT", 10.0, 0xFFFF3366)
+        )
+
+        val cfg = _adminConfig.value
+        val spinMode = cfg.spinOutcomeMode.ifBlank {
+            if (cfg.spinPlayerWins) "PLAYER_WIN" else "HOUSE_WIN"
+        }
+        val picked = when (spinMode) {
+            "PLAYER_WIN" -> sectors[5] // 10x JACKPOT (Guaranteed Player Win!)
+            "HOUSE_WIN" -> sectors[0] // 0x (Guaranteed Player Loss!)
+            else -> {
+                val r = Random.nextDouble()
+                when {
+                    r < 0.40 -> sectors[0]
+                    r < 0.70 -> sectors[2]
+                    r < 0.90 -> sectors[1]
+                    r < 0.97 -> sectors[4]
+                    else -> sectors[5]
+                }
+            }
+        }
+
+        val winnings = betAmount * picked.multiplier
+        if (winnings > 0) {
+            recordWin(winnings, "51CLUB Spin (${picked.label})")
+        } else {
+            recordLoss(betAmount, "51CLUB Spin: ${picked.label}")
+        }
+
+        playGameSound()
+        onResult(picked, winnings)
+        return true
+    }
+
+    // =========================================================================
+    // FANTASY CRICKET
+    // =========================================================================
+
+    private fun initFantasyData() {
+        val players = listOf(
+            CricketPlayer("P1", "Virat Kohli", "IND", PlayerRole.BATSMAN, 10.5, 94, 88),
+            CricketPlayer("P2", "Rohit Sharma", "IND", PlayerRole.BATSMAN, 10.0, 82, 80),
+            CricketPlayer("P3", "Hardik Pandya", "IND", PlayerRole.ALL_ROUNDER, 9.5, 78, 75),
+            CricketPlayer("P4", "Jasprit Bumrah", "IND", PlayerRole.BOWLER, 9.5, 96, 92),
+            CricketPlayer("P5", "Rishabh Pant", "IND", PlayerRole.WICKET_KEEPER, 9.0, 68, 65),
+            CricketPlayer("P6", "Babar Azam", "PAK", PlayerRole.BATSMAN, 10.0, 79, 70),
+            CricketPlayer("P7", "Shaheen Afridi", "PAK", PlayerRole.BOWLER, 9.0, 85, 72),
+            CricketPlayer("P8", "Mohammad Rizwan", "PAK", PlayerRole.WICKET_KEEPER, 9.0, 72, 60),
+            CricketPlayer("P9", "Shadab Khan", "PAK", PlayerRole.ALL_ROUNDER, 8.5, 64, 55),
+            CricketPlayer("P10", "Mohammed Shami", "IND", PlayerRole.BOWLER, 8.5, 76, 58),
+            CricketPlayer("P11", "Haris Rauf", "PAK", PlayerRole.BOWLER, 8.5, 70, 52)
+        )
+        _cricketPlayers.value = players
+
+        val contests = listOf(
+            FantasyContest(
+                id = "C-101",
+                title = "Mega Grand League",
+                matchTitle = "IND vs PAK - Asia Cup 2026",
+                entryFee = 49.0,
+                prizePool = 1000000.0,
+                firstPrize = 250000.0,
+                totalSpots = 25000,
+                filledSpots = 18450,
+                maxWinnersPercent = 65
+            ),
+            FantasyContest(
+                id = "C-102",
+                title = "Winner Takes All (Head to Head)",
+                matchTitle = "IND vs PAK - Asia Cup 2026",
+                entryFee = 199.0,
+                prizePool = 360.0,
+                firstPrize = 360.0,
+                totalSpots = 2,
+                filledSpots = 1,
+                maxWinnersPercent = 50
+            )
+        )
+        _fantasyContests.value = contests
+    }
+
+    fun joinContestWithTeam(
+        contestId: String,
+        playerIds: List<String>,
+        capId: String,
+        vcId: String
+    ): Boolean {
+        val user = _currentUser.value ?: return false
+        val contest = _fantasyContests.value.find { it.id == contestId } ?: return false
+
+        if (user.wallet.totalBalance < contest.entryFee) return false
+        if (playerIds.size != 11) return false
+
+        deductBetAmount(contest.entryFee, "Fantasy Entry: ${contest.title}")
+
+        val team = FantasyTeam(
+            contestId = contestId,
+            selectedPlayerIds = playerIds,
+            captainId = capId,
+            viceCaptainId = vcId,
+            totalPoints = Random.nextInt(120, 280),
+            currentRank = Random.nextInt(1, 40)
+        )
+        _myFantasyTeams.value = _myFantasyTeams.value + team
+
+        val updatedContests = _fantasyContests.value.map {
+            if (it.id == contestId) it.copy(filledSpots = (it.filledSpots + 1).coerceAtMost(it.totalSpots))
+            else it
+        }
+        _fantasyContests.value = updatedContests
+
+        playGameSound()
+        return true
+    }
+
+    fun joinMultiSportFantasyContest(
+        contestTitle: String,
+        sportLabel: String,
+        modeLabel: String,
+        entryFee: Double
+    ): Boolean {
+        val user = _currentUser.value ?: return false
+        if (user.wallet.totalBalance < entryFee || entryFee <= 0.0) return false
+        return deductBetAmount(
+            amount = entryFee,
+            reason = "Fantasy Entry [$sportLabel • $modeLabel]: $contestTitle"
+        )
+    }
+
+    fun settleFantasyContestPrize(
+        contestTitle: String,
+        sportLabel: String,
+        payoutAmount: Double
+    ) {
+        if (payoutAmount <= 0.0) return
+        recordWin(
+            amount = payoutAmount,
+            reason = "Fantasy Win [$sportLabel]: $contestTitle"
+        )
+    }
+
+    // =========================================================================
+    // WALLET & DEPOSIT / WITHDRAWAL WORKFLOW (CLOUD SYNCED)
+    // =========================================================================
+
+    fun getTodayDepositedAmount(mobile: String): Double {
+        val startOfDay = java.util.Calendar.getInstance().apply {
+            set(java.util.Calendar.HOUR_OF_DAY, 0)
+            set(java.util.Calendar.MINUTE, 0)
+            set(java.util.Calendar.SECOND, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        return _transactions.value
+            .filter {
+                it.userMobile == mobile &&
+                    it.type == TransactionType.DEPOSIT &&
+                    it.status != TransactionStatus.REJECTED &&
+                    it.timestamp >= startOfDay
+            }
+            .sumOf { it.amount }
+    }
+
+    /**
+     * User submits a Deposit request with UPI UTR number.
+     * Uploaded to Firestore `transactions/{id}` so Admin phone sees it instantly!
+     */
+    fun depositViaGateway(
+        amount: Double,
+        utrNumber: String,
+        paymentMethod: String,
+        receiptImageBase64: String = ""
+    ): Boolean {
+        val user = _currentUser.value ?: return false
+        val minDep = _adminConfig.value.minDepositAmount
+        val maxDep = _adminConfig.value.maxDepositAmount
+        if (amount < minDep || amount > maxDep || utrNumber.length < 8) return false
+        if (user.dailyDepositLimit > 0.0) {
+            val todayDeposited = getTodayDepositedAmount(user.mobileNumber)
+            if (todayDeposited + amount > user.dailyDepositLimit) return false
+        }
+
+        val activeCoupon = _selectedTopUpCoupon.value
+        val couponBonus = if (activeCoupon != null) {
+            ((amount * activeCoupon.bonusPercent) / 100.0).coerceAtMost(activeCoupon.maxBonusAmount)
+        } else {
+            0.0
+        }
+        val couponSuffix = if (activeCoupon != null) {
+            " | Coupon ${activeCoupon.code} (+${activeCoupon.bonusPercent}% = ₹${String.format("%.0f", couponBonus)} extra)"
+        } else {
+            ""
+        }
+
+        val txnId = "DEP-${Random.nextInt(10000, 99999)}"
+        val txn = TransactionRecord(
+            id = txnId,
+            userName = user.name,
+            userMobile = user.mobileNumber,
+            type = TransactionType.DEPOSIT,
+            amount = amount,
+            status = TransactionStatus.PENDING,
+            paymentMethod = paymentMethod,
+            utrNumber = utrNumber,
+            remarks = "Awaiting Admin approval for UTR: $utrNumber$couponSuffix",
+            receiptImageBase64 = receiptImageBase64
+        )
+        addTransaction(txn)
+
+        if (activeCoupon != null) {
+            markTopUpCouponUsed(activeCoupon.code)
+        }
+
+        // Upload to Firestore so Admin phone receives live notification with payment screenshot
+        firestore?.collection("transactions")?.document(txnId)?.set(
+            hashMapOf(
+                "id" to txnId,
+                "userName" to user.name,
+                "userMobile" to user.mobileNumber,
+                "type" to TransactionType.DEPOSIT.name,
+                "amount" to amount,
+                "status" to TransactionStatus.PENDING.name,
+                "paymentMethod" to paymentMethod,
+                "utrNumber" to utrNumber,
+                "remarks" to txn.remarks,
+                "timestamp" to txn.timestamp,
+                "receiptImageBase64" to receiptImageBase64
+            )
+        )
+        dispatchTransactionGmailAlert(txn, user, "REQUESTED")
+        return true
+    }
+
+    fun updateSavedBankAccount(
+        accountNumber: String,
+        ifscCode: String,
+        holderName: String,
+        bankName: String = "",
+        upiId: String = ""
+    ): Result<Boolean> {
+        val user = _currentUser.value ?: return Result.failure(Exception("Please login first"))
+        val updatedBank = SavedBankAccount(
+            accountNumber = accountNumber.trim(),
+            ifscCode = ifscCode.trim().uppercase(),
+            holderName = holderName.trim(),
+            bankName = bankName.trim(),
+            upiId = upiId.trim()
+        )
+        val updatedUser = user.copy(savedBank = updatedBank)
+        _currentUser.value = updatedUser
+        updateUserInList(updatedUser)
+        saveUserLocal(updatedUser)
+        syncUserToCloud(updatedUser)
+        logAudit("BANK_UPDATE", user.mobileNumber, "Saved bank details: A/C=${updatedBank.accountNumber}, IFSC=${updatedBank.ifscCode}, UPI=${updatedBank.upiId}")
+        return Result.success(true)
+    }
+
+    /**
+     * User requests a withdrawal to UPI or Bank.
+     * Deducts immediately from winningsBalance and uploads to Firestore with bank & UPI info.
+     */
+    fun requestWithdrawal(
+        amount: Double,
+        upiId: String = "",
+        accountNumber: String = "",
+        ifscCode: String = "",
+        holderName: String = "",
+        bankName: String = "",
+        saveAccountDetails: Boolean = true
+    ): Result<Boolean> {
+        val user = _currentUser.value ?: return Result.failure(Exception("Please login first"))
+        val minAmount = _adminConfig.value.minWithdrawalAmount
+
+        if (amount < minAmount) {
+            return Result.failure(Exception("Minimum withdrawal is ₹${minAmount}"))
+        }
+        if (user.wallet.winningsBalance < amount) {
+            return Result.failure(Exception("Insufficient winnings balance. Available: ₹${user.wallet.winningsBalance}"))
+        }
+        if (upiId.isBlank() && accountNumber.isBlank()) {
+            return Result.failure(Exception("Please enter either Bank Account Number or UPI ID"))
+        }
+
+        // Deduct from winnings balance
+        val updatedWallet = user.wallet.copy(
+            winningsBalance = user.wallet.winningsBalance - amount
+        )
+        val newSavedBank = if (saveAccountDetails && (accountNumber.isNotBlank() || upiId.isNotBlank())) {
+            SavedBankAccount(
+                accountNumber = if (accountNumber.isNotBlank()) accountNumber.trim() else user.savedBank.accountNumber,
+                ifscCode = if (ifscCode.isNotBlank()) ifscCode.trim().uppercase() else user.savedBank.ifscCode,
+                holderName = if (holderName.isNotBlank()) holderName.trim() else user.savedBank.holderName,
+                bankName = if (bankName.isNotBlank()) bankName.trim() else user.savedBank.bankName,
+                upiId = if (upiId.isNotBlank()) upiId.trim() else user.savedBank.upiId
+            )
+        } else {
+            user.savedBank
+        }
+
+        val updatedUser = user.copy(wallet = updatedWallet, savedBank = newSavedBank)
+        _currentUser.value = updatedUser
+        updateUserInList(updatedUser)
+        saveUserLocal(updatedUser)
+        syncUserToCloud(updatedUser)
+
+        val destination = when {
+            accountNumber.isNotBlank() && upiId.isNotBlank() -> "A/C: $accountNumber ($ifscCode) & UPI: $upiId"
+            accountNumber.isNotBlank() -> "Bank A/C: $accountNumber ($ifscCode), Name: $holderName"
+            else -> "UPI: $upiId"
+        }
+        val gstPct = _adminConfig.value.withdrawalGstPercent.coerceIn(0.0, 50.0)
+        val gstCharge = sanitizeMoney(amount * (gstPct / 100.0))
+        val netPayout = sanitizeMoney((amount - gstCharge).coerceAtLeast(0.0))
+        val txnId = "WTH-${Random.nextInt(10000, 99999)}"
+        val txn = TransactionRecord(
+            id = txnId,
+            userName = user.name,
+            userMobile = user.mobileNumber,
+            type = TransactionType.WITHDRAWAL,
+            amount = amount,
+            status = TransactionStatus.PENDING,
+            paymentMethod = destination,
+            remarks = "Withdrawal to $destination | Gross ₹${String.format("%.2f", amount)} - ${String.format("%.1f", gstPct)}% GST (₹${String.format("%.2f", gstCharge)}) = Net ₹${String.format("%.2f", netPayout)}",
+            bankAccountNumber = accountNumber.trim(),
+            bankIfsc = ifscCode.trim().uppercase(),
+            bankHolderName = holderName.trim(),
+            upiId = upiId.trim(),
+            gstCharge = gstCharge,
+            netPayout = netPayout
+        )
+        addTransaction(txn)
+
+        firestore?.collection("transactions")?.document(txnId)?.set(
+            hashMapOf(
+                "id" to txnId,
+                "userName" to user.name,
+                "userMobile" to user.mobileNumber,
+                "type" to TransactionType.WITHDRAWAL.name,
+                "amount" to amount,
+                "gstPercent" to gstPct,
+                "gstCharge" to gstCharge,
+                "netPayout" to netPayout,
+                "status" to TransactionStatus.PENDING.name,
+                "paymentMethod" to destination,
+                "remarks" to txn.remarks,
+                "bankAccountNumber" to accountNumber.trim(),
+                "bankIfsc" to ifscCode.trim().uppercase(),
+                "bankHolderName" to holderName.trim(),
+                "upiId" to upiId.trim(),
+                "timestamp" to txn.timestamp
+            )
+        )
+        dispatchTransactionGmailAlert(txn, updatedUser, "REQUESTED")
+        return Result.success(true)
+    }
+
+    fun requestWithdrawal(amount: Double, upiId: String, bankDetails: String): Result<Boolean> {
+        val acc = if (bankDetails.contains("A/C:")) bankDetails.substringAfter("A/C:").substringBefore(",").trim() else bankDetails
+        val ifsc = if (bankDetails.contains("IFSC:")) bankDetails.substringAfter("IFSC:").trim() else ""
+        return requestWithdrawal(
+            amount = amount,
+            upiId = upiId,
+            accountNumber = acc,
+            ifscCode = ifsc,
+            holderName = _currentUser.value?.name ?: "",
+            saveAccountDetails = true
+        )
+    }
+
+    // =========================================================================
+    // ADMIN ACTIONS (CALLABLE FROM PHONE B VIA MASTER ADMIN APP)
+    // =========================================================================
+
+    fun approveTransaction(txnId: String) {
+        val txn = _transactions.value.find { it.id == txnId } ?: return
+        if (txn.status != TransactionStatus.PENDING) return
+
+        val updatedTxn = txn.copy(
+            status = TransactionStatus.APPROVED,
+            remarks = "Approved by Admin"
+        )
+        _transactions.value = _transactions.value.map { if (it.id == txnId) updatedTxn else it }
+
+        // Update Firestore transaction status safely with merge
+        firestore?.collection("transactions")?.document(txnId)?.set(
+            hashMapOf(
+                "status" to TransactionStatus.APPROVED.name,
+                "remarks" to "Approved by Admin"
+            ),
+            SetOptions.merge()
+        )?.addOnFailureListener { e ->
+            _cloudSyncError.value = e.localizedMessage ?: "Approve txn sync failed"
+        }
+
+        var affectedUser: User? = _allUsers.value.find { it.mobileNumber == txn.userMobile }
+        if (txn.type == TransactionType.DEPOSIT) {
+            if (affectedUser != null) {
+                val updatedWallet = affectedUser.wallet.copy(
+                    depositBalance = sanitizeMoney(affectedUser.wallet.depositBalance + txn.amount)
+                )
+                val updatedUser = affectedUser.copy(wallet = updatedWallet)
+                updateUserInList(updatedUser)
+                if (_currentUser.value?.mobileNumber == updatedUser.mobileNumber) {
+                    _currentUser.value = updatedUser
+                }
+                syncUserToCloud(updatedUser, isAdminAction = true)
+                affectedUser = updatedUser
+            } else if (txn.userMobile.isNotBlank()) {
+                firestore?.collection("users")?.document(txn.userMobile)?.get()
+                    ?.addOnSuccessListener { doc ->
+                        val base = if (doc.exists()) parseFirestoreUserDoc(doc) else null
+                        val target = base ?: User(
+                            id = "SG-${txn.userMobile.takeLast(4)}",
+                            name = txn.userName.ifBlank { "Player" },
+                            mobileNumber = txn.userMobile,
+                            wallet = Wallet()
+                        )
+                        val updatedUser = target.copy(
+                            wallet = target.wallet.copy(
+                                depositBalance = sanitizeMoney(target.wallet.depositBalance + txn.amount)
+                            )
+                        )
+                        _allUsers.value = sortUsersForDisplay(_allUsers.value + updatedUser)
+                        syncUserToCloud(updatedUser, isAdminAction = true)
+                    }
+            }
+        }
+        logAudit("APPROVE_TXN", txn.userMobile, "Approved ₹${txn.amount} ${txn.type.name}")
+        dispatchTransactionGmailAlert(updatedTxn, affectedUser, "APPROVED")
+    }
+
+    fun rejectTransaction(txnId: String, reason: String = "Rejected by Admin") {
+        val txn = _transactions.value.find { it.id == txnId } ?: return
+        if (txn.status != TransactionStatus.PENDING) return
+
+        val updatedTxn = txn.copy(
+            status = TransactionStatus.REJECTED,
+            remarks = reason
+        )
+        _transactions.value = _transactions.value.map { if (it.id == txnId) updatedTxn else it }
+
+        firestore?.collection("transactions")?.document(txnId)?.set(
+            hashMapOf(
+                "status" to TransactionStatus.REJECTED.name,
+                "remarks" to reason
+            ),
+            SetOptions.merge()
+        )?.addOnFailureListener { e ->
+            _cloudSyncError.value = e.localizedMessage ?: "Reject txn sync failed"
+        }
+
+        var affectedUser: User? = _allUsers.value.find { it.mobileNumber == txn.userMobile }
+        if (txn.type == TransactionType.WITHDRAWAL) {
+            if (affectedUser != null) {
+                val updatedWallet = affectedUser.wallet.copy(
+                    winningsBalance = sanitizeMoney(affectedUser.wallet.winningsBalance + txn.amount)
+                )
+                val updatedUser = affectedUser.copy(wallet = updatedWallet)
+                updateUserInList(updatedUser)
+                if (_currentUser.value?.mobileNumber == updatedUser.mobileNumber) {
+                    _currentUser.value = updatedUser
+                }
+                syncUserToCloud(updatedUser, isAdminAction = true)
+                affectedUser = updatedUser
+            } else if (txn.userMobile.isNotBlank()) {
+                firestore?.collection("users")?.document(txn.userMobile)?.get()
+                    ?.addOnSuccessListener { doc ->
+                        val base = if (doc.exists()) parseFirestoreUserDoc(doc) else null
+                        val target = base ?: User(
+                            id = "SG-${txn.userMobile.takeLast(4)}",
+                            name = txn.userName.ifBlank { "Player" },
+                            mobileNumber = txn.userMobile,
+                            wallet = Wallet()
+                        )
+                        val updatedUser = target.copy(
+                            wallet = target.wallet.copy(
+                                winningsBalance = sanitizeMoney(target.wallet.winningsBalance + txn.amount)
+                            )
+                        )
+                        _allUsers.value = sortUsersForDisplay(_allUsers.value + updatedUser)
+                        syncUserToCloud(updatedUser, isAdminAction = true)
+                    }
+            }
+        }
+        logAudit("REJECT_TXN", txn.userMobile, "Rejected ₹${txn.amount}: $reason")
+        dispatchTransactionGmailAlert(updatedTxn, affectedUser, "REJECTED")
+    }
+
+    fun adjustUserWallet(
+        userId: String,
+        depositDelta: Double,
+        winningsDelta: Double,
+        bonusDelta: Double,
+        remark: String
+    ) {
+        val user = _allUsers.value.find { it.mobileNumber == userId || it.id == userId } ?: return
+        val safeDepDelta = if (depositDelta.isFinite()) depositDelta else 0.0
+        val safeWinDelta = if (winningsDelta.isFinite()) winningsDelta else 0.0
+        val safeBonDelta = if (bonusDelta.isFinite()) bonusDelta else 0.0
+        val newDeposit = sanitizeMoney(sanitizeMoney(user.wallet.depositBalance) + safeDepDelta)
+        val newWinnings = sanitizeMoney(sanitizeMoney(user.wallet.winningsBalance) + safeWinDelta)
+        val newBonus = sanitizeMoney(sanitizeMoney(user.wallet.bonusBalance) + safeBonDelta)
+
+        val updatedUser = user.copy(
+            wallet = Wallet(depositBalance = newDeposit, winningsBalance = newWinnings, bonusBalance = newBonus)
+        )
+        updateUserInList(updatedUser)
+        if (_currentUser.value?.mobileNumber == user.mobileNumber) {
+            _currentUser.value = updatedUser
+        }
+        syncUserToCloud(updatedUser, isAdminAction = true)
+
+        val totalDelta = depositDelta + winningsDelta + bonusDelta
+        val txnType = if (totalDelta >= 0) TransactionType.ADMIN_CREDIT else TransactionType.ADMIN_DEBIT
+        addTransaction(
+            TransactionRecord(
+                id = "ADM-${Random.nextInt(10000, 99999)}",
+                userName = user.name,
+                userMobile = user.mobileNumber,
+                type = txnType,
+                amount = Math.abs(totalDelta),
+                status = TransactionStatus.APPROVED,
+                paymentMethod = "Admin Balance Adjust",
+                remarks = remark
+            )
+        )
+        logAudit("WALLET_ADJUST", user.mobileNumber, "Adjusted by $totalDelta: $remark")
+    }
+
+    fun freezeUserAccount(userId: String, reason: String) {
+        val user = _allUsers.value.find { it.mobileNumber == userId || it.id == userId } ?: return
+        val updated = user.copy(isFrozen = true, freezeReason = reason)
+        updateUserInList(updated)
+        if (_currentUser.value?.mobileNumber == user.mobileNumber) {
+            _currentUser.value = updated
+        }
+        syncUserToCloud(updated, isAdminAction = true)
+        logAudit("USER_FREEZE", user.mobileNumber, "Suspended account: $reason")
+    }
+
+    fun unfreezeUserAccount(userId: String) {
+        val user = _allUsers.value.find { it.mobileNumber == userId || it.id == userId } ?: return
+        val updated = user.copy(isFrozen = false, freezeReason = "")
+        updateUserInList(updated)
+        if (_currentUser.value?.mobileNumber == user.mobileNumber) {
+            _currentUser.value = updated
+        }
+        syncUserToCloud(updated, isAdminAction = true)
+        logAudit("USER_UNFREEZE", user.mobileNumber, "Reactivated account")
+    }
+
+    fun syncAdminConfigToCloud() {
+        val cfg = _adminConfig.value
+        saveAdminConfigGameControlsLocal(cfg)
+        val fs = firestore ?: return
+        val map = hashMapOf(
+            "masterPin" to cfg.masterPin,
+            "crashMode" to cfg.crashMode.name,
+            "fixedNextCrashValue" to cfg.fixedNextCrashValue,
+            "selectedAviatorProvider" to cfg.selectedAviatorProvider.id,
+            "merchantUpiId" to cfg.merchantUpiId,
+            "merchantUpiId2" to cfg.merchantUpiId2,
+            "merchantUpiId3" to cfg.merchantUpiId3,
+            "isAutoRotateUpiEnabled" to cfg.isAutoRotateUpiEnabled,
+            "homeBanners" to homeBannersToCloudList(cfg.homeBanners),
+            "promoCodes" to promoCodesToCloudList(cfg.promoCodes),
+            "isAviatorEnabled" to cfg.isAviatorEnabled,
+            "isColorParityEnabled" to cfg.isColorParityEnabled,
+            "isSpinEnabled" to cfg.isSpinEnabled,
+            "isFantasyEnabled" to cfg.isFantasyEnabled,
+            "isTeenPattiEnabled" to cfg.isTeenPattiEnabled,
+            "isDragonTigerEnabled" to cfg.isDragonTigerEnabled,
+            "isCarRacingEnabled" to cfg.isCarRacingEnabled,
+            "isCricketBettingEnabled" to cfg.isCricketBettingEnabled,
+            "isBigSmallEnabled" to cfg.isBigSmallEnabled,
+            "isLudoEnabled" to cfg.isLudoEnabled,
+            "isFruitsEnabled" to cfg.isFruitsEnabled,
+            "isEagleEnabled" to cfg.isEagleEnabled,
+            "isChickenRoadEnabled" to cfg.isChickenRoadEnabled,
+            "isMinesEnabled" to cfg.isMinesEnabled,
+            "isBalloonEnabled" to cfg.isBalloonEnabled,
+            "isFortuneCatchEnabled" to cfg.isFortuneCatchEnabled,
+            "isRollxSpinEnabled" to cfg.isRollxSpinEnabled,
+            "isMultiHot5Enabled" to cfg.isMultiHot5Enabled,
+            "isMineIslandEnabled" to cfg.isMineIslandEnabled,
+            "isLiveCasinoEnabled" to cfg.isLiveCasinoEnabled,
+            "isHotCricketEnabled" to cfg.isHotCricketEnabled,
+            "isTrainXEnabled" to cfg.isTrainXEnabled,
+            "isTornadoRouletteEnabled" to cfg.isTornadoRouletteEnabled,
+            "isCarXEnabled" to cfg.isCarXEnabled,
+            "isBichoEnabled" to cfg.isBichoEnabled,
+            "isRollxSmartEnabled" to cfg.isRollxSmartEnabled,
+            "isTripleChanceEnabled" to cfg.isTripleChanceEnabled,
+            "isMiniRouletteEnabled" to cfg.isMiniRouletteEnabled,
+            "isFishPrawnCrabEnabled" to cfg.isFishPrawnCrabEnabled,
+            "isPokerRouletteEnabled" to cfg.isPokerRouletteEnabled,
+            "isRoyalRummyEnabled" to cfg.isRoyalRummyEnabled,
+            "isPoolChampsEnabled" to cfg.isPoolChampsEnabled,
+            "isSnakesNumbersEnabled" to cfg.isSnakesNumbersEnabled,
+            "isBingoSkillEnabled" to cfg.isBingoSkillEnabled,
+            "isCarromEnabled" to cfg.isCarromEnabled,
+            "isFruitDartEnabled" to cfg.isFruitDartEnabled,
+            "isSpeedChessEnabled" to cfg.isSpeedChessEnabled,
+            "isFruitChopEnabled" to cfg.isFruitChopEnabled,
+            "isBlockPuzzleEnabled" to cfg.isBlockPuzzleEnabled,
+            "isSurferSharkEnabled" to cfg.isSurferSharkEnabled,
+            "isDragonGemsEnabled" to cfg.isDragonGemsEnabled,
+            "isVortexEnabled" to cfg.isVortexEnabled,
+            "isK3Enabled" to cfg.isK3Enabled,
+            "is5DEnabled" to cfg.is5DEnabled,
+            "isTrxWinEnabled" to cfg.isTrxWinEnabled,
+            "isMotoRacingEnabled" to cfg.isMotoRacingEnabled,
+
+            "minDepositAmount" to cfg.minDepositAmount,
+            "maxDepositAmount" to cfg.maxDepositAmount,
+            "minWithdrawalAmount" to cfg.minWithdrawalAmount,
+            "bannerTitle" to cfg.bannerTitle,
+            "bannerSubtitle" to cfg.bannerSubtitle,
+            "bannerBadge" to cfg.bannerBadge,
+            "bannerTheme" to cfg.bannerTheme,
+            "bannerCustomImageUrl" to cfg.bannerCustomImageUrl,
+            "broadcastMessage" to cfg.broadcast.message,
+            "broadcastTitle" to cfg.broadcast.title,
+            "broadcastEnabled" to cfg.broadcast.isEnabled,
+            "maintenanceMode" to cfg.maintenanceMode,
+            "maintenanceMessage" to cfg.maintenanceMessage,
+            "defaultReferralBonus" to cfg.defaultReferralBonus,
+            "welcomeBonusAmount" to cfg.welcomeBonusAmount,
+            "dailyLoginBonus" to cfg.dailyLoginBonus,
+            "dailyCheckInAmount" to cfg.dailyCheckInAmount,
+            "isDailyBonusEnabled" to cfg.isDailyBonusEnabled,
+
+            // All Games Outcome Rigging & Player Wins (खिलाड़ी जीतेगा YES / हारेगा NO / FAIR)
+            "aviatorPlayerWins" to cfg.aviatorPlayerWins,
+            "aviatorOutcomeMode" to cfg.aviatorOutcomeMode,
+            "isAviatorAutoCrashAboveEnabled" to cfg.isAviatorAutoCrashAboveEnabled,
+            "aviatorAutoCrashAboveAmount" to cfg.aviatorAutoCrashAboveAmount,
+            "aviatorAutoCrashTargetValue" to cfg.aviatorAutoCrashTargetValue,
+            "isThreeCrashOneHighPatternEnabled" to cfg.isThreeCrashOneHighPatternEnabled,
+            "aviatorCrashPatternCount" to cfg.aviatorCrashPatternCount.coerceIn(1, 10),
+            "autoKillPlayer" to cfg.autoKillPlayer,
+            "providerCrashOverrides" to cfg.providerCrashOverrides,
+
+            "bigSmallPlayerWins" to cfg.bigSmallPlayerWins,
+            "bigSmallOutcomeMode" to cfg.bigSmallOutcomeMode,
+            "bigSmallOverride" to (cfg.bigSmallOverride?.name ?: ""),
+            "bigSmallNumberOverride" to (cfg.bigSmallNumberOverride ?: -1),
+
+            "colorParityPlayerWins" to cfg.colorParityPlayerWins,
+            "colorParityOutcomeMode" to cfg.colorParityOutcomeMode,
+            "colorOverride" to (cfg.colorPredictionOverride?.name ?: ""),
+            "numberOverride" to (cfg.colorPredictionNumberOverride ?: -1),
+
+            "spinPlayerWins" to cfg.spinPlayerWins,
+            "spinOutcomeMode" to cfg.spinOutcomeMode,
+
+            "teenPattiPlayerWins" to cfg.teenPattiPlayerWins,
+            "teenPattiMode" to cfg.teenPattiMode.name,
+
+            "dragonTigerPlayerWins" to cfg.dragonTigerPlayerWins,
+            "dragonTigerOutcomeMode" to cfg.dragonTigerOutcomeMode,
+            "dragonTigerOverride" to (cfg.dragonTigerOverride?.name ?: ""),
+
+            "carRacingPlayerWins" to cfg.carRacingPlayerWins,
+            "carRacingOutcomeMode" to cfg.carRacingOutcomeMode,
+            "carRacingOverride" to (cfg.carRacingOverride?.name ?: ""),
+
+            "cricketPlayerWins" to cfg.cricketPlayerWins,
+            "cricketOutcomeMode" to cfg.cricketOutcomeMode,
+            "cricketBallOverride" to (cfg.cricketBallOverride?.name ?: ""),
+
+            "ludoPlayerWins" to cfg.ludoPlayerWins,
+            "ludoRigMode" to cfg.ludoRigMode.name,
+            "ludoDiceOverride" to (cfg.ludoDiceOverride ?: 0),
+
+            "fruitsPlayerWins" to cfg.fruitsPlayerWins,
+            "fruitsOutcomeMode" to cfg.fruitsOutcomeMode,
+
+            "eaglePlayerWins" to cfg.eaglePlayerWins,
+            "eagleCrashTarget" to cfg.eagleCrashTarget,
+            "eagleRigMode" to cfg.eagleRigMode,
+
+            "chickenRoadPlayerWins" to cfg.chickenRoadPlayerWins,
+            "chickenRoadOutcomeMode" to cfg.chickenRoadOutcomeMode,
+            "chickenSafeLanes" to cfg.chickenSafeLanes,
+
+            "minesPlayerWins" to cfg.minesPlayerWins,
+            "minesRigMode" to cfg.minesRigMode,
+
+            "balloonPlayerWins" to cfg.balloonPlayerWins,
+            "balloonOutcomeMode" to cfg.balloonOutcomeMode,
+            "balloonPopTarget" to cfg.balloonPopTarget,
+
+            "fortuneCatchPlayerWins" to cfg.fortuneCatchPlayerWins,
+            "fortuneCatchOutcomeMode" to cfg.fortuneCatchOutcomeMode,
+            "fortuneCatchMultiplier" to cfg.fortuneCatchMultiplier,
+
+            "rollxSpinPlayerWins" to cfg.rollxSpinPlayerWins,
+            "rollxSpinOutcomeMode" to cfg.rollxSpinOutcomeMode,
+            "rollxSpinWinningSector" to cfg.rollxSpinWinningSector,
+
+            "multiHot5PlayerWins" to cfg.multiHot5PlayerWins,
+            "multiHot5Mode" to cfg.multiHot5Mode,
+
+            "mineIslandPlayerWins" to cfg.mineIslandPlayerWins,
+            "mineIslandOutcomeMode" to cfg.mineIslandOutcomeMode,
+            "mineIslandSafeIslands" to cfg.mineIslandSafeIslands,
+            "liveCasinoPlayerWins" to cfg.liveCasinoPlayerWins,
+            "liveCasinoOutcomeMode" to cfg.liveCasinoOutcomeMode,
+            "disabledCasinoTables" to cfg.disabledCasinoTables,
+            "casinoTableOutcomes" to cfg.casinoTableOutcomes,
+            "hotCricketPlayerWins" to cfg.hotCricketPlayerWins,
+            "hotCricketOutcomeMode" to cfg.hotCricketOutcomeMode,
+            "hotCricketFixedCrash" to cfg.hotCricketFixedCrash,
+            "trainXPlayerWins" to cfg.trainXPlayerWins,
+            "trainXOutcomeMode" to cfg.trainXOutcomeMode,
+            "tornadoRoulettePlayerWins" to cfg.tornadoRoulettePlayerWins,
+            "tornadoRouletteOutcomeMode" to cfg.tornadoRouletteOutcomeMode,
+            "tornadoRouletteForcedNumber" to cfg.tornadoRouletteForcedNumber,
+            "carXPlayerWins" to cfg.carXPlayerWins,
+            "carXOutcomeMode" to cfg.carXOutcomeMode,
+            "bichoPlayerWins" to cfg.bichoPlayerWins,
+            "bichoOutcomeMode" to cfg.bichoOutcomeMode,
+            "bichoForcedAnimal" to cfg.bichoForcedAnimal,
+            "rollxSmartPlayerWins" to cfg.rollxSmartPlayerWins,
+            "rollxSmartOutcomeMode" to cfg.rollxSmartOutcomeMode,
+            "tripleChancePlayerWins" to cfg.tripleChancePlayerWins,
+            "tripleChanceOutcomeMode" to cfg.tripleChanceOutcomeMode,
+            "tripleChanceForcedCode" to cfg.tripleChanceForcedCode,
+            "miniRoulettePlayerWins" to cfg.miniRoulettePlayerWins,
+            "miniRouletteOutcomeMode" to cfg.miniRouletteOutcomeMode,
+            "miniRouletteForcedNumber" to cfg.miniRouletteForcedNumber,
+            "fishPrawnCrabPlayerWins" to cfg.fishPrawnCrabPlayerWins,
+            "fishPrawnCrabOutcomeMode" to cfg.fishPrawnCrabOutcomeMode,
+            "pokerRoulettePlayerWins" to cfg.pokerRoulettePlayerWins,
+            "pokerRouletteOutcomeMode" to cfg.pokerRouletteOutcomeMode,
+            "royalRummyPlayerWins" to cfg.royalRummyPlayerWins,
+            "royalRummyOutcomeMode" to cfg.royalRummyOutcomeMode,
+            "poolChampsPlayerWins" to cfg.poolChampsPlayerWins,
+            "poolChampsOutcomeMode" to cfg.poolChampsOutcomeMode,
+            "snakesNumbersPlayerWins" to cfg.snakesNumbersPlayerWins,
+            "snakesNumbersOutcomeMode" to cfg.snakesNumbersOutcomeMode,
+            "bingoSkillPlayerWins" to cfg.bingoSkillPlayerWins,
+            "bingoSkillOutcomeMode" to cfg.bingoSkillOutcomeMode,
+            "carromPlayerWins" to cfg.carromPlayerWins,
+            "carromOutcomeMode" to cfg.carromOutcomeMode,
+            "fruitDartPlayerWins" to cfg.fruitDartPlayerWins,
+            "fruitDartOutcomeMode" to cfg.fruitDartOutcomeMode,
+            "speedChessPlayerWins" to cfg.speedChessPlayerWins,
+            "speedChessOutcomeMode" to cfg.speedChessOutcomeMode,
+            "fruitChopPlayerWins" to cfg.fruitChopPlayerWins,
+            "fruitChopOutcomeMode" to cfg.fruitChopOutcomeMode,
+            "blockPuzzlePlayerWins" to cfg.blockPuzzlePlayerWins,
+            "blockPuzzleOutcomeMode" to cfg.blockPuzzleOutcomeMode,
+            "surferSharkPlayerWins" to cfg.surferSharkPlayerWins,
+            "surferSharkOutcomeMode" to cfg.surferSharkOutcomeMode,
+            "dragonGemsPlayerWins" to cfg.dragonGemsPlayerWins,
+            "dragonGemsOutcomeMode" to cfg.dragonGemsOutcomeMode,
+            "vortexPlayerWins" to cfg.vortexPlayerWins,
+            "vortexOutcomeMode" to cfg.vortexOutcomeMode,
+            "k3PlayerWins" to cfg.k3PlayerWins,
+            "k3OutcomeMode" to cfg.k3OutcomeMode,
+            "fiveDPlayerWins" to cfg.fiveDPlayerWins,
+            "fiveDOutcomeMode" to cfg.fiveDOutcomeMode,
+            "trxWinPlayerWins" to cfg.trxWinPlayerWins,
+            "trxWinOutcomeMode" to cfg.trxWinOutcomeMode,
+            "motoRacingPlayerWins" to cfg.motoRacingPlayerWins,
+            "motoRacingOutcomeMode" to cfg.motoRacingOutcomeMode,
+            "isCryptoMiningEnabled" to cfg.isCryptoMiningEnabled,
+            "cryptoMonthlyReturnPct" to cfg.cryptoMonthlyReturnPct,
+            "withdrawalGstPercent" to cfg.withdrawalGstPercent,
+            "enabledCryptoCoins" to cfg.enabledCryptoCoins,
+            "isLiveMiningVideoEnabled" to cfg.isLiveMiningVideoEnabled,
+            "btcLiveStreamUrl" to cfg.btcLiveStreamUrl,
+            "btcMiningApyPct" to cfg.btcMiningApyPct,
+            "btcHashrateMultiplier" to cfg.btcHashrateMultiplier,
+            "btcPoolDifficultyLabel" to cfg.btcPoolDifficultyLabel,
+            "customMiningPlansJson" to if (cfg.customMiningPlans.isEmpty()) "" else DashboardPlanCatalog.serializePlans(cfg.customMiningPlans),
+            "isENachMandateEnabled" to cfg.isENachMandateEnabled,
+            "requireManualENachApproval" to cfg.requireManualENachApproval
+        )
+        writeAdminConfigFields(map)
+    }
+
+    fun setCrashMode(mode: CrashControlMode, nextFixedVal: Double = 2.10) {
+        _adminConfig.value = _adminConfig.value.copy(
+            crashMode = mode,
+            fixedNextCrashValue = nextFixedVal,
+            aviatorOutcomeMode = "AUTO",
+            aviatorPlayerWins = mode == CrashControlMode.BONUS_BOOST,
+            autoKillPlayer = false
+        )
+        currentTargetCrashMultiplier = nextFixedVal
+        syncAdminConfigToCloud()
+        logAudit("SET_CRASH_MODE", "Aviator", "Mode: ${mode.name}, Fixed: ${nextFixedVal}x")
+    }
+
+    // Multi-Company Aviator Suite Control (Spribe, Turbo JetX, Pragmatic Spaceman, SmartSoft Balloon)
+    fun setAviatorProvider(provider: AviatorProvider) {
+        _adminConfig.value = _adminConfig.value.copy(selectedAviatorProvider = provider)
+        writeAdminConfigFields(hashMapOf("selectedAviatorProvider" to provider.id))
+        logAudit("AVIATOR_PROVIDER", "Aviator", "Active provider set to ${provider.brandName} (${provider.company})")
+    }
+
+    fun setProviderCrashOverride(providerId: String, multiplier: Double?) {
+        val current = _adminConfig.value.providerCrashOverrides.toMutableMap()
+        if (multiplier != null && multiplier >= 1.01) {
+            current[providerId] = multiplier
+        } else {
+            current.remove(providerId)
+        }
+        _adminConfig.value = _adminConfig.value.copy(
+            providerCrashOverrides = current,
+            aviatorOutcomeMode = if (multiplier != null) "AUTO" else _adminConfig.value.aviatorOutcomeMode,
+            autoKillPlayer = if (multiplier != null) false else _adminConfig.value.autoKillPlayer
+        )
+        syncAdminConfigToCloud()
+        logAudit("PROVIDER_RIG", providerId, "Crash override: ${multiplier ?: "Auto Fair"}")
+    }
+
+    // Bonus Management System (एडमिन बोनस कंट्रोल)
+    fun distributeMassBonus(amount: Double, reason: String = "Special Festival Bonus"): Int {
+        if (amount <= 0.0) return 0
+        val currentUsers = _allUsers.value
+        if (currentUsers.isEmpty()) return 0
+
+        var count = 0
+        val updatedList = currentUsers.map { user ->
+            count++
+            val updated = user.copy(
+                wallet = user.wallet.copy(bonusBalance = user.wallet.bonusBalance + amount)
+            )
+            saveUserLocal(updated)
+            syncUserToCloud(updated, isAdminAction = true)
+            addTransaction(
+                TransactionRecord(
+                    id = "BNS-${System.currentTimeMillis() % 100000}-${user.id.takeLast(4)}",
+                    userName = user.name,
+                    userMobile = user.mobileNumber,
+                    type = TransactionType.GAME_WIN,
+                    amount = amount,
+                    status = TransactionStatus.APPROVED,
+                    paymentMethod = "Mass Bonus Drop 🎁",
+                    remarks = reason
+                )
+            )
+            updated
+        }
+        _allUsers.value = updatedList
+        val cur = _currentUser.value
+        if (cur != null) {
+            val updatedCur = updatedList.find { it.mobileNumber == cur.mobileNumber }
+            if (updatedCur != null) {
+                _currentUser.value = updatedCur
+            }
+        }
+        logAudit("MASS_BONUS", "ALL_USERS", "Credited ₹$amount bonus to $count players. Reason: $reason")
+        return count
+    }
+
+    fun creditUserBonus(mobileOrId: String, amount: Double, reason: String = "Loyalty Bonus"): Result<User> {
+        val user = _allUsers.value.find { it.mobileNumber == mobileOrId || it.id == mobileOrId }
+            ?: return Result.failure(Exception("Player not found with ID/Mobile: $mobileOrId"))
+        if (amount <= 0.0) return Result.failure(Exception("Bonus amount must be greater than 0"))
+
+        val updated = user.copy(
+            wallet = user.wallet.copy(bonusBalance = user.wallet.bonusBalance + amount)
+        )
+        updateUserInList(updated)
+        syncUserToCloud(updated, isAdminAction = true)
+        if (_currentUser.value?.mobileNumber == updated.mobileNumber) {
+            _currentUser.value = updated
+        }
+        addTransaction(
+            TransactionRecord(
+                id = "BNS-${System.currentTimeMillis() % 100000}",
+                userName = user.name,
+                userMobile = user.mobileNumber,
+                type = TransactionType.GAME_WIN,
+                amount = amount,
+                status = TransactionStatus.APPROVED,
+                paymentMethod = "Admin Bonus 🎁",
+                remarks = reason
+            )
+        )
+        logAudit("USER_BONUS", user.mobileNumber, "Credited ₹$amount to bonus wallet. Reason: $reason")
+        return Result.success(updated)
+    }
+
+    fun updateBonusSettings(referralBonus: Double, welcomeBonus: Double, dailyBonus: Double, isDailyEnabled: Boolean) {
+        _adminConfig.value = _adminConfig.value.copy(
+            defaultReferralBonus = referralBonus,
+            welcomeBonusAmount = welcomeBonus,
+            dailyLoginBonus = dailyBonus,
+            dailyCheckInAmount = dailyBonus,
+            isDailyBonusEnabled = isDailyEnabled
+        )
+        syncAdminConfigToCloud()
+        logAudit("BONUS_CONFIG", "System", "Referral: ₹$referralBonus, Welcome: ₹$welcomeBonus, Daily: ₹$dailyBonus")
+    }
+
+    fun setColorPredictionOverride(color: ParityColor?, number: Int?) {
+        _adminConfig.value = _adminConfig.value.copy(
+            colorPredictionOverride = color,
+            colorPredictionNumberOverride = number
+        )
+        writeAdminConfigFields(
+            hashMapOf(
+                "colorOverride" to (color?.name ?: ""),
+                "numberOverride" to (number ?: -1)
+            )
+        )
+        logAudit("COLOR_OVERRIDE", "Parity", "Color: $color, Number: $number")
+    }
+
+    fun setMaintenanceMode(enabled: Boolean, message: String) {
+        _adminConfig.value = _adminConfig.value.copy(
+            maintenanceMode = enabled,
+            maintenanceMessage = message
+        )
+        writeAdminConfigFields(
+            hashMapOf(
+                "maintenanceMode" to enabled,
+                "maintenanceMessage" to message
+            )
+        )
+        logAudit("MAINTENANCE_TOGGLE", "System", "Enabled: $enabled")
+    }
+
+    fun toggleGame(category: GameCategory, enabled: Boolean) {
+        val cfg = _adminConfig.value
+        val updated = when (category) {
+            GameCategory.AVIATOR -> cfg.copy(isAviatorEnabled = enabled)
+            GameCategory.COLOR_PARITY -> cfg.copy(isColorParityEnabled = enabled)
+            GameCategory.GANESH_SPIN -> cfg.copy(isSpinEnabled = enabled)
+            GameCategory.FANTASY_CRICKET -> cfg.copy(isFantasyEnabled = enabled)
+        }
+        _adminConfig.value = updated
+
+        val field = when (category) {
+            GameCategory.AVIATOR -> "isAviatorEnabled"
+            GameCategory.COLOR_PARITY -> "isColorParityEnabled"
+            GameCategory.GANESH_SPIN -> "isSpinEnabled"
+            GameCategory.FANTASY_CRICKET -> "isFantasyEnabled"
+        }
+        writeAdminConfigFields(hashMapOf(field to enabled))
+        logAudit("GAME_TOGGLE", category.name, "Active: $enabled")
+    }
+
+    fun toggleNewGame(gameKey: String, enabled: Boolean) {
+        val cfg = _adminConfig.value
+        val updated = when (gameKey) {
+            "teenPatti" -> cfg.copy(isTeenPattiEnabled = enabled)
+            "dragonTiger" -> cfg.copy(isDragonTigerEnabled = enabled)
+            "carRacing" -> cfg.copy(isCarRacingEnabled = enabled)
+            "cricket", "cricketBetting" -> cfg.copy(isCricketBettingEnabled = enabled)
+            "bigSmall" -> cfg.copy(isBigSmallEnabled = enabled)
+            "aviator" -> cfg.copy(isAviatorEnabled = enabled)
+            "colorParity" -> cfg.copy(isColorParityEnabled = enabled)
+            "spin" -> cfg.copy(isSpinEnabled = enabled)
+            "fantasy" -> cfg.copy(isFantasyEnabled = enabled)
+            "ludo" -> cfg.copy(isLudoEnabled = enabled)
+            "fruits" -> cfg.copy(isFruitsEnabled = enabled)
+            "eagle" -> cfg.copy(isEagleEnabled = enabled)
+            "chickenRoad" -> cfg.copy(isChickenRoadEnabled = enabled)
+            "mines" -> cfg.copy(isMinesEnabled = enabled)
+            "balloon" -> cfg.copy(isBalloonEnabled = enabled)
+            "fortuneCatch" -> cfg.copy(isFortuneCatchEnabled = enabled)
+            "rollxSpin" -> cfg.copy(isRollxSpinEnabled = enabled)
+            "multiHot5" -> cfg.copy(isMultiHot5Enabled = enabled)
+            "mineIsland" -> cfg.copy(isMineIslandEnabled = enabled)
+            "liveCasino" -> cfg.copy(isLiveCasinoEnabled = enabled)
+            "hotCricket" -> cfg.copy(isHotCricketEnabled = enabled)
+            "trainX" -> cfg.copy(isTrainXEnabled = enabled)
+            "tornadoRoulette" -> cfg.copy(isTornadoRouletteEnabled = enabled)
+            "carX" -> cfg.copy(isCarXEnabled = enabled)
+            "bicho" -> cfg.copy(isBichoEnabled = enabled)
+            "rollxSmart" -> cfg.copy(isRollxSmartEnabled = enabled)
+            "tripleChance" -> cfg.copy(isTripleChanceEnabled = enabled)
+            "miniRoulette" -> cfg.copy(isMiniRouletteEnabled = enabled)
+            "fishPrawnCrab" -> cfg.copy(isFishPrawnCrabEnabled = enabled)
+            "pokerRoulette" -> cfg.copy(isPokerRouletteEnabled = enabled)
+            "royalRummy" -> cfg.copy(isRoyalRummyEnabled = enabled)
+            "poolChamps" -> cfg.copy(isPoolChampsEnabled = enabled)
+            "snakesNumbers" -> cfg.copy(isSnakesNumbersEnabled = enabled)
+            "bingoSkill" -> cfg.copy(isBingoSkillEnabled = enabled)
+            "carrom" -> cfg.copy(isCarromEnabled = enabled)
+            "fruitDart" -> cfg.copy(isFruitDartEnabled = enabled)
+            "speedChess" -> cfg.copy(isSpeedChessEnabled = enabled)
+            "fruitChop" -> cfg.copy(isFruitChopEnabled = enabled)
+            "blockPuzzle" -> cfg.copy(isBlockPuzzleEnabled = enabled)
+            "surferShark" -> cfg.copy(isSurferSharkEnabled = enabled)
+            "dragonGems" -> cfg.copy(isDragonGemsEnabled = enabled)
+            "vortex" -> cfg.copy(isVortexEnabled = enabled)
+            "k3" -> cfg.copy(isK3Enabled = enabled)
+            "fiveD", "5d" -> cfg.copy(is5DEnabled = enabled)
+            "trxWin", "trx" -> cfg.copy(isTrxWinEnabled = enabled)
+            "motoRacing" -> cfg.copy(isMotoRacingEnabled = enabled)
+            else -> cfg
+        }
+        _adminConfig.value = updated
+        val field = when (gameKey) {
+            "teenPatti" -> "isTeenPattiEnabled"
+            "dragonTiger" -> "isDragonTigerEnabled"
+            "carRacing" -> "isCarRacingEnabled"
+            "cricket", "cricketBetting" -> "isCricketBettingEnabled"
+            "bigSmall" -> "isBigSmallEnabled"
+            "aviator" -> "isAviatorEnabled"
+            "colorParity" -> "isColorParityEnabled"
+            "spin" -> "isSpinEnabled"
+            "fantasy" -> "isFantasyEnabled"
+            "ludo" -> "isLudoEnabled"
+            "fruits" -> "isFruitsEnabled"
+            "eagle" -> "isEagleEnabled"
+            "chickenRoad" -> "isChickenRoadEnabled"
+            "mines" -> "isMinesEnabled"
+            "balloon" -> "isBalloonEnabled"
+            "fortuneCatch" -> "isFortuneCatchEnabled"
+            "rollxSpin" -> "isRollxSpinEnabled"
+            "multiHot5" -> "isMultiHot5Enabled"
+            "mineIsland" -> "isMineIslandEnabled"
+            "liveCasino" -> "isLiveCasinoEnabled"
+            "hotCricket" -> "isHotCricketEnabled"
+            "trainX" -> "isTrainXEnabled"
+            "tornadoRoulette" -> "isTornadoRouletteEnabled"
+            "carX" -> "isCarXEnabled"
+            "bicho" -> "isBichoEnabled"
+            "rollxSmart" -> "isRollxSmartEnabled"
+            "tripleChance" -> "isTripleChanceEnabled"
+            "miniRoulette" -> "isMiniRouletteEnabled"
+            "fishPrawnCrab" -> "isFishPrawnCrabEnabled"
+            "pokerRoulette" -> "isPokerRouletteEnabled"
+            "royalRummy" -> "isRoyalRummyEnabled"
+            "poolChamps" -> "isPoolChampsEnabled"
+            "snakesNumbers" -> "isSnakesNumbersEnabled"
+            "bingoSkill" -> "isBingoSkillEnabled"
+            "carrom" -> "isCarromEnabled"
+            "fruitDart" -> "isFruitDartEnabled"
+            "speedChess" -> "isSpeedChessEnabled"
+            "fruitChop" -> "isFruitChopEnabled"
+            "blockPuzzle" -> "isBlockPuzzleEnabled"
+            "surferShark" -> "isSurferSharkEnabled"
+            "dragonGems" -> "isDragonGemsEnabled"
+            "vortex" -> "isVortexEnabled"
+            "k3" -> "isK3Enabled"
+            "fiveD", "5d" -> "is5DEnabled"
+            "trxWin", "trx" -> "isTrxWinEnabled"
+            "motoRacing" -> "isMotoRacingEnabled"
+            else -> gameKey
+        }
+        writeAdminConfigFields(hashMapOf(field to enabled))
+        logAudit("GAME_SWITCH", gameKey, "Active: $enabled")
+    }
+
+    fun setLiveCasinoPlayerWins(playerWins: Boolean) {
+        val mode = if (playerWins) "PLAYER_WIN" else "HOUSE_WIN"
+        _adminConfig.value = _adminConfig.value.copy(
+            liveCasinoPlayerWins = playerWins,
+            liveCasinoOutcomeMode = mode
+        )
+        writeAdminConfigFields(
+            hashMapOf(
+                "liveCasinoPlayerWins" to playerWins,
+                "liveCasinoOutcomeMode" to mode
+            )
+        )
+        logAudit("LIVE_CASINO_YES_NO", "Admin", if (playerWins) "खिलाड़ी जीतेगा: YES" else "खिलाड़ी हारेगा: NO")
+    }
+
+    fun setLiveCasinoOutcomeMode(mode: String) {
+        val wins = mode == "PLAYER_WIN"
+        _adminConfig.value = _adminConfig.value.copy(
+            liveCasinoPlayerWins = wins,
+            liveCasinoOutcomeMode = mode
+        )
+        writeAdminConfigFields(
+            hashMapOf(
+                "liveCasinoPlayerWins" to wins,
+                "liveCasinoOutcomeMode" to mode
+            )
+        )
+        logAudit("LIVE_CASINO_MODE", "Admin", "Live Casino Mode: $mode")
+    }
+
+    fun toggleCasinoTableEnabled(tableId: String, enabled: Boolean) {
+        val current = _adminConfig.value.disabledCasinoTables.toMutableSet()
+        if (enabled) current.remove(tableId) else current.add(tableId)
+        val updatedList = current.toList()
+        _adminConfig.value = _adminConfig.value.copy(disabledCasinoTables = updatedList)
+        writeAdminConfigFields(hashMapOf("disabledCasinoTables" to updatedList))
+        logAudit("CASINO_TABLE_TOGGLE", tableId, "Enabled: $enabled")
+    }
+
+    fun setAllCasinoTablesEnabled(enabled: Boolean) {
+        val allIds = listOf(
+            "tbl_roulette_1", "tbl_baccarat_1", "tbl_andar_bahar_1",
+            "tbl_blackjack_1", "tbl_sicbo_1", "tbl_roulette_hindi"
+        )
+        val updatedList = if (enabled) emptyList() else allIds
+        _adminConfig.value = _adminConfig.value.copy(
+            isLiveCasinoEnabled = enabled,
+            disabledCasinoTables = updatedList
+        )
+        writeAdminConfigFields(
+            hashMapOf(
+                "isLiveCasinoEnabled" to enabled,
+                "disabledCasinoTables" to updatedList
+            )
+        )
+        logAudit("CASINO_ALL_TABLES", "Admin", if (enabled) "ALL CASINO TABLES ON" else "ALL CASINO TABLES OFF")
+    }
+
+    fun setCasinoTableOutcome(tableId: String, mode: String) {
+        val updatedMap = _adminConfig.value.casinoTableOutcomes.toMutableMap()
+        if (mode == "FOLLOW_MASTER") {
+            updatedMap.remove(tableId)
+        } else {
+            updatedMap[tableId] = mode
+        }
+        _adminConfig.value = _adminConfig.value.copy(casinoTableOutcomes = updatedMap)
+        writeAdminConfigFields(hashMapOf("casinoTableOutcomes" to updatedMap))
+        logAudit("CASINO_TABLE_OUTCOME", tableId, "Outcome mode: $mode")
+    }
+
+    fun setAllGamesMaintenance(turnAllOff: Boolean, message: String = _adminConfig.value.maintenanceMessage) {
+        val enabled = !turnAllOff
+        _adminConfig.value = _adminConfig.value.copy(
+            maintenanceMode = turnAllOff,
+            maintenanceMessage = message,
+            isAviatorEnabled = enabled,
+            isColorParityEnabled = enabled,
+            isSpinEnabled = enabled,
+            isTeenPattiEnabled = enabled,
+            isDragonTigerEnabled = enabled,
+            isCarRacingEnabled = enabled,
+            isCricketBettingEnabled = enabled,
+            isBigSmallEnabled = enabled,
+            isFantasyEnabled = enabled,
+            isLudoEnabled = enabled,
+            isFruitsEnabled = enabled,
+            isEagleEnabled = enabled,
+            isChickenRoadEnabled = enabled,
+            isMinesEnabled = enabled,
+            isBalloonEnabled = enabled,
+            isFortuneCatchEnabled = enabled,
+            isRollxSpinEnabled = enabled,
+            isMultiHot5Enabled = enabled,
+            isMineIslandEnabled = enabled,
+            isLiveCasinoEnabled = enabled,
+            isHotCricketEnabled = enabled,
+            isTrainXEnabled = enabled,
+            isTornadoRouletteEnabled = enabled,
+            isCarXEnabled = enabled,
+            isBichoEnabled = enabled,
+            isRollxSmartEnabled = enabled,
+            isTripleChanceEnabled = enabled,
+            isMiniRouletteEnabled = enabled,
+            isFishPrawnCrabEnabled = enabled,
+            isPokerRouletteEnabled = enabled,
+            isRoyalRummyEnabled = enabled,
+            isPoolChampsEnabled = enabled,
+            isSnakesNumbersEnabled = enabled,
+            isBingoSkillEnabled = enabled,
+            isCarromEnabled = enabled,
+            isFruitDartEnabled = enabled,
+            isSpeedChessEnabled = enabled,
+            isFruitChopEnabled = enabled,
+            isBlockPuzzleEnabled = enabled,
+            isSurferSharkEnabled = enabled,
+            isDragonGemsEnabled = enabled,
+            isVortexEnabled = enabled,
+            isK3Enabled = enabled,
+            is5DEnabled = enabled,
+            isTrxWinEnabled = enabled,
+            isMotoRacingEnabled = enabled
+        )
+        syncAdminConfigToCloud()
+        logAudit("ALL_GAMES_MAINTENANCE", "Admin", if (turnAllOff) "ALL GAMES OFF / MAINTENANCE ON" else "ALL GAMES LIVE ON")
+    }
+
+    fun setLudoRigMode(mode: LudoRigMode) {
+        _adminConfig.value = _adminConfig.value.copy(
+            ludoRigMode = mode,
+            ludoPlayerWins = (mode == LudoRigMode.PLAYER_WIN)
+        )
+        writeAdminConfigFields(
+            hashMapOf(
+                "ludoRigMode" to mode.name,
+                "ludoPlayerWins" to (mode == LudoRigMode.PLAYER_WIN)
+            )
+        )
+        logAudit("LUDO_RIG", "Admin", "Ludo Winner Mode: ${mode.title}")
+    }
+
+    fun setLudoPlayerWins(playerWins: Boolean) {
+        val targetMode = if (playerWins) LudoRigMode.PLAYER_WIN else LudoRigMode.BOT_WIN
+        _adminConfig.value = _adminConfig.value.copy(
+            ludoPlayerWins = playerWins,
+            ludoRigMode = targetMode
+        )
+        writeAdminConfigFields(
+            hashMapOf(
+                "ludoPlayerWins" to playerWins,
+                "ludoRigMode" to targetMode.name
+            )
+        )
+        logAudit("LUDO_YES_NO", "Admin", if (playerWins) "Player Wins: YES (खिलाड़ी जीतेगा)" else "Player Wins: NO (खिलाड़ी हारेगा - Bot Wins)")
+    }
+
+    fun setAviatorAutoKill(enabled: Boolean) {
+        val now = System.currentTimeMillis()
+        _adminConfig.value = _adminConfig.value.copy(
+            autoKillPlayer = enabled,
+            aviatorOutcomeMode = if (enabled) "AUTO" else _adminConfig.value.aviatorOutcomeMode,
+            aviatorPlayerWins = if (enabled) false else _adminConfig.value.aviatorPlayerWins
+        )
+        if (enabled && (_myActiveAviatorBet.value != null || _myActiveAviatorBet2.value != null)) {
+            forceCrashTriggered = true
+            currentTargetCrashMultiplier = 1.01
+            if (_aviatorState.value == AviatorState.FLYING) {
+                _aviatorState.value = AviatorState.CRASHED
+                broadcastAviatorState("CRASHED", _aviatorMultiplier.value, 0, 1.01)
+            }
+        }
+        val updateMap = hashMapOf<String, Any>(
+            "autoKillPlayer" to enabled,
+            "aviatorOutcomeMode" to _adminConfig.value.aviatorOutcomeMode,
+            "aviatorPlayerWins" to _adminConfig.value.aviatorPlayerWins
+        )
+        if (enabled) updateMap["forceCrashTimestamp"] = now
+        writeAdminConfigFields(updateMap)
+        logAudit("AVIATOR_HARANA_MODE", "Admin", if (enabled) "🎯 Player Harana Mode ON (खिलाड़ी 100% हारेगा)" else "Player Harana Mode OFF")
+    }
+
+    fun setAviatorOutcomeMode(mode: String) {
+        val now = System.currentTimeMillis()
+        val playerWins = mode == "PLAYER_WIN"
+        val nextCrashMode = when (mode) {
+            "PLAYER_WIN" -> CrashControlMode.BONUS_BOOST
+            "HOUSE_WIN" -> CrashControlMode.RIGGED_FIXED
+            else -> if (_adminConfig.value.crashMode == CrashControlMode.RIGGED_FIXED || _adminConfig.value.crashMode == CrashControlMode.BONUS_BOOST) {
+                CrashControlMode.STANDARD_FAIR
+            } else _adminConfig.value.crashMode
+        }
+        val nextFixedCrash = when (mode) {
+            "PLAYER_WIN" -> 18.0
+            "HOUSE_WIN" -> 1.10
+            else -> if (nextCrashMode == CrashControlMode.STANDARD_FAIR) 2.10 else _adminConfig.value.fixedNextCrashValue
+        }
+        _adminConfig.value = _adminConfig.value.copy(
+            aviatorOutcomeMode = mode,
+            aviatorPlayerWins = playerWins,
+            autoKillPlayer = if (playerWins || mode == "AUTO") false else _adminConfig.value.autoKillPlayer,
+            crashMode = nextCrashMode,
+            fixedNextCrashValue = nextFixedCrash
+        )
+        if (mode == "HOUSE_WIN") {
+            forceCrashTriggered = true
+            currentTargetCrashMultiplier = 1.10
+            if (_aviatorState.value == AviatorState.FLYING && _aviatorMultiplier.value >= 1.05) {
+                _aviatorState.value = AviatorState.CRASHED
+                broadcastAviatorState("CRASHED", _aviatorMultiplier.value, 0, 1.10)
+            }
+        } else if (mode == "PLAYER_WIN") {
+            forceCrashTriggered = false
+            currentTargetCrashMultiplier = 18.0
+            val patCount = _adminConfig.value.aviatorCrashPatternCount.coerceIn(1, 10)
+            aviator3Crash1HighCounter = patCount
+            _aviator3Crash1HighStep.value = patCount + 1
+        } else {
+            forceCrashTriggered = false
+        }
+
+        val updateMap = hashMapOf<String, Any>(
+            "aviatorOutcomeMode" to mode,
+            "aviatorPlayerWins" to playerWins,
+            "autoKillPlayer" to _adminConfig.value.autoKillPlayer,
+            "crashMode" to _adminConfig.value.crashMode.name,
+            "fixedNextCrashValue" to _adminConfig.value.fixedNextCrashValue
+        )
+        if (mode == "HOUSE_WIN") {
+            updateMap["forceCrashTimestamp"] = now
+        } else if (mode == "PLAYER_WIN") {
+            updateMap["forceNextFlightHighTimestamp"] = now
+        }
+        writeAdminConfigFields(updateMap)
+        logAudit("AVIATOR_MODE", "Admin", "Aviator Mode: $mode")
+    }
+
+    fun setAviatorPlayerWins(playerWins: Boolean) {
+        setAviatorOutcomeMode(if (playerWins) "PLAYER_WIN" else "HOUSE_WIN")
+    }
+
+    fun setColorParityOutcomeMode(mode: String) {
+        val wins = mode == "PLAYER_WIN"
+        _adminConfig.value = _adminConfig.value.copy(
+            colorParityOutcomeMode = mode,
+            colorParityPlayerWins = wins,
+            colorPredictionOverride = null,
+            colorPredictionNumberOverride = null
+        )
+        writeAdminConfigFields(
+            hashMapOf(
+                "colorParityOutcomeMode" to mode,
+                "colorParityPlayerWins" to wins,
+                "colorOverride" to "",
+                "numberOverride" to -1
+            )
+        )
+        logAudit("COLOR_PARITY_MODE", "Admin", "Color Parity Mode: $mode")
+    }
+
+    fun setColorParityPlayerWins(playerWins: Boolean) {
+        setColorParityOutcomeMode(if (playerWins) "PLAYER_WIN" else "HOUSE_WIN")
+    }
+
+    fun setSpinOutcomeMode(mode: String) {
+        val wins = mode == "PLAYER_WIN"
+        _adminConfig.value = _adminConfig.value.copy(
+            spinOutcomeMode = mode,
+            spinPlayerWins = wins
+        )
+        writeAdminConfigFields(
+            hashMapOf(
+                "spinOutcomeMode" to mode,
+                "spinPlayerWins" to wins
+            )
+        )
+        logAudit("SPIN_MODE", "Admin", "Spin Mode: $mode")
+    }
+
+    fun setSpinPlayerWins(playerWins: Boolean) {
+        setSpinOutcomeMode(if (playerWins) "PLAYER_WIN" else "HOUSE_WIN")
+    }
+
+    fun setTeenPattiPlayerWins(playerWins: Boolean) {
+        val targetMode = if (playerWins) TeenPattiRigMode.PLAYER_WIN else TeenPattiRigMode.HOUSE_WIN
+        _adminConfig.value = _adminConfig.value.copy(
+            teenPattiPlayerWins = playerWins,
+            teenPattiMode = targetMode
+        )
+        writeAdminConfigFields(
+            hashMapOf(
+                "teenPattiPlayerWins" to playerWins,
+                "teenPattiMode" to targetMode.name
+            )
+        )
+        logAudit("TEEN_PATTI_YES_NO", "Admin", if (playerWins) "खिलाड़ी जीतेगा: YES" else "खिलाड़ी हारेगा: NO (House Win)")
+    }
+
+    fun setDragonTigerOutcomeMode(mode: String) {
+        val wins = mode == "PLAYER_WIN"
+        _adminConfig.value = _adminConfig.value.copy(
+            dragonTigerOutcomeMode = mode,
+            dragonTigerPlayerWins = wins,
+            dragonTigerOverride = null
+        )
+        writeAdminConfigFields(
+            hashMapOf(
+                "dragonTigerOutcomeMode" to mode,
+                "dragonTigerPlayerWins" to wins,
+                "dragonTigerOverride" to ""
+            )
+        )
+        logAudit("DRAGON_TIGER_MODE", "Admin", "Dragon Tiger Mode: $mode")
+    }
+
+    fun setDragonTigerPlayerWins(playerWins: Boolean) {
+        _adminConfig.value = _adminConfig.value.copy(
+            dragonTigerPlayerWins = playerWins,
+            dragonTigerOutcomeMode = if (playerWins) "PLAYER_WIN" else "HOUSE_WIN",
+            dragonTigerOverride = if (playerWins) DragonTigerChoice.DRAGON else DragonTigerChoice.TIGER
+        )
+        writeAdminConfigFields(
+            hashMapOf(
+                "dragonTigerPlayerWins" to playerWins,
+                "dragonTigerOutcomeMode" to (if (playerWins) "PLAYER_WIN" else "HOUSE_WIN"),
+                "dragonTigerOverride" to (if (playerWins) DragonTigerChoice.DRAGON.name else DragonTigerChoice.TIGER.name)
+            )
+        )
+        logAudit("DRAGON_TIGER_YES_NO", "Admin", if (playerWins) "खिलाड़ी जीतेगा: YES" else "खिलाड़ी हारेगा: NO")
+    }
+
+    fun setCarRacingOutcomeMode(mode: String) {
+        val wins = mode == "PLAYER_WIN"
+        _adminConfig.value = _adminConfig.value.copy(
+            carRacingOutcomeMode = mode,
+            carRacingPlayerWins = wins,
+            carRacingOverride = null
+        )
+        writeAdminConfigFields(
+            hashMapOf(
+                "carRacingOutcomeMode" to mode,
+                "carRacingPlayerWins" to wins,
+                "carRacingOverride" to ""
+            )
+        )
+        logAudit("CAR_RACING_MODE", "Admin", "Car Racing Mode: $mode")
+    }
+
+    fun setCarRacingPlayerWins(playerWins: Boolean) {
+        _adminConfig.value = _adminConfig.value.copy(
+            carRacingPlayerWins = playerWins,
+            carRacingOutcomeMode = if (playerWins) "PLAYER_WIN" else "HOUSE_WIN",
+            carRacingOverride = if (playerWins) CarBrand.FERRARI else CarBrand.BMW
+        )
+        writeAdminConfigFields(
+            hashMapOf(
+                "carRacingPlayerWins" to playerWins,
+                "carRacingOutcomeMode" to (if (playerWins) "PLAYER_WIN" else "HOUSE_WIN"),
+                "carRacingOverride" to (if (playerWins) CarBrand.FERRARI.name else CarBrand.BMW.name)
+            )
+        )
+        logAudit("CAR_RACING_YES_NO", "Admin", if (playerWins) "खिलाड़ी जीतेगा: YES (40x Ferrari)" else "खिलाड़ी हारेगा: NO")
+    }
+
+    fun setCricketOutcomeMode(mode: String) {
+        val wins = mode == "PLAYER_WIN"
+        _adminConfig.value = _adminConfig.value.copy(
+            cricketOutcomeMode = mode,
+            cricketPlayerWins = wins,
+            cricketBallOverride = null
+        )
+        writeAdminConfigFields(
+            hashMapOf(
+                "cricketOutcomeMode" to mode,
+                "cricketPlayerWins" to wins,
+                "cricketBallOverride" to ""
+            )
+        )
+        logAudit("CRICKET_MODE", "Admin", "Cricket Mode: $mode")
+    }
+
+    fun setCricketPlayerWins(playerWins: Boolean) {
+        _adminConfig.value = _adminConfig.value.copy(
+            cricketPlayerWins = playerWins,
+            cricketOutcomeMode = if (playerWins) "PLAYER_WIN" else "HOUSE_WIN",
+            cricketBallOverride = if (playerWins) CricketBallOutcome.SIX else CricketBallOutcome.WICKET
+        )
+        writeAdminConfigFields(
+            hashMapOf(
+                "cricketPlayerWins" to playerWins,
+                "cricketOutcomeMode" to (if (playerWins) "PLAYER_WIN" else "HOUSE_WIN"),
+                "cricketBallOverride" to (if (playerWins) CricketBallOutcome.SIX.name else CricketBallOutcome.WICKET.name)
+            )
+        )
+        logAudit("CRICKET_YES_NO", "Admin", if (playerWins) "खिलाड़ी जीतेगा: YES (Six 6)" else "खिलाड़ी हारेगा: NO (Wicket)")
+    }
+
+    fun setBigSmallOutcomeMode(mode: String) {
+        val wins = mode == "PLAYER_WIN"
+        _adminConfig.value = _adminConfig.value.copy(
+            bigSmallOutcomeMode = mode,
+            bigSmallPlayerWins = wins,
+            bigSmallOverride = null,
+            bigSmallNumberOverride = null
+        )
+        writeAdminConfigFields(
+            hashMapOf(
+                "bigSmallOutcomeMode" to mode,
+                "bigSmallPlayerWins" to wins,
+                "bigSmallOverride" to "",
+                "bigSmallNumberOverride" to -1
+            )
+        )
+        logAudit("BIG_SMALL_MODE", "Admin", "Big Small Mode: $mode")
+    }
+
+    fun setBigSmallPlayerWins(playerWins: Boolean) {
+        setBigSmallOutcomeMode(if (playerWins) "PLAYER_WIN" else "HOUSE_WIN")
+    }
+
+    fun setFruitsPlayerWins(playerWins: Boolean) {
+        val mode = if (playerWins) "JACKPOT_777" else "FORCE_LOSS"
+        _adminConfig.value = _adminConfig.value.copy(
+            fruitsPlayerWins = playerWins,
+            fruitsOutcomeMode = mode
+        )
+        writeAdminConfigFields(
+            hashMapOf(
+                "fruitsPlayerWins" to playerWins,
+                "fruitsOutcomeMode" to mode
+            )
+        )
+        logAudit("FRUITS_YES_NO", "Admin", if (playerWins) "खिलाड़ी जीतेगा: YES (WinZO 2X Double)" else "खिलाड़ी हारेगा: NO (Force Loss)")
+    }
+
+    fun setFruitsOutcomeMode(mode: String) {
+        _adminConfig.value = _adminConfig.value.copy(
+            fruitsOutcomeMode = mode,
+            fruitsPlayerWins = (mode == "JACKPOT_777" || mode == "WATERMELON")
+        )
+        syncAdminConfigToCloud()
+        logAudit("FRUITS_RIG", "Admin", "Mode: $mode")
+    }
+
+    fun setEaglePlayerWins(playerWins: Boolean) {
+        _adminConfig.value = _adminConfig.value.copy(
+            eaglePlayerWins = playerWins,
+            eagleCrashTarget = if (playerWins) 15.0 else 1.10,
+            eagleRigMode = if (playerWins) "HIGH_FLY" else "EARLY_CRASH"
+        )
+        syncAdminConfigToCloud()
+        logAudit("EAGLE_YES_NO", "Admin", if (playerWins) "खिलाड़ी जीतेगा: YES (15x Soar)" else "खिलाड़ी हारेगा: NO (1.1x Crash)")
+    }
+
+    fun setEagleCrashTarget(target: Double, mode: String = "FAIR") {
+        _adminConfig.value = _adminConfig.value.copy(
+            eagleCrashTarget = target,
+            eagleRigMode = mode,
+            eaglePlayerWins = (mode == "HIGH_FLY")
+        )
+        syncAdminConfigToCloud()
+        logAudit("EAGLE_RIG", "Admin", "Target: ${target}x, Mode: $mode")
+    }
+
+    fun setChickenRoadOutcomeMode(mode: String) {
+        val wins = mode == "PLAYER_WIN"
+        _adminConfig.value = _adminConfig.value.copy(
+            chickenRoadOutcomeMode = mode,
+            chickenRoadPlayerWins = wins,
+            chickenSafeLanes = when (mode) {
+                "PLAYER_WIN" -> 5
+                "HOUSE_WIN" -> 1
+                else -> 3
+            }
+        )
+        syncAdminConfigToCloud()
+        logAudit("CHICKEN_MODE", "Admin", "Chicken Road Mode: $mode")
+    }
+
+    fun setChickenRoadPlayerWins(playerWins: Boolean) {
+        setChickenRoadOutcomeMode(if (playerWins) "PLAYER_WIN" else "HOUSE_WIN")
+    }
+
+    fun setChickenSafeLanes(lanes: Int) {
+        val mode = if (lanes >= 5) "PLAYER_WIN" else if (lanes <= 1) "HOUSE_WIN" else "FAIR"
+        _adminConfig.value = _adminConfig.value.copy(
+            chickenSafeLanes = lanes,
+            chickenRoadOutcomeMode = mode,
+            chickenRoadPlayerWins = (mode == "PLAYER_WIN")
+        )
+        syncAdminConfigToCloud()
+        logAudit("CHICKEN_RIG", "Admin", "Safe lanes: $lanes")
+    }
+
+    fun setMinesPlayerWins(playerWins: Boolean) {
+        _adminConfig.value = _adminConfig.value.copy(
+            minesPlayerWins = playerWins,
+            minesRigMode = if (playerWins) "ALWAYS_WIN" else "EARLY_BOMB"
+        )
+        syncAdminConfigToCloud()
+        logAudit("MINES_YES_NO", "Admin", if (playerWins) "खिलाड़ी जीतेगा: YES (All Gems Safe)" else "खिलाड़ी हारेगा: NO (Early Bomb)")
+    }
+
+    fun setMinesRigMode(mode: String) {
+        _adminConfig.value = _adminConfig.value.copy(
+            minesRigMode = mode,
+            minesPlayerWins = (mode == "ALWAYS_WIN")
+        )
+        syncAdminConfigToCloud()
+        logAudit("MINES_RIG", "Admin", "Mode: $mode")
+    }
+
+    fun setBalloonOutcomeMode(mode: String) {
+        val wins = mode == "PLAYER_WIN"
+        _adminConfig.value = _adminConfig.value.copy(
+            balloonOutcomeMode = mode,
+            balloonPlayerWins = wins,
+            balloonPopTarget = when (mode) {
+                "PLAYER_WIN" -> 12.0
+                "HOUSE_WIN" -> 1.10
+                else -> 2.50
+            }
+        )
+        syncAdminConfigToCloud()
+        logAudit("BALLOON_MODE", "Admin", "Balloon Mode: $mode")
+    }
+
+    fun setBalloonPlayerWins(playerWins: Boolean) {
+        setBalloonOutcomeMode(if (playerWins) "PLAYER_WIN" else "HOUSE_WIN")
+    }
+
+    fun setBalloonPopTarget(target: Double) {
+        val mode = if (target >= 10.0) "PLAYER_WIN" else if (target <= 1.2) "HOUSE_WIN" else "FAIR"
+        _adminConfig.value = _adminConfig.value.copy(
+            balloonPopTarget = target,
+            balloonOutcomeMode = mode,
+            balloonPlayerWins = (mode == "PLAYER_WIN")
+        )
+        syncAdminConfigToCloud()
+        logAudit("BALLOON_RIG", "Admin", "Pop Target: ${target}x")
+    }
+
+    fun setFortuneCatchOutcomeMode(mode: String) {
+        val wins = mode == "PLAYER_WIN"
+        _adminConfig.value = _adminConfig.value.copy(
+            fortuneCatchOutcomeMode = mode,
+            fortuneCatchPlayerWins = wins,
+            fortuneCatchMultiplier = when (mode) {
+                "PLAYER_WIN" -> 10.0
+                "HOUSE_WIN" -> 0.0
+                else -> 2.0
+            }
+        )
+        syncAdminConfigToCloud()
+        logAudit("FORTUNE_MODE", "Admin", "Fortune Catch Mode: $mode")
+    }
+
+    fun setFortuneCatchPlayerWins(playerWins: Boolean) {
+        setFortuneCatchOutcomeMode(if (playerWins) "PLAYER_WIN" else "HOUSE_WIN")
+    }
+
+    fun setFortuneCatchMultiplier(mult: Double) {
+        val mode = if (mult >= 5.0) "PLAYER_WIN" else if (mult <= 0.0) "HOUSE_WIN" else "FAIR"
+        _adminConfig.value = _adminConfig.value.copy(
+            fortuneCatchMultiplier = mult,
+            fortuneCatchOutcomeMode = mode,
+            fortuneCatchPlayerWins = (mult > 0.0)
+        )
+        syncAdminConfigToCloud()
+        logAudit("FORTUNE_RIG", "Admin", "Multiplier: ${mult}x")
+    }
+
+    fun setRollxSpinOutcomeMode(mode: String) {
+        val wins = mode == "PLAYER_WIN"
+        val curSector = _adminConfig.value.rollxSpinWinningSector
+        val nextSector = when (mode) {
+            "PLAYER_WIN" -> if (curSector in 1..6) curSector else 6
+            "HOUSE_WIN" -> 7
+            else -> if (curSector in 1..6) curSector else 3
+        }
+        _adminConfig.value = _adminConfig.value.copy(
+            rollxSpinOutcomeMode = mode,
+            rollxSpinPlayerWins = wins,
+            rollxSpinWinningSector = nextSector
+        )
+        syncAdminConfigToCloud()
+        logAudit("ROLLX_MODE", "Admin", "Rolex Spin Mode: $mode")
+    }
+
+    fun setRollxSpinPlayerWins(playerWins: Boolean) {
+        setRollxSpinOutcomeMode(if (playerWins) "PLAYER_WIN" else "HOUSE_WIN")
+    }
+
+    fun setRollxWinningSector(sector: Int) {
+        val coerced = sector.coerceIn(1, 7)
+        val wins = coerced != 7
+        _adminConfig.value = _adminConfig.value.copy(
+            rollxSpinWinningSector = coerced,
+            rollxSpinPlayerWins = wins,
+            rollxSpinOutcomeMode = if (wins) "PLAYER_WIN" else "HOUSE_WIN"
+        )
+        syncAdminConfigToCloud()
+        val label = when (coerced) {
+            1 -> "1.5X"
+            2 -> "1.8X"
+            3 -> "2.0X"
+            4 -> "2.5X"
+            5 -> "0.5X"
+            6 -> "8X"
+            else -> "0X (Loss)"
+        }
+        logAudit("ROLLX_RIG", "Admin", "Rolex Multiplier: $label")
+    }
+
+    fun setMultiHot5PlayerWins(playerWins: Boolean) {
+        _adminConfig.value = _adminConfig.value.copy(
+            multiHot5PlayerWins = playerWins,
+            multiHot5Mode = if (playerWins) "WIN_ALL_5" else "FORCE_LOSS"
+        )
+        syncAdminConfigToCloud()
+        logAudit("HOT5_YES_NO", "Admin", if (playerWins) "खिलाड़ी जीतेगा: YES (150x 5 Sevens)" else "खिलाड़ी हारेगा: NO (Force Loss)")
+    }
+
+    fun setMultiHot5Mode(mode: String) {
+        _adminConfig.value = _adminConfig.value.copy(
+            multiHot5Mode = mode,
+            multiHot5PlayerWins = (mode == "WIN_ALL_5")
+        )
+        syncAdminConfigToCloud()
+        logAudit("HOT5_RIG", "Admin", "Mode: $mode")
+    }
+
+    fun setMineIslandOutcomeMode(mode: String) {
+        val wins = mode == "PLAYER_WIN"
+        _adminConfig.value = _adminConfig.value.copy(
+            mineIslandOutcomeMode = mode,
+            mineIslandPlayerWins = wins,
+            mineIslandSafeIslands = when (mode) {
+                "PLAYER_WIN" -> 10
+                "HOUSE_WIN" -> 1
+                else -> 5
+            }
+        )
+        syncAdminConfigToCloud()
+        logAudit("ISLAND_MODE", "Admin", "Mine Island Mode: $mode")
+    }
+
+    fun setMineIslandPlayerWins(playerWins: Boolean) {
+        setMineIslandOutcomeMode(if (playerWins) "PLAYER_WIN" else "HOUSE_WIN")
+    }
+
+    fun setMineIslandSafeIslands(islands: Int) {
+        val clamped = islands.coerceIn(1, 10)
+        val mode = if (clamped >= 8) "PLAYER_WIN" else if (clamped <= 1) "HOUSE_WIN" else "FAIR"
+        _adminConfig.value = _adminConfig.value.copy(
+            mineIslandSafeIslands = clamped,
+            mineIslandOutcomeMode = mode,
+            mineIslandPlayerWins = (mode == "PLAYER_WIN")
+        )
+        syncAdminConfigToCloud()
+        logAudit("ISLAND_RIG", "Admin", "Safe Islands: $islands")
+    }
+
+    fun setHotCricketControl(mode: String, fixedCrash: Double = _adminConfig.value.hotCricketFixedCrash) {
+        val wins = mode == "PLAYER_WIN"
+        _adminConfig.value = _adminConfig.value.copy(
+            hotCricketOutcomeMode = mode,
+            hotCricketPlayerWins = wins,
+            hotCricketFixedCrash = fixedCrash.coerceIn(1.01, 100.0)
+        )
+        syncAdminConfigToCloud()
+        logAudit("HOT_CRICKET_CTRL", "Admin", "Mode: $mode, Fixed: ${fixedCrash}x")
+    }
+
+    fun setTrainXControl(mode: String) {
+        _adminConfig.value = _adminConfig.value.copy(
+            trainXOutcomeMode = mode,
+            trainXPlayerWins = (mode == "PLAYER_WIN")
+        )
+        syncAdminConfigToCloud()
+        logAudit("TRAINX_CTRL", "Admin", "Mode: $mode")
+    }
+
+    fun setTornadoRouletteControl(mode: String, forcedNumber: Int = _adminConfig.value.tornadoRouletteForcedNumber) {
+        _adminConfig.value = _adminConfig.value.copy(
+            tornadoRouletteOutcomeMode = mode,
+            tornadoRoulettePlayerWins = (mode == "PLAYER_WIN"),
+            tornadoRouletteForcedNumber = forcedNumber.coerceIn(-1, 36)
+        )
+        syncAdminConfigToCloud()
+        logAudit("TORNADO_ROULETTE_CTRL", "Admin", "Mode: $mode, Forced: $forcedNumber")
+    }
+
+    fun setCarXControl(mode: String) {
+        _adminConfig.value = _adminConfig.value.copy(
+            carXOutcomeMode = mode,
+            carXPlayerWins = (mode == "PLAYER_WIN")
+        )
+        syncAdminConfigToCloud()
+        logAudit("CARX_CTRL", "Admin", "Mode: $mode")
+    }
+
+    fun setBichoControl(mode: String, forcedAnimal: Int = _adminConfig.value.bichoForcedAnimal) {
+        _adminConfig.value = _adminConfig.value.copy(
+            bichoOutcomeMode = mode,
+            bichoPlayerWins = (mode == "PLAYER_WIN"),
+            bichoForcedAnimal = forcedAnimal.coerceIn(0, 25)
+        )
+        syncAdminConfigToCloud()
+        logAudit("BICHO_CTRL", "Admin", "Mode: $mode, ForcedAnimal: $forcedAnimal")
+    }
+
+    fun setRollxSmartControl(mode: String) {
+        _adminConfig.value = _adminConfig.value.copy(
+            rollxSmartOutcomeMode = mode,
+            rollxSmartPlayerWins = (mode == "PLAYER_WIN")
+        )
+        syncAdminConfigToCloud()
+        logAudit("ROLLX_SMART_CTRL", "Admin", "Mode: $mode")
+    }
+
+    fun setTripleChanceControl(mode: String, forcedCode: String = _adminConfig.value.tripleChanceForcedCode) {
+        val cleaned = forcedCode.filter { it.isDigit() }.take(3)
+        _adminConfig.value = _adminConfig.value.copy(
+            tripleChanceOutcomeMode = mode,
+            tripleChancePlayerWins = (mode == "PLAYER_WIN"),
+            tripleChanceForcedCode = if (cleaned.length == 3) cleaned else ""
+        )
+        syncAdminConfigToCloud()
+        logAudit("TRIPLE_CHANCE_CTRL", "Admin", "Mode: $mode, ForcedCode: $cleaned")
+    }
+
+    fun setMiniRouletteControl(mode: String, forcedNumber: Int = _adminConfig.value.miniRouletteForcedNumber) {
+        _adminConfig.value = _adminConfig.value.copy(
+            miniRouletteOutcomeMode = mode,
+            miniRoulettePlayerWins = (mode == "PLAYER_WIN"),
+            miniRouletteForcedNumber = forcedNumber.coerceIn(0, 12)
+        )
+        syncAdminConfigToCloud()
+        logAudit("MINI_ROULETTE_CTRL", "Admin", "Mode: $mode, Forced: $forcedNumber")
+    }
+
+    fun setFishPrawnCrabControl(mode: String) {
+        _adminConfig.value = _adminConfig.value.copy(
+            fishPrawnCrabOutcomeMode = mode,
+            fishPrawnCrabPlayerWins = (mode == "PLAYER_WIN")
+        )
+        syncAdminConfigToCloud()
+        logAudit("FISH_PRAWN_CRAB_CTRL", "Admin", "Mode: $mode")
+    }
+
+    fun setPokerRouletteControl(mode: String) {
+        _adminConfig.value = _adminConfig.value.copy(
+            pokerRouletteOutcomeMode = mode,
+            pokerRoulettePlayerWins = (mode == "PLAYER_WIN")
+        )
+        syncAdminConfigToCloud()
+        logAudit("POKER_ROULETTE_CTRL", "Admin", "Mode: $mode")
+    }
+
+    fun setRoyalRummyControl(mode: String) {
+        _adminConfig.value = _adminConfig.value.copy(
+            royalRummyOutcomeMode = mode,
+            royalRummyPlayerWins = (mode == "PLAYER_WIN")
+        )
+        syncAdminConfigToCloud()
+        logAudit("ROYAL_RUMMY_CTRL", "Admin", "Mode: $mode")
+    }
+
+    fun setPoolChampsControl(mode: String) {
+        _adminConfig.value = _adminConfig.value.copy(
+            poolChampsOutcomeMode = mode,
+            poolChampsPlayerWins = (mode == "PLAYER_WIN")
+        )
+        syncAdminConfigToCloud()
+        logAudit("POOL_CHAMPS_CTRL", "Admin", "Mode: $mode")
+    }
+
+    fun setSnakesNumbersControl(mode: String) {
+        _adminConfig.value = _adminConfig.value.copy(
+            snakesNumbersOutcomeMode = mode,
+            snakesNumbersPlayerWins = (mode == "PLAYER_WIN")
+        )
+        syncAdminConfigToCloud()
+        logAudit("SNAKES_NUMBERS_CTRL", "Admin", "Mode: $mode")
+    }
+
+    fun setBingoSkillControl(mode: String) {
+        _adminConfig.value = _adminConfig.value.copy(
+            bingoSkillOutcomeMode = mode,
+            bingoSkillPlayerWins = (mode == "PLAYER_WIN")
+        )
+        syncAdminConfigToCloud()
+        logAudit("BINGO_SKILL_CTRL", "Admin", "Mode: $mode")
+    }
+
+    fun setCarromControl(mode: String) {
+        _adminConfig.value = _adminConfig.value.copy(
+            carromOutcomeMode = mode,
+            carromPlayerWins = (mode == "PLAYER_WIN")
+        )
+        syncAdminConfigToCloud()
+        logAudit("CARROM_CTRL", "Admin", "Mode: $mode")
+    }
+
+    fun setFruitDartControl(mode: String) {
+        _adminConfig.value = _adminConfig.value.copy(
+            fruitDartOutcomeMode = mode,
+            fruitDartPlayerWins = (mode == "PLAYER_WIN")
+        )
+        syncAdminConfigToCloud()
+        logAudit("FRUIT_DART_CTRL", "Admin", "Mode: $mode")
+    }
+
+    fun setSpeedChessControl(mode: String) {
+        _adminConfig.value = _adminConfig.value.copy(
+            speedChessOutcomeMode = mode,
+            speedChessPlayerWins = (mode == "PLAYER_WIN")
+        )
+        syncAdminConfigToCloud()
+        logAudit("SPEED_CHESS_CTRL", "Admin", "Mode: $mode")
+    }
+
+    fun setFruitChopControl(mode: String) {
+        _adminConfig.value = _adminConfig.value.copy(
+            fruitChopOutcomeMode = mode,
+            fruitChopPlayerWins = (mode == "PLAYER_WIN")
+        )
+        syncAdminConfigToCloud()
+        logAudit("FRUIT_CHOP_CTRL", "Admin", "Mode: $mode")
+    }
+
+    fun setBlockPuzzleControl(mode: String) {
+        _adminConfig.value = _adminConfig.value.copy(
+            blockPuzzleOutcomeMode = mode,
+            blockPuzzlePlayerWins = (mode == "PLAYER_WIN")
+        )
+        syncAdminConfigToCloud()
+        logAudit("BLOCK_PUZZLE_CTRL", "Admin", "Mode: $mode")
+    }
+
+    fun setSurferSharkControl(mode: String) {
+        _adminConfig.value = _adminConfig.value.copy(
+            surferSharkOutcomeMode = mode,
+            surferSharkPlayerWins = (mode == "PLAYER_WIN")
+        )
+        syncAdminConfigToCloud()
+        logAudit("SURFER_SHARK_CTRL", "Admin", "Mode: $mode")
+    }
+
+    fun setDragonGemsControl(mode: String) {
+        _adminConfig.value = _adminConfig.value.copy(
+            dragonGemsOutcomeMode = mode,
+            dragonGemsPlayerWins = (mode == "PLAYER_WIN")
+        )
+        syncAdminConfigToCloud()
+        logAudit("DRAGON_GEMS_CTRL", "Admin", "Mode: $mode")
+    }
+
+    fun setVortexControl(mode: String) {
+        _adminConfig.value = _adminConfig.value.copy(
+            vortexOutcomeMode = mode,
+            vortexPlayerWins = (mode == "PLAYER_WIN")
+        )
+        syncAdminConfigToCloud()
+        logAudit("VORTEX_CTRL", "Admin", "Mode: $mode")
+    }
+
+    fun setK3Control(mode: String) {
+        _adminConfig.value = _adminConfig.value.copy(
+            k3OutcomeMode = mode,
+            k3PlayerWins = (mode == "PLAYER_WIN")
+        )
+        syncAdminConfigToCloud()
+        logAudit("K3_LOTTERY_CTRL", "Admin", "Mode: $mode")
+    }
+
+    fun set5DControl(mode: String) {
+        _adminConfig.value = _adminConfig.value.copy(
+            fiveDOutcomeMode = mode,
+            fiveDPlayerWins = (mode == "PLAYER_WIN")
+        )
+        syncAdminConfigToCloud()
+        logAudit("FIVE_D_LOTTERY_CTRL", "Admin", "Mode: $mode")
+    }
+
+    fun setTrxWinControl(mode: String) {
+        _adminConfig.value = _adminConfig.value.copy(
+            trxWinOutcomeMode = mode,
+            trxWinPlayerWins = (mode == "PLAYER_WIN")
+        )
+        syncAdminConfigToCloud()
+        logAudit("TRX_WIN_CTRL", "Admin", "Mode: $mode")
+    }
+
+    fun setMotoRacingControl(mode: String) {
+        _adminConfig.value = _adminConfig.value.copy(
+            motoRacingOutcomeMode = mode,
+            motoRacingPlayerWins = (mode == "PLAYER_WIN")
+        )
+        syncAdminConfigToCloud()
+        logAudit("MOTO_RACING_CTRL", "Admin", "Mode: $mode")
+    }
+
+    fun setAllNewGamesOutcomeMode(mode: String) {
+        val wins = mode == "PLAYER_WIN"
+        _adminConfig.value = _adminConfig.value.copy(
+            autoKillPlayer = (mode == "HOUSE_WIN"),
+            hotCricketOutcomeMode = mode, hotCricketPlayerWins = wins,
+            trainXOutcomeMode = mode, trainXPlayerWins = wins,
+            tornadoRouletteOutcomeMode = mode, tornadoRoulettePlayerWins = wins,
+            carXOutcomeMode = mode, carXPlayerWins = wins,
+            bichoOutcomeMode = mode, bichoPlayerWins = wins,
+            rollxSmartOutcomeMode = mode, rollxSmartPlayerWins = wins,
+            tripleChanceOutcomeMode = mode, tripleChancePlayerWins = wins,
+            miniRouletteOutcomeMode = mode, miniRoulettePlayerWins = wins,
+            fishPrawnCrabOutcomeMode = mode, fishPrawnCrabPlayerWins = wins,
+            pokerRouletteOutcomeMode = mode, pokerRoulettePlayerWins = wins,
+            royalRummyOutcomeMode = mode, royalRummyPlayerWins = wins,
+            poolChampsOutcomeMode = mode, poolChampsPlayerWins = wins,
+            snakesNumbersOutcomeMode = mode, snakesNumbersPlayerWins = wins,
+            bingoSkillOutcomeMode = mode, bingoSkillPlayerWins = wins,
+            carromOutcomeMode = mode, carromPlayerWins = wins,
+            fruitDartOutcomeMode = mode, fruitDartPlayerWins = wins,
+            speedChessOutcomeMode = mode, speedChessPlayerWins = wins,
+            fruitChopOutcomeMode = mode, fruitChopPlayerWins = wins,
+            blockPuzzleOutcomeMode = mode, blockPuzzlePlayerWins = wins,
+            surferSharkOutcomeMode = mode, surferSharkPlayerWins = wins,
+            dragonGemsOutcomeMode = mode, dragonGemsPlayerWins = wins,
+            vortexOutcomeMode = mode, vortexPlayerWins = wins,
+            k3OutcomeMode = mode, k3PlayerWins = wins,
+            fiveDOutcomeMode = mode, fiveDPlayerWins = wins,
+            trxWinOutcomeMode = mode, trxWinPlayerWins = wins,
+            motoRacingOutcomeMode = mode, motoRacingPlayerWins = wins
+        )
+        syncAdminConfigToCloud()
+        logAudit("ALL_NEW_GAMES_CTRL", "Admin", "Bulk applied mode $mode across all 26 extended games")
+    }
+
+    fun setAllGamesOutcomeMode(mode: String) {
+        val wins = mode == "PLAYER_WIN"
+        val isHouse = mode == "HOUSE_WIN"
+        val isFair = mode == "FAIR"
+        val patCount = _adminConfig.value.aviatorCrashPatternCount.coerceIn(1, 10)
+        _adminConfig.value = _adminConfig.value.copy(
+            autoKillPlayer = isHouse,
+            // Aviator
+            aviatorOutcomeMode = when (mode) {
+                "PLAYER_WIN" -> "PLAYER_WIN"
+                "HOUSE_WIN" -> "HOUSE_WIN"
+                else -> "AUTO"
+            },
+            aviatorPlayerWins = wins,
+            crashMode = when (mode) {
+                "PLAYER_WIN" -> CrashControlMode.BONUS_BOOST
+                "HOUSE_WIN" -> CrashControlMode.RIGGED_FIXED
+                else -> CrashControlMode.STANDARD_FAIR
+            },
+            fixedNextCrashValue = when (mode) {
+                "PLAYER_WIN" -> 18.0
+                "HOUSE_WIN" -> 1.10
+                else -> 2.10
+            },
+            isAviatorAutoCrashAboveEnabled = isHouse,
+            isThreeCrashOneHighPatternEnabled = isHouse,
+            providerCrashOverrides = if (isFair) emptyMap() else _adminConfig.value.providerCrashOverrides,
+
+            // Color Parity & Big/Small & Spin
+            colorParityOutcomeMode = mode,
+            colorParityPlayerWins = wins,
+            colorPredictionOverride = null,
+            colorPredictionNumberOverride = null,
+
+            bigSmallOutcomeMode = mode,
+            bigSmallPlayerWins = wins,
+            bigSmallOverride = null,
+            bigSmallNumberOverride = null,
+
+            spinOutcomeMode = mode,
+            spinPlayerWins = wins,
+
+            // Teen Patti, Dragon Tiger, Car Racing, Cricket, Ludo
+            teenPattiPlayerWins = wins,
+            teenPattiMode = when (mode) {
+                "PLAYER_WIN" -> TeenPattiRigMode.PLAYER_WIN
+                "HOUSE_WIN" -> TeenPattiRigMode.HOUSE_WIN
+                else -> TeenPattiRigMode.FAIR
+            },
+
+            dragonTigerOutcomeMode = mode,
+            dragonTigerPlayerWins = wins,
+            dragonTigerOverride = null,
+
+            carRacingOutcomeMode = mode,
+            carRacingPlayerWins = wins,
+            carRacingOverride = null,
+
+            cricketOutcomeMode = mode,
+            cricketPlayerWins = wins,
+            cricketBallOverride = null,
+
+            ludoPlayerWins = wins,
+            ludoRigMode = when (mode) {
+                "PLAYER_WIN" -> LudoRigMode.PLAYER_WIN
+                "HOUSE_WIN" -> LudoRigMode.BOT_WIN
+                else -> LudoRigMode.FAIR
+            },
+            ludoDiceOverride = null,
+
+            // Core 9 + Live Casino
+            fruitsPlayerWins = wins,
+            fruitsOutcomeMode = when (mode) {
+                "PLAYER_WIN" -> "JACKPOT_777"
+                "HOUSE_WIN" -> "FORCE_LOSS"
+                else -> "FAIR"
+            },
+
+            eaglePlayerWins = wins,
+            eagleRigMode = when (mode) {
+                "PLAYER_WIN" -> "HIGH_FLY"
+                "HOUSE_WIN" -> "EARLY_CRASH"
+                else -> "FAIR"
+            },
+            eagleCrashTarget = when (mode) {
+                "PLAYER_WIN" -> 15.0
+                "HOUSE_WIN" -> 1.10
+                else -> 0.0
+            },
+
+            chickenRoadOutcomeMode = mode,
+            chickenRoadPlayerWins = wins,
+            chickenSafeLanes = when (mode) {
+                "PLAYER_WIN" -> 5
+                "HOUSE_WIN" -> 1
+                else -> 3
+            },
+
+            minesPlayerWins = wins,
+            minesRigMode = when (mode) {
+                "PLAYER_WIN" -> "ALWAYS_WIN"
+                "HOUSE_WIN" -> "EARLY_BOMB"
+                else -> "FAIR"
+            },
+
+            balloonOutcomeMode = mode,
+            balloonPlayerWins = wins,
+            balloonPopTarget = when (mode) {
+                "PLAYER_WIN" -> 12.0
+                "HOUSE_WIN" -> 1.10
+                else -> 2.50
+            },
+
+            fortuneCatchOutcomeMode = mode,
+            fortuneCatchPlayerWins = wins,
+            fortuneCatchMultiplier = when (mode) {
+                "PLAYER_WIN" -> 10.0
+                "HOUSE_WIN" -> 0.0
+                else -> 2.0
+            },
+
+            rollxSpinOutcomeMode = mode,
+            rollxSpinPlayerWins = wins,
+            rollxSpinWinningSector = when (mode) {
+                "PLAYER_WIN" -> 6
+                "HOUSE_WIN" -> 7
+                else -> 3
+            },
+
+            multiHot5PlayerWins = wins,
+            multiHot5Mode = when (mode) {
+                "PLAYER_WIN" -> "WIN_ALL_5"
+                "HOUSE_WIN" -> "FORCE_LOSS"
+                else -> "FAIR"
+            },
+
+            mineIslandOutcomeMode = mode,
+            mineIslandPlayerWins = wins,
+            mineIslandSafeIslands = when (mode) {
+                "PLAYER_WIN" -> 10
+                "HOUSE_WIN" -> 1
+                else -> 5
+            },
+
+            liveCasinoOutcomeMode = mode,
+            liveCasinoPlayerWins = wins,
+            casinoTableOutcomes = if (isFair) emptyMap() else _adminConfig.value.casinoTableOutcomes,
+
+            // Extended 26 Games
+            hotCricketOutcomeMode = mode, hotCricketPlayerWins = wins,
+            trainXOutcomeMode = mode, trainXPlayerWins = wins,
+            tornadoRouletteOutcomeMode = mode, tornadoRoulettePlayerWins = wins,
+            carXOutcomeMode = mode, carXPlayerWins = wins,
+            bichoOutcomeMode = mode, bichoPlayerWins = wins,
+            rollxSmartOutcomeMode = mode, rollxSmartPlayerWins = wins,
+            tripleChanceOutcomeMode = mode, tripleChancePlayerWins = wins,
+            miniRouletteOutcomeMode = mode, miniRoulettePlayerWins = wins,
+            fishPrawnCrabOutcomeMode = mode, fishPrawnCrabPlayerWins = wins,
+            pokerRouletteOutcomeMode = mode, pokerRoulettePlayerWins = wins,
+            royalRummyOutcomeMode = mode, royalRummyPlayerWins = wins,
+            poolChampsOutcomeMode = mode, poolChampsPlayerWins = wins,
+            snakesNumbersOutcomeMode = mode, snakesNumbersPlayerWins = wins,
+            bingoSkillOutcomeMode = mode, bingoSkillPlayerWins = wins,
+            carromOutcomeMode = mode, carromPlayerWins = wins,
+            fruitDartOutcomeMode = mode, fruitDartPlayerWins = wins,
+            speedChessOutcomeMode = mode, speedChessPlayerWins = wins,
+            fruitChopOutcomeMode = mode, fruitChopPlayerWins = wins,
+            blockPuzzleOutcomeMode = mode, blockPuzzlePlayerWins = wins,
+            surferSharkOutcomeMode = mode, surferSharkPlayerWins = wins,
+            dragonGemsOutcomeMode = mode, dragonGemsPlayerWins = wins,
+            vortexOutcomeMode = mode, vortexPlayerWins = wins,
+            k3OutcomeMode = mode, k3PlayerWins = wins,
+            fiveDOutcomeMode = mode, fiveDPlayerWins = wins,
+            trxWinOutcomeMode = mode, trxWinPlayerWins = wins,
+            motoRacingOutcomeMode = mode, motoRacingPlayerWins = wins
+        )
+
+        if (isHouse) {
+            forceCrashTriggered = true
+            currentTargetCrashMultiplier = 1.10
+        } else if (wins) {
+            forceCrashTriggered = false
+            currentTargetCrashMultiplier = 18.0
+            aviator3Crash1HighCounter = patCount
+            _aviator3Crash1HighStep.value = patCount + 1
+        } else {
+            forceCrashTriggered = false
+            currentTargetCrashMultiplier = 2.10
+        }
+
+        syncAdminConfigToCloud()
+        logAudit("ALL_46_GAMES_CTRL", "Admin", "Bulk applied mode $mode across all 46 games")
+    }
+
+    fun setLudoDiceOverride(dice: Int?) {
+        _adminConfig.value = _adminConfig.value.copy(ludoDiceOverride = dice)
+        writeAdminConfigFields(hashMapOf("ludoDiceOverride" to (dice ?: 0)))
+        logAudit("LUDO_DICE", "Admin", "Forced next dice: ${dice ?: "Auto RNG"}")
+    }
+
+    fun setAviatorAutoCrashAbove(
+        enabled: Boolean,
+        amount: Double = _adminConfig.value.aviatorAutoCrashAboveAmount,
+        targetMultiplier: Double = _adminConfig.value.aviatorAutoCrashTargetValue
+    ) {
+        _adminConfig.value = _adminConfig.value.copy(
+            isAviatorAutoCrashAboveEnabled = enabled,
+            aviatorAutoCrashAboveAmount = amount,
+            aviatorAutoCrashTargetValue = targetMultiplier,
+            aviatorOutcomeMode = if (enabled) "AUTO" else _adminConfig.value.aviatorOutcomeMode,
+            autoKillPlayer = if (enabled) false else _adminConfig.value.autoKillPlayer
+        )
+        syncAdminConfigToCloud()
+        logAudit("AVIATOR_AUTO_CRASH", "Admin", "Auto-crash above ₹${amount.toInt()} at ${targetMultiplier}x: $enabled")
+    }
+
+    fun setThreeCrashOneHighPattern(enabled: Boolean) {
+        _adminConfig.value = _adminConfig.value.copy(
+            isThreeCrashOneHighPatternEnabled = enabled,
+            aviatorOutcomeMode = if (enabled) "AUTO" else _adminConfig.value.aviatorOutcomeMode,
+            autoKillPlayer = if (enabled) false else _adminConfig.value.autoKillPlayer
+        )
+        syncAdminConfigToCloud()
+        logAudit("AVIATOR_3CRASH_1HIGH", "Admin", "Crash Pattern (${_adminConfig.value.aviatorCrashPatternCount} Crash : 1 High) set to $enabled")
+    }
+
+    fun setAviatorCrashPatternCount(count: Int) {
+        val clamped = count.coerceIn(1, 10)
+        aviator3Crash1HighCounter = 0
+        _aviator3Crash1HighStep.value = 1
+        _adminConfig.value = _adminConfig.value.copy(
+            aviatorCrashPatternCount = clamped,
+            isThreeCrashOneHighPatternEnabled = true
+        )
+        syncAdminConfigToCloud()
+        logAudit("AVIATOR_PATTERN_COUNT", "Admin", "Aviator crash chances set to $clamped Crash : 1 High")
+    }
+
+    fun triggerNextAviatorHighFlight() {
+        val patCount = _adminConfig.value.aviatorCrashPatternCount.coerceIn(1, 10)
+        aviator3Crash1HighCounter = patCount // Next call to (counter + 1) % (patCount + 1) will be 0 -> HIGH RUN!
+        _aviator3Crash1HighStep.value = patCount + 1
+        writeAdminConfigFields(
+            hashMapOf("forceNextFlightHighTimestamp" to System.currentTimeMillis())
+        )
+        logAudit("AVIATOR_HIGH_TRIGGER", "Admin", "Next round forced to MEGA HIGH RUN (4x-18x)!")
+    }
+
+    fun joinLudoMatch(entryFee: Double, tableName: String): Result<Boolean> {
+        val user = _currentUser.value ?: return Result.failure(Exception("Please login to play"))
+        if (user.wallet.totalBalance < entryFee) {
+            return Result.failure(Exception("Insufficient balance! Please deposit ₹${entryFee.toInt()} to play."))
+        }
+        deductBetAmount(entryFee, "Ludo 1v1 Entry - $tableName")
+        return Result.success(true)
+    }
+
+    fun winLudoMatch(entryFee: Double, prize: Double, opponentName: String) {
+        val user = _currentUser.value ?: return
+        val updatedWallet = user.wallet.copy(
+            winningsBalance = user.wallet.winningsBalance + prize
+        )
+        val updatedUser = user.copy(
+            wallet = updatedWallet,
+            totalWonAmount = user.totalWonAmount + prize,
+            winStreak = user.winStreak + 1,
+            totalGamesPlayed = user.totalGamesPlayed + 1
+        )
+        _currentUser.value = updatedUser
+        updateUserInList(updatedUser)
+        syncUserToCloud(updatedUser)
+
+        addTransaction(
+            TransactionRecord(
+                id = "LUDO-WIN-${Random.nextInt(10000, 99999)}",
+                userName = user.name,
+                userMobile = user.mobileNumber,
+                type = TransactionType.GAME_WIN,
+                amount = prize,
+                status = TransactionStatus.APPROVED,
+                paymentMethod = "Ludo Victory vs $opponentName",
+                remarks = "Entry ₹$entryFee • Won Prize ₹$prize"
+            )
+        )
+        playGameSound()
+    }
+
+    fun loseLudoMatch(entryFee: Double, opponentName: String) {
+        val user = _currentUser.value ?: return
+        val updatedUser = user.copy(
+            totalGamesPlayed = user.totalGamesPlayed + 1,
+            winStreak = 0
+        )
+        _currentUser.value = updatedUser
+        updateUserInList(updatedUser)
+        syncUserToCloud(updatedUser)
+    }
+
+    fun updateDepositLimits(min: Double, max: Double) {
+        updateDepositAndWithdrawalLimits(min, max, _adminConfig.value.minWithdrawalAmount)
+    }
+
+    fun updateDepositAndWithdrawalLimits(minDeposit: Double, maxDeposit: Double, minWithdrawal: Double) {
+        val safeMinDep = minDeposit.coerceAtLeast(10.0)
+        val safeMaxDep = maxDeposit.coerceAtLeast(safeMinDep)
+        val safeMinWith = minWithdrawal.coerceAtLeast(10.0)
+
+        prefs.edit()
+            .putFloat("min_deposit", safeMinDep.toFloat())
+            .putFloat("max_deposit", safeMaxDep.toFloat())
+            .putFloat("min_withdrawal", safeMinWith.toFloat())
+            .apply()
+
+        _adminConfig.value = _adminConfig.value.copy(
+            minDepositAmount = safeMinDep,
+            maxDepositAmount = safeMaxDep,
+            minWithdrawalAmount = safeMinWith
+        )
+        writeAdminConfigFields(
+            hashMapOf(
+                "minDepositAmount" to safeMinDep,
+                "maxDepositAmount" to safeMaxDep,
+                "minWithdrawalAmount" to safeMinWith
+            )
+        )
+        logAudit("LIMITS_UPDATE", "Admin", "Min Dep: ₹$safeMinDep, Max Dep: ₹$safeMaxDep, Min Win: ₹$safeMinWith")
+    }
+
+    private fun serializeHomeBanners(list: List<HomeBannerConfig>): String {
+        val arr = JSONArray()
+        list.take(6).forEachIndexed { idx, b ->
+            arr.put(
+                JSONObject().apply {
+                    put("slot", idx + 1)
+                    put("title", b.title)
+                    put("subtitle", b.subtitle)
+                    put("badge", b.badge)
+                    put("theme", b.theme)
+                    put("customImageUrl", b.customImageUrl)
+                    put("targetRoute", b.targetRoute)
+                    put("actionText", b.actionText)
+                    put("isEnabled", b.isEnabled)
+                }
+            )
+        }
+        return arr.toString()
+    }
+
+    private fun deserializeHomeBanners(
+        rawJson: String?,
+        fallbackSlot1: HomeBannerConfig
+    ): List<HomeBannerConfig> {
+        val defaults = defaultHomeBanners().toMutableList()
+        defaults[0] = fallbackSlot1.copy(slot = 1)
+        if (rawJson.isNullOrBlank()) return defaults
+        return try {
+            val arr = JSONArray(rawJson)
+            for (i in 0 until minOf(arr.length(), 6)) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val d = defaults[i]
+                defaults[i] = HomeBannerConfig(
+                    slot = i + 1,
+                    title = obj.optString("title", d.title).ifBlank { d.title },
+                    subtitle = obj.optString("subtitle", d.subtitle),
+                    badge = obj.optString("badge", d.badge),
+                    theme = obj.optString("theme", d.theme).ifBlank { d.theme },
+                    customImageUrl = obj.optString("customImageUrl", d.customImageUrl),
+                    targetRoute = obj.optString("targetRoute", d.targetRoute).ifBlank { d.targetRoute },
+                    actionText = obj.optString("actionText", d.actionText).ifBlank { d.actionText },
+                    isEnabled = obj.optBoolean("isEnabled", true)
+                )
+            }
+            defaults
+        } catch (_: Exception) {
+            defaults
+        }
+    }
+
+    private fun parseHomeBannersFromCloud(
+        rawList: List<*>?,
+        fallbackSlot1: HomeBannerConfig,
+        current: List<HomeBannerConfig>
+    ): List<HomeBannerConfig> {
+        val base = if (current.size == 6) current.toMutableList() else defaultHomeBanners().toMutableList()
+        if (rawList.isNullOrEmpty()) {
+            base[0] = base[0].copy(
+                title = fallbackSlot1.title,
+                subtitle = fallbackSlot1.subtitle,
+                badge = fallbackSlot1.badge,
+                theme = fallbackSlot1.theme,
+                customImageUrl = fallbackSlot1.customImageUrl
+            )
+            return base
+        }
+        for (i in 0 until minOf(rawList.size, 6)) {
+            val m = rawList[i] as? Map<*, *> ?: continue
+            val d = base[i]
+            base[i] = HomeBannerConfig(
+                slot = i + 1,
+                title = (m["title"] as? String)?.ifBlank { d.title } ?: d.title,
+                subtitle = (m["subtitle"] as? String) ?: d.subtitle,
+                badge = (m["badge"] as? String) ?: d.badge,
+                theme = (m["theme"] as? String)?.ifBlank { d.theme } ?: d.theme,
+                customImageUrl = (m["customImageUrl"] as? String) ?: d.customImageUrl,
+                targetRoute = (m["targetRoute"] as? String)?.ifBlank { d.targetRoute } ?: d.targetRoute,
+                actionText = (m["actionText"] as? String)?.ifBlank { d.actionText } ?: d.actionText,
+                isEnabled = (m["isEnabled"] as? Boolean) ?: true
+            )
+        }
+        return base
+    }
+
+    private fun homeBannersToCloudList(list: List<HomeBannerConfig>): List<Map<String, Any>> {
+        val padded = (0 until 6).map { idx ->
+            list.getOrNull(idx)?.copy(slot = idx + 1) ?: defaultHomeBanners()[idx]
+        }
+        return padded.map { b ->
+            hashMapOf<String, Any>(
+                "slot" to b.slot,
+                "title" to b.title,
+                "subtitle" to b.subtitle,
+                "badge" to b.badge,
+                "theme" to b.theme,
+                "customImageUrl" to b.customImageUrl,
+                "targetRoute" to b.targetRoute,
+                "actionText" to b.actionText,
+                "isEnabled" to b.isEnabled
+            )
+        }
+    }
+
+    fun updateAllHomeBanners(
+        banners: List<HomeBannerConfig>,
+        onResult: (Boolean, String) -> Unit = { _, _ -> }
+    ) {
+        val normalized = (0 until 6).map { idx ->
+            val src = banners.getOrNull(idx) ?: defaultHomeBanners()[idx]
+            if (src.customImageUrl.length > 180_000) {
+                onResult(false, "Banner #${idx + 1} फोटो बड़ी है, कृपया छोटी या गैलरी से दोबारा चुनें।")
+                return
+            }
+            src.copy(slot = idx + 1)
+        }
+        val b1 = normalized[0]
+        prefs.edit()
+            .putString("banner_title", b1.title)
+            .putString("banner_subtitle", b1.subtitle)
+            .putString("banner_badge", b1.badge)
+            .putString("banner_theme", b1.theme)
+            .putString("banner_custom_img", b1.customImageUrl)
+            .putString("home_banners_json", serializeHomeBanners(normalized))
+            .apply()
+
+        _adminConfig.value = _adminConfig.value.copy(
+            bannerTitle = b1.title,
+            bannerSubtitle = b1.subtitle,
+            bannerBadge = b1.badge,
+            bannerTheme = b1.theme,
+            bannerCustomImageUrl = b1.customImageUrl,
+            homeBanners = normalized
+        )
+        val fs = firestore
+        if (fs == null) {
+            onResult(true, "सभी 6 बैनर लोकल में सेव हुए (Cloud ऑफ़लाइन)")
+            logAudit("ALL_BANNERS_UPDATE", "Admin", "Updated all 6 banners locally")
+            return
+        }
+        fs.collection("system").document("adminConfig").set(
+            hashMapOf(
+                "bannerTitle" to b1.title,
+                "bannerSubtitle" to b1.subtitle,
+                "bannerBadge" to b1.badge,
+                "bannerTheme" to b1.theme,
+                "bannerCustomImageUrl" to b1.customImageUrl,
+                "homeBanners" to homeBannersToCloudList(normalized),
+                "bannerUpdatedAt" to System.currentTimeMillis()
+            ), SetOptions.merge()
+        ).addOnSuccessListener {
+            _isCloudConnected.value = true
+            onResult(true, "✅ सभी 6 बैनर व फोटो क्लाउड पर लाइव अपडेट हो गए!")
+        }.addOnFailureListener { e ->
+            onResult(false, "❌ क्लाउड अपडेट विफल: ${e.localizedMessage ?: "Network/Size error"}")
+        }
+        logAudit("ALL_BANNERS_UPDATE", "Admin", "Updated all 6 Home Banners")
+    }
+
+    fun updateHomeBannerSlot(
+        slotIndex: Int,
+        banner: HomeBannerConfig,
+        onResult: (Boolean, String) -> Unit = { _, _ -> }
+    ) {
+        val current = _adminConfig.value.homeBanners.let {
+            if (it.size == 6) it.toMutableList() else defaultHomeBanners().toMutableList()
+        }
+        val safeIdx = slotIndex.coerceIn(0, 5)
+        current[safeIdx] = banner.copy(slot = safeIdx + 1)
+        updateAllHomeBanners(current) { ok, msg ->
+            if (ok) {
+                onResult(true, "✅ Banner #${safeIdx + 1} क्लाउड पर लाइव अपडेट हो गया!")
+            } else {
+                onResult(false, msg)
+            }
+        }
+    }
+
+    fun updateHomeBanner(
+        title: String,
+        subtitle: String,
+        badge: String,
+        theme: String,
+        customImageUrl: String,
+        onResult: (Boolean, String) -> Unit = { _, _ -> }
+    ) {
+        val current = _adminConfig.value.homeBanners.let {
+            if (it.size == 6) it.toMutableList() else defaultHomeBanners().toMutableList()
+        }
+        current[0] = current[0].copy(
+            slot = 1,
+            title = title,
+            subtitle = subtitle,
+            badge = badge,
+            theme = theme,
+            customImageUrl = customImageUrl
+        )
+        updateAllHomeBanners(current, onResult)
+    }
+
+    fun adminUpdateUserReferrals(userIdOrMobile: String, newReferralCount: Int, customEarnings: Double? = null) {
+        val user = _allUsers.value.find { it.mobileNumber == userIdOrMobile || it.id == userIdOrMobile } ?: return
+        val bonusPerRefer = _adminConfig.value.defaultReferralBonus
+        val earnings = customEarnings ?: (newReferralCount * bonusPerRefer)
+        val updated = user.copy(
+            totalReferrals = newReferralCount.coerceAtLeast(0),
+            referralEarnings = earnings.coerceAtLeast(0.0)
+        )
+        updateUserInList(updated)
+        if (_currentUser.value?.mobileNumber == user.mobileNumber) {
+            _currentUser.value = updated
+        }
+        syncUserToCloud(updated, isAdminAction = true)
+        logAudit("REFERRAL_COUNT_UPDATE", "Admin", "User: ${user.name} (${user.mobileNumber}), Refer Count: $newReferralCount, Earnings: ₹$earnings")
+    }
+
+    fun setTeenPattiMode(mode: TeenPattiRigMode) {
+        _adminConfig.value = _adminConfig.value.copy(
+            teenPattiMode = mode,
+            teenPattiPlayerWins = (mode == TeenPattiRigMode.PLAYER_WIN)
+        )
+        writeAdminConfigFields(
+            hashMapOf(
+                "teenPattiMode" to mode.name,
+                "teenPattiPlayerWins" to (mode == TeenPattiRigMode.PLAYER_WIN)
+            )
+        )
+        logAudit("TEEN_PATTI_RIG", "Admin", "Mode: ${mode.name}")
+    }
+
+    fun setDragonTigerOverride(choice: DragonTigerChoice?) {
+        val nextMode = if (choice == null) "FAIR" else _adminConfig.value.dragonTigerOutcomeMode
+        _adminConfig.value = _adminConfig.value.copy(
+            dragonTigerOverride = choice,
+            dragonTigerOutcomeMode = nextMode
+        )
+        writeAdminConfigFields(
+            hashMapOf(
+                "dragonTigerOverride" to (choice?.name ?: ""),
+                "dragonTigerOutcomeMode" to nextMode
+            )
+        )
+        logAudit("DRAGON_TIGER_RIG", "Admin", "Override: ${choice?.name ?: "FAIR"}")
+    }
+
+    fun setCarRacingOverride(brand: CarBrand?) {
+        val nextMode = if (brand == null) "FAIR" else _adminConfig.value.carRacingOutcomeMode
+        _adminConfig.value = _adminConfig.value.copy(
+            carRacingOverride = brand,
+            carRacingOutcomeMode = nextMode
+        )
+        writeAdminConfigFields(
+            hashMapOf(
+                "carRacingOverride" to (brand?.name ?: ""),
+                "carRacingOutcomeMode" to nextMode
+            )
+        )
+        logAudit("CAR_RACING_RIG", "Admin", "Winner: ${brand?.brandName ?: "FAIR"}")
+    }
+
+    fun setCricketBallOverride(outcome: CricketBallOutcome?) {
+        val nextMode = if (outcome == null) "FAIR" else _adminConfig.value.cricketOutcomeMode
+        _adminConfig.value = _adminConfig.value.copy(
+            cricketBallOverride = outcome,
+            cricketOutcomeMode = nextMode
+        )
+        writeAdminConfigFields(
+            hashMapOf(
+                "cricketBallOverride" to (outcome?.name ?: ""),
+                "cricketOutcomeMode" to nextMode
+            )
+        )
+        logAudit("CRICKET_RIG", "Admin", "Ball: ${outcome?.label ?: "FAIR"}")
+    }
+
+    fun getAvailableUpiIds(cfg: AdminConfig = _adminConfig.value): List<String> {
+        return listOf(cfg.merchantUpiId, cfg.merchantUpiId2, cfg.merchantUpiId3)
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+    }
+
+    fun getNextRotatingUpiId(advance: Boolean = true): Pair<String, Int> {
+        val cfg = _adminConfig.value
+        val active = getAvailableUpiIds(cfg)
+        if (active.isEmpty()) return "BHARATPE.9I0L0L0S6B386335@unitype" to 1
+        if (!cfg.isAutoRotateUpiEnabled || active.size == 1) {
+            return active.first() to 1
+        }
+        val prevIdx = prefs.getInt("deposit_upi_rotate_idx", -1)
+        val nextIdx = if (advance) (prevIdx + 1) % active.size else prevIdx.coerceIn(0, active.lastIndex)
+        if (advance) {
+            prefs.edit().putInt("deposit_upi_rotate_idx", nextIdx).apply()
+        }
+        return active[nextIdx] to (nextIdx + 1)
+    }
+
+    fun updateThreeMerchantUpiIds(
+        upi1: String,
+        upi2: String,
+        upi3: String,
+        autoRotate: Boolean,
+        onResult: (Boolean, String) -> Unit = { _, _ -> }
+    ) {
+        val c1 = upi1.trim()
+        val c2 = upi2.trim()
+        val c3 = upi3.trim()
+        val primary = c1.ifBlank { c2.ifBlank { c3 } }
+        if (primary.isBlank()) {
+            onResult(false, "कम से कम 1 वैध UPI ID डालें!")
+            return
+        }
+        prefs.edit()
+            .putString("merchant_upi", primary)
+            .putString("merchant_upi_2", c2)
+            .putString("merchant_upi_3", c3)
+            .putBoolean("auto_rotate_upi_enabled", autoRotate)
+            .apply()
+        _adminConfig.value = _adminConfig.value.copy(
+            merchantUpiId = primary,
+            merchantUpiId2 = c2,
+            merchantUpiId3 = c3,
+            isAutoRotateUpiEnabled = autoRotate
+        )
+        val activeCount = getAvailableUpiIds(_adminConfig.value).size
+        if (firestore == null) {
+            onResult(true, "✅ $activeCount UPI IDs लोकल में सेव हुए (Auto-Rotate: ${if (autoRotate) "ON" else "OFF"})")
+            return
+        }
+        writeAdminConfigFields(
+            hashMapOf(
+                "merchantUpiId" to primary,
+                "merchantUpiId2" to c2,
+                "merchantUpiId3" to c3,
+                "isAutoRotateUpiEnabled" to autoRotate
+            )
+        ) { ok, err ->
+            if (ok) {
+                onResult(true, "✅ $activeCount UPI Gateways लाइव अपडेट हो गए (Auto-Rotate: ${if (autoRotate) "ON 🔄" else "OFF"})")
+            } else {
+                onResult(false, "❌ Cloud save error: ${err ?: "Network error"}")
+            }
+        }
+        logAudit("UPI_3_GATEWAY_UPDATE", "Admin", "Active UPIs: $activeCount, AutoRotate: $autoRotate, Primary: $primary")
+    }
+
+    fun updateMerchantUpiId(newUpi: String) {
+        val cleanUpi = newUpi.trim()
+        if (cleanUpi.isNotBlank()) {
+            prefs.edit().putString("merchant_upi", cleanUpi).apply()
+            _adminConfig.value = _adminConfig.value.copy(merchantUpiId = cleanUpi)
+            writeAdminConfigFields(hashMapOf("merchantUpiId" to cleanUpi))
+            logAudit("UPI_CHANGE", "Admin", "Updated deposit UPI to $cleanUpi")
+        }
+    }
+
+    // =========================================================================
+    // GMAIL DEPOSIT & WITHDRAWAL ALERTS SYSTEM
+    // =========================================================================
+
+    fun isAutoOpenGmailAppEnabled(): Boolean = prefs.getBoolean("auto_open_gmail_app", false)
+
+    fun setAutoOpenGmailAppEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("auto_open_gmail_app", enabled).apply()
+    }
+
+    fun isSilentAutoGmailConfigured(): Boolean {
+        val cfg = _adminConfig.value
+        val hasProxy = cfg.otpBackendProxyUrl.trim().startsWith("http")
+        val hasWebhook = cfg.gmailWebhookUrl.trim().startsWith("http")
+        return hasProxy || hasWebhook
+    }
+
+    fun updateOtpBackendProxyUrl(
+        proxyUrl: String,
+        onResult: (Boolean, String) -> Unit = { _, _ -> }
+    ) {
+        val cleanUrl = proxyUrl.trim().trimEnd('/')
+        if (cleanUrl.isNotBlank() && !cleanUrl.startsWith("http://") && !cleanUrl.startsWith("https://")) {
+            onResult(false, "Backend URL https:// ya http:// se shuru hona chahiye")
+            return
+        }
+        prefs.edit().putString("otp_backend_proxy_url", cleanUrl).apply()
+        _adminConfig.value = _adminConfig.value.copy(otpBackendProxyUrl = cleanUrl)
+
+        val fs = firestore
+        if (fs == null) {
+            onResult(true, "✅ Secure OTP Backend URL locally saved!")
+            return
+        }
+        fs.collection("system").document("adminConfig").set(
+            hashMapOf("otpBackendProxyUrl" to cleanUrl),
+            SetOptions.merge()
+        ).addOnSuccessListener {
+            onResult(
+                true,
+                if (cleanUrl.isBlank()) "✅ Backend Proxy URL cleared"
+                else "✅ Secure OTP Backend URL saved & synced to cloud!"
+            )
+        }.addOnFailureListener { e ->
+            onResult(false, "Saved locally, cloud sync error: ${e.localizedMessage}")
+        }
+        logAudit("OTP_BACKEND_PROXY_UPDATE", "Admin", "Proxy=${cleanUrl.ifBlank { "Cleared" }}")
+    }
+
+    fun updateUserEmailPreferences(email: String, alertsEnabled: Boolean): Result<User> {
+        val user = _currentUser.value ?: return Result.failure(Exception("Please login first"))
+        val cleanEmail = email.trim()
+        if (cleanEmail.isNotBlank() && !GmailAlertSender.isValidEmail(cleanEmail)) {
+            return Result.failure(Exception("Kripya sahi Gmail ID dalein (e.g. name@gmail.com)"))
+        }
+        val updated = user.copy(email = cleanEmail, emailAlertsEnabled = alertsEnabled)
+        _currentUser.value = updated
+        updateUserInList(updated)
+        saveUserLocal(updated)
+        syncUserToCloud(updated)
+        logAudit("GMAIL_PREF_UPDATE", user.mobileNumber, "Gmail: ${cleanEmail.ifBlank { "Cleared" }}, Alerts: $alertsEnabled")
+        return Result.success(updated)
+    }
+
+    fun updateGmailAlertSettings(
+        isEnabled: Boolean,
+        adminGmail: String,
+        sendToPlayer: Boolean,
+        sendToAdmin: Boolean,
+        webhookUrl: String,
+        isGmailOtpEnabled: Boolean = _adminConfig.value.isGmailOtpEnabled,
+        requireGmailOtpOnLogin: Boolean = _adminConfig.value.requireGmailOtpOnLogin,
+        onResult: (Boolean, String) -> Unit = { _, _ -> }
+    ) {
+        val cleanAdmin = adminGmail.trim()
+        val cleanWebhook = webhookUrl.trim()
+
+        if (cleanAdmin.isNotBlank() && !GmailAlertSender.isValidEmail(cleanAdmin)) {
+            onResult(false, "Admin Gmail ID sahi format me dalein (e.g. name@gmail.com)")
+            return
+        }
+
+        prefs.edit()
+            .putBoolean("gmail_alert_enabled", isEnabled)
+            .putBoolean("gmail_otp_enabled", isGmailOtpEnabled)
+            .putBoolean("gmail_otp_req_login", requireGmailOtpOnLogin)
+            .putString("admin_alert_gmail", cleanAdmin)
+            .putBoolean("gmail_send_player", sendToPlayer)
+            .putBoolean("gmail_send_admin", sendToAdmin)
+            .putString("gmail_webhook_url", cleanWebhook)
+            .apply()
+
+        _adminConfig.value = _adminConfig.value.copy(
+            isGmailAlertEnabled = isEnabled,
+            isGmailOtpEnabled = isGmailOtpEnabled,
+            requireGmailOtpOnLogin = requireGmailOtpOnLogin,
+            adminAlertGmail = cleanAdmin,
+            sendGmailToPlayer = sendToPlayer,
+            sendGmailToAdmin = sendToAdmin,
+            gmailWebhookUrl = cleanWebhook
+        )
+
+        val fs = firestore
+        if (fs == null) {
+            onResult(true, "✅ Gmail Alert & OTP Settings locally saved!")
+            return
+        }
+
+        fs.collection("system").document("adminConfig").set(
+            hashMapOf(
+                "isGmailAlertEnabled" to isEnabled,
+                "isGmailOtpEnabled" to isGmailOtpEnabled,
+                "requireGmailOtpOnLogin" to requireGmailOtpOnLogin,
+                "adminAlertGmail" to cleanAdmin,
+                "sendGmailToPlayer" to sendToPlayer,
+                "sendGmailToAdmin" to sendToAdmin,
+                "gmailWebhookUrl" to cleanWebhook
+            ),
+            SetOptions.merge()
+        ).addOnSuccessListener {
+            onResult(true, "✅ Gmail Alert & OTP Settings saved & synced to cloud!")
+        }.addOnFailureListener { e ->
+            onResult(false, "Saved locally, cloud sync error: ${e.localizedMessage}")
+        }
+        logAudit("GMAIL_ADMIN_CONFIG", "Admin", "Enabled=$isEnabled, OtpEnabled=$isGmailOtpEnabled, AdminGmail=$cleanAdmin")
+    }
+
+    fun buildGmailPayloadForTransaction(txn: TransactionRecord, user: User? = null): Triple<List<String>, String, String> {
+        val cfg = _adminConfig.value
+        val resolvedUser = user
+            ?: _allUsers.value.find { it.mobileNumber == txn.userMobile }
+            ?: _currentUser.value?.takeIf { it.mobileNumber == txn.userMobile }
+
+        val recipients = buildList {
+            if (cfg.sendGmailToAdmin && GmailAlertSender.isValidEmail(cfg.adminAlertGmail)) {
+                add(cfg.adminAlertGmail.trim())
+            }
+            if (cfg.sendGmailToPlayer && resolvedUser?.emailAlertsEnabled == true && GmailAlertSender.isValidEmail(resolvedUser.email)) {
+                add(resolvedUser.email.trim())
+            }
+        }.distinct()
+
+        val statusLabel = when (txn.status) {
+            TransactionStatus.APPROVED -> "APPROVED ✅"
+            TransactionStatus.REJECTED -> "REJECTED ❌"
+            TransactionStatus.PENDING -> "PENDING ⏳"
+        }
+        val subject = GmailAlertSender.formatTransactionSubject(txn.type.name, statusLabel, txn.amount, txn.id)
+        val details = if (txn.type == TransactionType.WITHDRAWAL) {
+            listOfNotNull(
+                txn.upiId.takeIf { it.isNotBlank() }?.let { "UPI: $it" },
+                txn.bankAccountNumber.takeIf { it.isNotBlank() }?.let { "A/C: $it (${txn.bankIfsc})" }
+            ).joinToString(" | ").ifBlank { txn.paymentMethod }
+        } else {
+            txn.utrNumber.ifBlank { txn.remarks }
+        }
+
+        val body = GmailAlertSender.formatTransactionBody(
+            txnId = txn.id,
+            type = txn.type.name,
+            statusLabel = statusLabel,
+            playerName = txn.userName,
+            playerId = resolvedUser?.id ?: "",
+            playerMobile = txn.userMobile,
+            playerGmail = resolvedUser?.email ?: "",
+            amount = txn.amount,
+            paymentMethod = txn.paymentMethod,
+            utrOrDetails = details,
+            timestamp = txn.timestamp
+        )
+        return Triple(recipients, subject, body)
+    }
+
+    private fun saveEmailAlertLog(logEntry: EmailAlertLog) {
+        val current = _emailAlertLogs.value.filter { it.id != logEntry.id }
+        _emailAlertLogs.value = (listOf(logEntry) + current).sortedByDescending { it.timestamp }.take(40)
+        firestore?.collection("email_alerts")?.document(logEntry.id)?.set(
+            hashMapOf(
+                "txnId" to logEntry.txnId,
+                "type" to logEntry.type,
+                "amount" to logEntry.amount,
+                "playerName" to logEntry.playerName,
+                "playerMobile" to logEntry.playerMobile,
+                "recipients" to logEntry.recipients,
+                "subject" to logEntry.subject,
+                "body" to logEntry.body,
+                "deliveryStatus" to logEntry.deliveryStatus,
+                "detailMessage" to logEntry.detailMessage,
+                "timestamp" to logEntry.timestamp
+            ),
+            SetOptions.merge()
+        )
+    }
+
+    private fun dispatchTransactionGmailAlert(txn: TransactionRecord, user: User?, stage: String) {
+        val cfg = _adminConfig.value
+        if (!cfg.isGmailAlertEnabled) return
+
+        val (recipients, subject, body) = buildGmailPayloadForTransaction(txn, user)
+        if (recipients.isEmpty()) return
+
+        val alertId = "MAIL-${txn.id}-${stage}-${System.currentTimeMillis() % 10000}"
+        val initialStatus = if (isSilentAutoGmailConfigured()) "SENDING" else "GMAIL_APP_READY"
+        val initialEntry = EmailAlertLog(
+            id = alertId,
+            txnId = txn.id,
+            type = "${txn.type.name}_$stage",
+            amount = txn.amount,
+            playerName = txn.userName,
+            playerMobile = txn.userMobile,
+            recipients = recipients.joinToString(", "),
+            subject = subject,
+            body = body,
+            deliveryStatus = initialStatus,
+            detailMessage = if (initialStatus == "SENDING") "Sending to Gmail..." else "Ready for Gmail App 1-Tap Send"
+        )
+        saveEmailAlertLog(initialEntry)
+
+        scope.launch {
+            val result = GmailAlertSender.sendSilentEmail(
+                config = cfg,
+                recipients = recipients,
+                subject = subject,
+                body = body,
+                metadata = mapOf(
+                    "txnId" to txn.id,
+                    "type" to txn.type.name,
+                    "stage" to stage,
+                    "amount" to txn.amount,
+                    "playerName" to txn.userName,
+                    "playerMobile" to txn.userMobile
+                )
+            )
+            saveEmailAlertLog(
+                initialEntry.copy(
+                    deliveryStatus = result.mode,
+                    detailMessage = result.message
+                )
+            )
+        }
+    }
+
+    fun sendTestGmailAlert(onResult: (Boolean, String) -> Unit) {
+        val cfg = _adminConfig.value
+        val target = cfg.adminAlertGmail.trim()
+        if (!GmailAlertSender.isValidEmail(target)) {
+            onResult(false, "Kripya pehle valid Admin Gmail ID save karein")
+            return
+        }
+        val brandLabel = if (_isMiningOnlyMode.value) "ANGPT MINING" else "51CLUB"
+        val subject = "✅ Test Gmail Alert - $brandLabel"
+        val body = GmailAlertSender.formatTransactionBody(
+            txnId = "TEST-${System.currentTimeMillis() % 10000}",
+            type = "DEPOSIT",
+            statusLabel = "TEST ALERT ✅",
+            playerName = "Admin Test",
+            playerId = "ADMIN",
+            playerMobile = "9876543210",
+            playerGmail = target,
+            amount = 500.0,
+            paymentMethod = "Gmail Alert Test",
+            utrOrDetails = "TEST1234567890",
+            timestamp = System.currentTimeMillis()
+        )
+        scope.launch {
+            val result = GmailAlertSender.sendSilentEmail(cfg, listOf(target), subject, body)
+            val entry = EmailAlertLog(
+                id = "MAIL-TEST-${System.currentTimeMillis()}",
+                txnId = "TEST",
+                type = "TEST",
+                amount = 500.0,
+                playerName = "Admin Test",
+                playerMobile = "ADMIN",
+                recipients = target,
+                subject = subject,
+                body = body,
+                deliveryStatus = result.mode,
+                detailMessage = result.message
+            )
+            saveEmailAlertLog(entry)
+            withContext(Dispatchers.Main) {
+                onResult(result.success, result.message)
+            }
+        }
+    }
+
+    // =========================================================================
+    // SECURE BACKEND PROXY OTP SYSTEM (WHATSAPP & GMAIL - ZERO SECRETS IN APK)
+    // =========================================================================
+
+    fun isWhatsAppAutoApiConfigured(): Boolean {
+        return _adminConfig.value.otpBackendProxyUrl.trim().startsWith("http")
+    }
+
+    fun updateWhatsAppOtpSettings(
+        isEnabled: Boolean,
+        requireOnLogin: Boolean,
+        requireOnSignup: Boolean,
+        adminWhatsAppNumber: String,
+        onResult: (Boolean, String) -> Unit = { _, _ -> }
+    ) {
+        val cleanAdminNum = adminWhatsAppNumber.filter { it.isDigit() }
+
+        prefs.edit()
+            .putBoolean("wa_otp_enabled", isEnabled)
+            .putBoolean("wa_otp_req_login", requireOnLogin)
+            .putBoolean("wa_otp_req_signup", requireOnSignup)
+            .putString("wa_admin_number", cleanAdminNum)
+            .apply()
+
+        _adminConfig.value = _adminConfig.value.copy(
+            isWhatsAppOtpEnabled = isEnabled,
+            requireWhatsAppOtpOnLogin = requireOnLogin,
+            requireWhatsAppOtpOnSignup = requireOnSignup,
+            adminWhatsAppNumber = cleanAdminNum
+        )
+
+        val fs = firestore
+        if (fs == null) {
+            onResult(true, "✅ WhatsApp OTP Settings locally saved!")
+            return
+        }
+
+        fs.collection("system").document("adminConfig").set(
+            hashMapOf(
+                "isWhatsAppOtpEnabled" to isEnabled,
+                "requireWhatsAppOtpOnLogin" to requireOnLogin,
+                "requireWhatsAppOtpOnSignup" to requireOnSignup,
+                "adminWhatsAppNumber" to cleanAdminNum
+            ),
+            SetOptions.merge()
+        ).addOnSuccessListener {
+            onResult(true, "✅ WhatsApp OTP Settings saved & synced to cloud!")
+        }.addOnFailureListener { e ->
+            onResult(false, "Saved locally, cloud sync error: ${e.localizedMessage}")
+        }
+        logAudit("WHATSAPP_OTP_CONFIG", "Admin", "Enabled=$isEnabled, LoginReq=$requireOnLogin, SignupReq=$requireOnSignup")
+    }
+
+    private fun saveWhatsAppOtpLog(entry: WhatsAppOtpLog) {
+        val updatedList = (listOf(entry) + _whatsAppOtpLogs.value.filter { it.id != entry.id })
+            .sortedByDescending { it.timestamp }
+            .take(40)
+        _whatsAppOtpLogs.value = updatedList
+        firestore?.collection("whatsapp_otp_logs")?.document(entry.id)?.set(
+            hashMapOf(
+                "mobile" to entry.mobile,
+                "purpose" to entry.purpose,
+                "otpCode" to "****", // Never store plaintext OTP in shared Firestore collection
+                "playerName" to entry.playerName,
+                "messagePreview" to entry.messagePreview,
+                "deliveryStatus" to entry.deliveryStatus,
+                "detailMessage" to entry.detailMessage,
+                "verified" to entry.verified,
+                "timestamp" to entry.timestamp,
+                "channel" to entry.channel,
+                "recipient" to entry.recipient
+            ),
+            SetOptions.merge()
+        )
+    }
+
+    /**
+     * Requests a Real 4-digit OTP generated on & sent from the Secure Backend Proxy to the user's WhatsApp.
+     * Zero secrets or OTP codes are stored or revealed in the Android APK.
+     */
+    fun requestWhatsAppOtp(
+        mobile: String,
+        purpose: String,
+        playerName: String = "",
+        onResult: (success: Boolean, message: String) -> Unit
+    ) {
+        val cleanMobile = mobile.filter { it.isDigit() }.takeLast(10)
+        if (!WhatsAppOtpSender.isValidIndianMobile(cleanMobile)) {
+            onResult(false, "Kripya sahi 10-digit WhatsApp mobile number dalein")
+            return
+        }
+
+        val cfg = _adminConfig.value
+        if (!cfg.isWhatsAppOtpEnabled) {
+            onResult(false, "WhatsApp OTP abhi Admin Panel se band hai")
+            return
+        }
+
+        if (purpose.uppercase() == "LOGIN") {
+            val saved = loadUserFromPrefs(cleanMobile) ?: _allUsers.value.find { it.mobileNumber == cleanMobile }
+            if (saved?.isFrozen == true) {
+                onResult(false, "Account is suspended: ${saved.freezeReason}")
+                return
+            }
+        }
+
+        val hasProxy = isWhatsAppAutoApiConfigured()
+        val logId = "WAOTP-${cleanMobile.takeLast(4)}-${System.currentTimeMillis() % 100000}"
+        val initialEntry = WhatsAppOtpLog(
+            id = logId,
+            mobile = cleanMobile,
+            purpose = purpose.uppercase(),
+            otpCode = "****",
+            playerName = playerName.ifBlank { "Player" },
+            messagePreview = "WhatsApp Real OTP requested for +91 $cleanMobile",
+            deliveryStatus = if (hasProxy) "SENDING" else "NO_API_CONFIGURED",
+            detailMessage = if (hasProxy) "Sending real OTP via Secure Backend..." else "Backend Proxy URL setup pending in Admin Panel",
+            channel = "WHATSAPP",
+            recipient = "+91 $cleanMobile"
+        )
+        saveWhatsAppOtpLog(initialEntry)
+        logAudit("WHATSAPP_OTP_SENT", cleanMobile, "$purpose real WhatsApp OTP requested")
+
+        if (!hasProxy) {
+            onResult(
+                false,
+                "❌ Real WhatsApp OTP bhejne ke liye Admin Panel > Settings > Secure OTP Backend URL set karein."
+            )
+            return
+        }
+
+        scope.launch {
+            val dispatchRes = WhatsAppOtpSender.sendOtpViaApi(
+                config = cfg,
+                recipientMobile = cleanMobile,
+                purpose = purpose,
+                playerName = playerName
+            )
+            saveWhatsAppOtpLog(
+                initialEntry.copy(
+                    deliveryStatus = dispatchRes.mode,
+                    detailMessage = dispatchRes.message
+                )
+            )
+            withContext(Dispatchers.Main) {
+                if (dispatchRes.success) {
+                    onResult(
+                        true,
+                        "✅ Real OTP aapke WhatsApp (+91 $cleanMobile) par bhej diya gaya hai! WhatsApp check karke OTP dalein."
+                    )
+                } else {
+                    onResult(
+                        false,
+                        "⚠️ WhatsApp OTP bhejne me error aaya: ${dispatchRes.message}"
+                    )
+                }
+            }
+        }
+    }
+
+    fun verifyWhatsAppOtp(
+        mobile: String,
+        purpose: String,
+        enteredOtp: String,
+        onResult: (Result<Unit>) -> Unit
+    ) {
+        val cleanMobile = mobile.filter { it.isDigit() }.takeLast(10)
+        val cleanOtp = enteredOtp.trim()
+        if (cleanMobile.length != 10) {
+            onResult(Result.failure(Exception("Please enter a valid 10-digit mobile number")))
+            return
+        }
+        if (cleanOtp.length < 4) {
+            onResult(Result.failure(Exception("Kripya WhatsApp par aaya 4-digit OTP dalein")))
+            return
+        }
+        val cfg = _adminConfig.value
+        scope.launch {
+            val res = SecureOtpProxyClient.verifyOtpViaProxy(
+                proxyBaseUrl = cfg.otpBackendProxyUrl,
+                channel = "WHATSAPP",
+                recipient = cleanMobile,
+                purpose = purpose,
+                otp = cleanOtp
+            )
+            if (res.isSuccess) {
+                _whatsAppOtpLogs.value.firstOrNull {
+                    it.channel == "WHATSAPP" && it.mobile == cleanMobile && it.purpose == purpose.uppercase() && !it.verified
+                }?.let { matchingLog ->
+                    saveWhatsAppOtpLog(matchingLog.copy(verified = true))
+                }
+            }
+            withContext(Dispatchers.Main) {
+                onResult(res)
+            }
+        }
+    }
+
+    fun loginWithWhatsAppOtp(mobile: String, otp: String, onResult: (Result<User>) -> Unit) {
+        val cleanMobile = mobile.filter { it.isDigit() }.takeLast(10)
+        if (cleanMobile.length != 10) {
+            onResult(Result.failure(Exception("Please enter a valid 10-digit mobile number")))
+            return
+        }
+        verifyWhatsAppOtp(cleanMobile, "LOGIN", otp) { verifyRes ->
+            if (verifyRes.isFailure) {
+                onResult(Result.failure(verifyRes.exceptionOrNull() ?: Exception("Invalid WhatsApp OTP")))
+                return@verifyWhatsAppOtp
+            }
+
+            val saved = loadUserFromPrefs(cleanMobile)
+            val existing = saved ?: _allUsers.value.find { it.mobileNumber == cleanMobile }
+            if (existing != null) {
+                if (existing.isFrozen) {
+                    onResult(Result.failure(Exception("Account is suspended: ${existing.freezeReason}")))
+                    return@verifyWhatsAppOtp
+                }
+                val loggedIn = saved ?: existing
+                updateUserInList(loggedIn)
+                _currentUser.value = loggedIn
+                prefs.edit().putString("active_session_mobile", loggedIn.mobileNumber).commit()
+                logAudit("USER_LOGIN_WA_OTP", loggedIn.mobileNumber, "Real WhatsApp OTP login. Game ID: ${loggedIn.id}")
+                syncUserToCloud(loggedIn)
+                setupUserDocListener(loggedIn.mobileNumber)
+                saveUserLocal(loggedIn)
+                onResult(Result.success(loggedIn))
+            } else {
+                onResult(loginWithMobile(cleanMobile, "Player ${cleanMobile.takeLast(4)}"))
+            }
+        }
+    }
+
+    // =========================================================================
+    // REAL GMAIL OTP AUTHENTICATION SYSTEM (LOGIN & SIGNUP)
+    // =========================================================================
+
+    fun requestGmailOtp(
+        email: String,
+        purpose: String,
+        playerName: String = "",
+        mobileHint: String = "",
+        onResult: (success: Boolean, message: String) -> Unit
+    ) {
+        val cleanEmail = email.trim()
+        if (!GmailAlertSender.isValidEmail(cleanEmail)) {
+            onResult(false, "Kripya sahi Gmail ID dalein (e.g. name@gmail.com)")
+            return
+        }
+
+        val cfg = _adminConfig.value
+        if (!cfg.isGmailOtpEnabled) {
+            onResult(false, "Gmail OTP abhi Admin Panel se band hai")
+            return
+        }
+
+        if (purpose.uppercase() == "LOGIN") {
+            val cleanHint = mobileHint.filter { it.isDigit() }.takeLast(10)
+            val existing = _allUsers.value.find { it.email.equals(cleanEmail, ignoreCase = true) }
+                ?: (if (cleanHint.length == 10) loadUserFromPrefs(cleanHint) ?: _allUsers.value.find { it.mobileNumber == cleanHint } else null)
+            if (existing?.isFrozen == true) {
+                onResult(false, "Account is suspended: ${existing.freezeReason}")
+                return
+            }
+        }
+
+        val hasProxy = cfg.otpBackendProxyUrl.trim().startsWith("http")
+        val logId = "MAILOTP-${cleanEmail.take(6)}-${System.currentTimeMillis() % 100000}"
+        val cleanMobile = mobileHint.filter { it.isDigit() }.takeLast(10)
+        val initialEntry = WhatsAppOtpLog(
+            id = logId,
+            mobile = cleanMobile,
+            purpose = purpose.uppercase(),
+            otpCode = "****",
+            playerName = playerName.ifBlank { "Player" },
+            messagePreview = "Real Gmail OTP requested for $cleanEmail",
+            deliveryStatus = if (hasProxy) "SENDING" else "NO_API_CONFIGURED",
+            detailMessage = if (hasProxy) "Sending real OTP via Secure Backend..." else "Backend Proxy URL setup pending in Admin Panel",
+            channel = "GMAIL",
+            recipient = cleanEmail
+        )
+        saveWhatsAppOtpLog(initialEntry)
+        logAudit("GMAIL_OTP_SENT", cleanEmail, "$purpose real Gmail OTP requested")
+
+        if (!hasProxy) {
+            onResult(
+                false,
+                "❌ Real Gmail OTP bhejne ke liye Admin Panel > Settings > Secure OTP Backend URL set karein."
+            )
+            return
+        }
+
+        scope.launch {
+            val result = SecureOtpProxyClient.sendOtpViaProxy(
+                proxyBaseUrl = cfg.otpBackendProxyUrl,
+                channel = "GMAIL",
+                recipient = cleanEmail,
+                purpose = purpose,
+                playerName = playerName
+            )
+            saveWhatsAppOtpLog(
+                initialEntry.copy(
+                    deliveryStatus = if (result.success) "SENT_AUTO" else result.mode,
+                    detailMessage = result.message
+                )
+            )
+            withContext(Dispatchers.Main) {
+                if (result.success) {
+                    onResult(
+                        true,
+                        "✅ Real OTP aapki Gmail ($cleanEmail) par bhej diya gaya hai! Inbox / Spam folder check karke OTP dalein."
+                    )
+                } else {
+                    onResult(
+                        false,
+                        "⚠️ Gmail OTP bhejne me error aaya: ${result.message}"
+                    )
+                }
+            }
+        }
+    }
+
+    fun verifyGmailOtp(
+        email: String,
+        purpose: String,
+        enteredOtp: String,
+        onResult: (Result<Unit>) -> Unit
+    ) {
+        val cleanEmail = email.trim().lowercase()
+        val cleanOtp = enteredOtp.trim()
+        if (!GmailAlertSender.isValidEmail(cleanEmail)) {
+            onResult(Result.failure(Exception("Kripya sahi Gmail ID dalein")))
+            return
+        }
+        if (cleanOtp.length < 4) {
+            onResult(Result.failure(Exception("Kripya Gmail par aaya 4-digit OTP dalein")))
+            return
+        }
+
+        val cfg = _adminConfig.value
+        scope.launch {
+            val res = SecureOtpProxyClient.verifyOtpViaProxy(
+                proxyBaseUrl = cfg.otpBackendProxyUrl,
+                channel = "GMAIL",
+                recipient = cleanEmail,
+                purpose = purpose,
+                otp = cleanOtp
+            )
+            if (res.isSuccess) {
+                _whatsAppOtpLogs.value.firstOrNull {
+                    it.channel == "GMAIL" && it.recipient.equals(cleanEmail, ignoreCase = true) && it.purpose == purpose.uppercase() && !it.verified
+                }?.let { matchingLog ->
+                    saveWhatsAppOtpLog(matchingLog.copy(verified = true))
+                }
+            }
+            withContext(Dispatchers.Main) {
+                onResult(res)
+            }
+        }
+    }
+
+    fun loginWithGmailOtp(
+        email: String,
+        otp: String,
+        mobileFallback: String = "",
+        onResult: (Result<User>) -> Unit
+    ) {
+        val cleanEmail = email.trim()
+        verifyGmailOtp(cleanEmail, "LOGIN", otp) { verifyRes ->
+            if (verifyRes.isFailure) {
+                onResult(Result.failure(verifyRes.exceptionOrNull() ?: Exception("Invalid Gmail OTP")))
+                return@verifyGmailOtp
+            }
+
+            val cleanMob = mobileFallback.filter { it.isDigit() }.takeLast(10)
+            val byEmail = _allUsers.value.find { it.email.equals(cleanEmail, ignoreCase = true) }
+            val byMob = if (cleanMob.length == 10) {
+                loadUserFromPrefs(cleanMob) ?: _allUsers.value.find { it.mobileNumber == cleanMob }
+            } else null
+            val existing = byEmail ?: byMob
+
+            if (existing != null) {
+                if (existing.isFrozen) {
+                    onResult(Result.failure(Exception("Account is suspended: ${existing.freezeReason}")))
+                    return@verifyGmailOtp
+                }
+                val updated = if (existing.email.isBlank()) existing.copy(email = cleanEmail) else existing
+                updateUserInList(updated)
+                _currentUser.value = updated
+                prefs.edit().putString("active_session_mobile", updated.mobileNumber).commit()
+                logAudit("USER_LOGIN_GMAIL_OTP", updated.mobileNumber, "Real Gmail OTP login ($cleanEmail). Game ID: ${updated.id}")
+                syncUserToCloud(updated)
+                setupUserDocListener(updated.mobileNumber)
+                saveUserLocal(updated)
+                onResult(Result.success(updated))
+                return@verifyGmailOtp
+            }
+
+            if (cleanMob.length == 10) {
+                val newUser = User(
+                    id = "SG-${Random.nextInt(1000, 9999)}",
+                    name = cleanEmail.substringBefore("@").replaceFirstChar { it.uppercase() }.ifBlank { "Player ${cleanMob.takeLast(4)}" },
+                    mobileNumber = cleanMob,
+                    wallet = Wallet(depositBalance = 0.0, winningsBalance = 0.0, bonusBalance = 0.0),
+                    vipTier = VipTier.BRONZE,
+                    kycStatus = KycStatus.NOT_SUBMITTED,
+                    referralCode = "SG${cleanMob.takeLast(5)}",
+                    email = cleanEmail,
+                    emailAlertsEnabled = true
+                )
+                _allUsers.value = _allUsers.value + newUser
+                _currentUser.value = newUser
+                prefs.edit().putString("active_session_mobile", newUser.mobileNumber).commit()
+                saveUserLocal(newUser)
+                syncUserToCloud(newUser)
+                setupUserDocListener(newUser.mobileNumber)
+                onResult(Result.success(newUser))
+                return@verifyGmailOtp
+            }
+
+            onResult(Result.failure(Exception("Is Gmail ($cleanEmail) se koi khata nahi mila. Pehle Sign Up karein ya apna 10-digit Mobile Number bhi dalein.")))
+        }
+    }
+
+    fun verifySignupOtpAndRegister(
+        channel: String, // "NONE", "WHATSAPP", "GMAIL"
+        name: String,
+        mobile: String,
+        pin: String,
+        referralCode: String,
+        email: String,
+        emailAlertsEnabled: Boolean,
+        otp: String,
+        onResult: (Result<User>) -> Unit
+    ) {
+        when (channel.uppercase()) {
+            "WHATSAPP" -> {
+                verifyWhatsAppOtp(mobile, "SIGNUP", otp) { otpCheck ->
+                    if (otpCheck.isFailure) {
+                        onResult(Result.failure(otpCheck.exceptionOrNull() ?: Exception("Invalid WhatsApp OTP")))
+                    } else {
+                        onResult(
+                            registerUser(
+                                name = name,
+                                mobile = mobile,
+                                pin = pin,
+                                referralCode = referralCode,
+                                email = email.trim(),
+                                emailAlertsEnabled = emailAlertsEnabled
+                            )
+                        )
+                    }
+                }
+            }
+            "GMAIL" -> {
+                verifyGmailOtp(email, "SIGNUP", otp) { otpCheck ->
+                    if (otpCheck.isFailure) {
+                        onResult(Result.failure(otpCheck.exceptionOrNull() ?: Exception("Invalid Gmail OTP")))
+                    } else {
+                        onResult(
+                            registerUser(
+                                name = name,
+                                mobile = mobile,
+                                pin = pin,
+                                referralCode = referralCode,
+                                email = email.trim(),
+                                emailAlertsEnabled = emailAlertsEnabled
+                            )
+                        )
+                    }
+                }
+            }
+            else -> {
+                onResult(
+                    registerUser(
+                        name = name,
+                        mobile = mobile,
+                        pin = pin,
+                        referralCode = referralCode,
+                        email = email.trim(),
+                        emailAlertsEnabled = emailAlertsEnabled
+                    )
+                )
+            }
+        }
+    }
+
+    fun sendTestWhatsAppOtp(mobile: String, onResult: (Boolean, String, String) -> Unit) {
+        val cleanMobile = mobile.filter { it.isDigit() }.takeLast(10)
+        if (!WhatsAppOtpSender.isValidIndianMobile(cleanMobile)) {
+            onResult(false, "Kripya valid 10-digit WhatsApp number dalein", "")
+            return
+        }
+        val cfg = _adminConfig.value
+        scope.launch {
+            val res = WhatsAppOtpSender.sendOtpViaApi(cfg, cleanMobile, "TEST", "Admin Test")
+            saveWhatsAppOtpLog(
+                WhatsAppOtpLog(
+                    id = "WAOTP-TEST-${System.currentTimeMillis() % 100000}",
+                    mobile = cleanMobile,
+                    purpose = "TEST",
+                    otpCode = "****",
+                    playerName = "Admin Test",
+                    messagePreview = "Admin Test WhatsApp OTP to +91 $cleanMobile",
+                    deliveryStatus = res.mode,
+                    detailMessage = res.message,
+                    channel = "WHATSAPP",
+                    recipient = "+91 $cleanMobile"
+                )
+            )
+            withContext(Dispatchers.Main) {
+                onResult(res.success, res.message, "")
+            }
+        }
+    }
+
+    fun updateSystemBroadcast(title: String, message: String, isEnabled: Boolean) {
+        _adminConfig.value = _adminConfig.value.copy(
+            broadcast = SystemBroadcast(
+                id = "BC-${System.currentTimeMillis() % 10000}",
+                title = title,
+                message = message,
+                isEnabled = isEnabled
+            )
+        )
+        writeAdminConfigFields(
+            hashMapOf(
+                "broadcastMessage" to message,
+                "broadcastTitle" to title,
+                "broadcastEnabled" to isEnabled
+            )
+        )
+        logAudit("BROADCAST_UPDATE", "Notice", "$title: $message")
+    }
+
+    fun verifyAdminPin(enteredPin: String): Boolean {
+        return enteredPin == _adminConfig.value.masterPin
+    }
+
+    fun resetAdminPin(newPin: String): Boolean {
+        if (newPin.length == 4 && newPin.all { it.isDigit() }) {
+            prefs.edit().putString("master_pin", newPin).apply()
+            _adminConfig.value = _adminConfig.value.copy(masterPin = newPin)
+            syncAdminConfigToCloud()
+            logAudit("ADMIN_PIN_CHANGE", "Security", "Admin PIN updated & synced to cloud")
+            return true
+        }
+        return false
+    }
+
+    // =========================================================================
+    // 9 NEW REAL-MONEY GAMES ENGINES
+    // =========================================================================
+
+    // 1. LUCKY FRUITS SLOT
+    fun playFruitsSlot(betAmount: Double, onResult: (FruitsSlotResult) -> Unit): Boolean {
+        val user = _currentUser.value ?: return false
+        if (user.wallet.totalBalance < betAmount || betAmount <= 0) return false
+        val deducted = deductBetAmount(betAmount, "Lucky Fruits Slot Spin")
+        if (!deducted) return false
+
+        val symbols = listOf(
+            FruitsSlotSymbol(1, "Cherry", "🍒", 2.0, 0xFFFF1744),
+            FruitsSlotSymbol(2, "Lemon", "🍋", 3.0, 0xFFFFEA00),
+            FruitsSlotSymbol(3, "Orange", "🍊", 5.0, 0xFFFF9100),
+            FruitsSlotSymbol(4, "Grapes", "🍇", 10.0, 0xFF9C27B0),
+            FruitsSlotSymbol(5, "Watermelon", "🍉", 20.0, 0xFF00E676),
+            FruitsSlotSymbol(6, "Bell", "🔔", 50.0, 0xFFFFD700),
+            FruitsSlotSymbol(7, "Lucky 7", "7️⃣", 100.0, 0xFFFF3D00)
+        )
+
+        val mode = _adminConfig.value.fruitsOutcomeMode
+        val reels: List<FruitsSlotSymbol> = when (mode) {
+            "JACKPOT_777" -> listOf(symbols[6], symbols[6], symbols[6])
+            "WATERMELON" -> listOf(symbols[4], symbols[4], symbols[4])
+            "FORCE_LOSS" -> listOf(symbols[0], symbols[1], symbols[2])
+            else -> {
+                val r = Random.nextDouble()
+                if (r < 0.35) {
+                    val pick = if (r < 0.05) symbols.random() else symbols.take(4).random()
+                    listOf(pick, pick, pick)
+                } else {
+                    listOf(symbols.random(), symbols.random(), symbols.random()).let {
+                        if (it[0] == it[1] && it[1] == it[2]) listOf(symbols[0], symbols[1], symbols[2]) else it
+                    }
+                }
+            }
+        }
+
+        val isWin = (reels[0].id == reels[1].id && reels[1].id == reels[2].id)
+        val winMultiplier = if (isWin) reels[0].multiplier else 0.0
+        val winAmount = String.format("%.2f", betAmount * winMultiplier).toDouble()
+
+        if (winAmount > 0) {
+            recordWin(winAmount, "Lucky Fruits (${reels[0].name} 3x)")
+        } else {
+            recordLoss(betAmount, "Lucky Fruits Spin")
+        }
+        playGameSound()
+        val result = FruitsSlotResult(
+            reels = reels,
+            isWin = isWin,
+            winAmount = winAmount,
+            lineDesc = if (isWin) "JACKPOT! 3x ${reels[0].emoji} (${reels[0].multiplier}x)" else "No match! Try next spin"
+        )
+        onResult(result)
+        return true
+    }
+
+    // 2. GOLDEN EAGLE MULTIPLIER
+    fun playGoldenEagle(betAmount: Double, targetCashout: Double, onResult: (GoldenEagleResult) -> Unit): Boolean {
+        val user = _currentUser.value ?: return false
+        if (user.wallet.totalBalance < betAmount || betAmount <= 0) return false
+        val deducted = deductBetAmount(betAmount, "Golden Eagle Bet")
+        if (!deducted) return false
+
+        val config = _adminConfig.value
+        val crashAt = when (config.eagleRigMode) {
+            "HIGH_FLY" -> Random.nextDouble(5.0, 18.0)
+            "EARLY_CRASH" -> Random.nextDouble(1.05, 1.25)
+            else -> config.eagleCrashTarget.takeIf { it > 1.0 } ?: Random.nextDouble(1.10, 6.0)
+        }
+        val formattedCrash = String.format("%.2f", crashAt).toDouble()
+        val didWin = targetCashout <= formattedCrash
+        val winAmt = if (didWin) String.format("%.2f", betAmount * targetCashout).toDouble() else 0.0
+
+        if (winAmt > 0) {
+            recordWin(winAmt, "Golden Eagle Soar (${targetCashout}x)")
+        } else {
+            recordLoss(betAmount, "Golden Eagle Dived at ${formattedCrash}x")
+        }
+        playGameSound()
+        onResult(GoldenEagleResult(formattedCrash, if (didWin) targetCashout else null, winAmt, didWin))
+        return true
+    }
+
+    // 3. CHICKEN ROLL / CHICKEN ROAD
+    fun playChickenRoadCashout(betAmount: Double, reachedLane: Int, multiplier: Double): Double? {
+        val winnings = String.format("%.2f", betAmount * multiplier).toDouble()
+        recordWin(winnings, "Chicken Roll Cashout (Lane $reachedLane @ ${multiplier}x)")
+        playGameSound()
+        return winnings
+    }
+
+    // 4. MINES PRO
+    fun cashoutMines(betAmount: Double, multiplier: Double, gemsFound: Int): Double? {
+        val winnings = String.format("%.2f", betAmount * multiplier).toDouble()
+        recordWin(winnings, "Mines Pro Cashout ($gemsFound Gems @ ${multiplier}x)")
+        playGameSound()
+        return winnings
+    }
+
+    // 5. SMARTSOFT BALLOON
+    fun cashoutBalloon(betAmount: Double, multiplier: Double): Double? {
+        val winnings = String.format("%.2f", betAmount * multiplier).toDouble()
+        recordWin(winnings, "Balloon Game Cashout (${multiplier}x)")
+        playGameSound()
+        return winnings
+    }
+
+    // 6. FORTUNE CATCH
+    fun playFortuneCatch(betAmount: Double, onResult: (FortunePrizeItem, Double) -> Unit): Boolean {
+        val user = _currentUser.value ?: return false
+        if (user.wallet.totalBalance < betAmount || betAmount <= 0) return false
+        val deducted = deductBetAmount(betAmount, "Fortune Catch Claw Bet")
+        if (!deducted) return false
+
+        val prizes = listOf(
+            FortunePrizeItem(1, "Golden Coin", "🪙", 1.5, 0xFFFFB300),
+            FortunePrizeItem(2, "Silver Bar", "🥈", 2.0, 0xFFCFD8DC),
+            FortunePrizeItem(3, "Lucky Ingot", "🏺", 3.0, 0xFFFFD700),
+            FortunePrizeItem(4, "Ruby Gem", "💎", 5.0, 0xFFFF1744),
+            FortunePrizeItem(5, "Gold Chest", "👑", 10.0, 0xFFFF6D00),
+            FortunePrizeItem(6, "Missed / Empty", "❌", 0.0, 0xFF64748B)
+        )
+
+        val cfg = _adminConfig.value
+        val fcMode = cfg.fortuneCatchOutcomeMode.ifBlank {
+            if (cfg.fortuneCatchPlayerWins) "PLAYER_WIN" else "HOUSE_WIN"
+        }
+        val picked = when (fcMode) {
+            "PLAYER_WIN" -> if (cfg.fortuneCatchMultiplier >= 10.0) prizes[4] else prizes[3]
+            "HOUSE_WIN" -> prizes[5]
+            else -> {
+                val targetMult = cfg.fortuneCatchMultiplier
+                when (targetMult) {
+                    10.0 -> prizes[4]
+                    5.0 -> prizes[3]
+                    3.0 -> prizes[2]
+                    2.0 -> prizes[1]
+                    1.5 -> prizes[0]
+                    else -> prizes.random()
+                }
+            }
+        }
+
+        val winnings = String.format("%.2f", betAmount * picked.multiplier).toDouble()
+        if (winnings > 0) {
+            recordWin(winnings, "Fortune Catch (${picked.name})")
+        } else {
+            recordLoss(betAmount, "Fortune Catch Missed")
+        }
+        playGameSound()
+        onResult(picked, winnings)
+        return true
+    }
+
+    // 7. ROLLX SPIN & WIN (1.5 - 1.8 - 2.0 - 2.5 - 0.5 - 8 - 0)
+    fun playRollxSpin(betAmount: Double, onResult: (RollxSector, Double) -> Unit): Boolean {
+        val user = _currentUser.value ?: return false
+        if (user.wallet.totalBalance < betAmount || betAmount <= 0) return false
+        val deducted = deductBetAmount(betAmount, "Rolex Spin Bet")
+        if (!deducted) return false
+
+        val sectors = listOf(
+            RollxSector(1, "Oyster 1.5X", 1.5, 0xFF2979FF, "1.5X"),
+            RollxSector(2, "Datejust 1.8X", 1.8, 0xFF00BCD4, "1.8X"),
+            RollxSector(3, "Explorer 2.0X", 2.0, 0xFF00E676, "2.0X"),
+            RollxSector(4, "Submariner 2.5X", 2.5, 0xFFFFAB00, "2.5X"),
+            RollxSector(5, "Half Back 0.5X", 0.5, 0xFFFF6D00, "0.5X"),
+            RollxSector(6, "Day-Date 8X VIP", 8.0, 0xFFFFD700, "8X"),
+            RollxSector(7, "Zero Loss 0X", 0.0, 0xFFFF1744, "0X")
+        )
+
+        val cfg = _adminConfig.value
+        val rollxMode = cfg.rollxSpinOutcomeMode.ifBlank {
+            if (cfg.rollxSpinPlayerWins) "PLAYER_WIN" else "HOUSE_WIN"
+        }
+        val picked = when (rollxMode) {
+            "PLAYER_WIN" -> {
+                val targetSectorIndex = (cfg.rollxSpinWinningSector - 1).coerceIn(0, 6)
+                val chosen = sectors[targetSectorIndex]
+                if (chosen.multiplier > 0) chosen else sectors[5] // 8X VIP fallback
+            }
+            "HOUSE_WIN" -> sectors[6] // 0X Loss (House Wins)
+            else -> sectors.random()
+        }
+
+        val winnings = String.format("%.2f", betAmount * picked.multiplier).toDouble()
+        if (winnings > 0) {
+            recordWin(winnings, "Rolex Spin: ${picked.rewardTag}")
+        } else {
+            recordLoss(betAmount, "Rolex Spin: 0X Loss")
+        }
+        playGameSound()
+        onResult(picked, winnings)
+        return true
+    }
+
+    // 8. MULTI HOT 5 SLOT
+    fun playMultiHot5(betAmount: Double, onResult: (List<HotSymbol>, Double, Int) -> Unit): Boolean {
+        val user = _currentUser.value ?: return false
+        if (user.wallet.totalBalance < betAmount || betAmount <= 0) return false
+        val deducted = deductBetAmount(betAmount, "Multi Hot 5 Spin Bet")
+        if (!deducted) return false
+
+        val symbols = listOf(
+            HotSymbol(1, "Hot Cherry", "🍒", 1.5, 0xFFFF1744),
+            HotSymbol(2, "Hot Lemon", "🍋", 2.0, 0xFFFFEA00),
+            HotSymbol(3, "Hot Plum", "🍇", 3.0, 0xFF9C27B0),
+            HotSymbol(4, "Hot Orange", "🍊", 4.0, 0xFFFF9100),
+            HotSymbol(5, "Burning Bell", "🔔", 8.0, 0xFFFFD700),
+            HotSymbol(6, "Fiery Star", "⭐", 15.0, 0xFFFFAB00),
+            HotSymbol(7, "Flaming 7", "🔥7️⃣", 50.0, 0xFFFF3D00)
+        )
+
+        val mode = _adminConfig.value.multiHot5Mode
+        val reels: List<HotSymbol> = when (mode) {
+            "WIN_ALL_5" -> listOf(symbols[6], symbols[6], symbols[6], symbols[6], symbols[6])
+            "FORCE_LOSS" -> listOf(symbols[0], symbols[1], symbols[2], symbols[3], symbols[4])
+            else -> {
+                val r = Random.nextDouble()
+                if (r < 0.38) {
+                    val winSym = if (r < 0.08) symbols.last() else symbols.take(4).random()
+                    listOf(winSym, winSym, winSym, symbols.random(), symbols.random())
+                } else {
+                    List(5) { symbols.random() }
+                }
+            }
+        }
+
+        val matchingCount = reels.groupBy { it.id }.values.maxOf { it.size }
+        val winningSymbol = reels.groupBy { it.id }.maxByOrNull { it.value.size }?.value?.first()
+        val isWin = matchingCount >= 3
+        val multiplier = if (isWin && winningSymbol != null) {
+            winningSymbol.multiplier * (if (matchingCount == 5) 3.0 else if (matchingCount == 4) 1.8 else 1.0)
+        } else 0.0
+
+        val winnings = String.format("%.2f", betAmount * multiplier).toDouble()
+        if (winnings > 0) {
+            recordWin(winnings, "Multi Hot 5 Win ($matchingCount of ${winningSymbol?.name})")
+        } else {
+            recordLoss(betAmount, "Multi Hot 5 Spin")
+        }
+        playGameSound()
+        onResult(reels, winnings, matchingCount)
+        return true
+    }
+
+    // 9. MINE ISLAND
+    fun playMineIslandCashout(betAmount: Double, islandIndex: Int, multiplier: Double): Double? {
+        val winnings = String.format("%.2f", betAmount * multiplier).toDouble()
+        recordWin(winnings, "Mine Island Cashout (Island $islandIndex @ ${multiplier}x)")
+        playGameSound()
+        return winnings
+    }
+
+    // =========================================================================
+    // INTERNAL UTILITIES
+    // =========================================================================
+
+    fun deductBetAmount(amount: Double, reason: String): Boolean {
+        val user = _currentUser.value ?: return false
+        if (user.wallet.totalBalance < amount || amount <= 0.0) return false
+        var remaining = amount
+
+        // 1. Deduct from Winnings Balance first (विनिंग प्राइज / विनिंग बैलेंस पहले कटेगा)
+        val winningsDeduct = Math.min(user.wallet.winningsBalance, remaining)
+        remaining -= winningsDeduct
+
+        // 2. Then deduct from Deposit Balance
+        val depositDeduct = Math.min(user.wallet.depositBalance, remaining)
+        remaining -= depositDeduct
+
+        // 3. Then deduct from Bonus Balance
+        val bonusDeduct = Math.min(user.wallet.bonusBalance, remaining)
+        remaining -= bonusDeduct
+
+        val updatedWallet = Wallet(
+            depositBalance = user.wallet.depositBalance - depositDeduct,
+            winningsBalance = user.wallet.winningsBalance - winningsDeduct,
+            bonusBalance = user.wallet.bonusBalance - bonusDeduct
+        )
+
+        val updatedUser = user.copy(
+            wallet = updatedWallet,
+            totalGamesPlayed = user.totalGamesPlayed + 1
+        )
+        _currentUser.value = updatedUser
+        updateUserInList(updatedUser)
+        syncUserToCloud(updatedUser)
+        saveUserLocal(updatedUser)
+
+        addTransaction(
+            TransactionRecord(
+                id = "BET-${Random.nextInt(10000, 99999)}",
+                userName = user.name,
+                userMobile = user.mobileNumber,
+                type = TransactionType.GAME_BET,
+                amount = amount,
+                status = TransactionStatus.APPROVED,
+                paymentMethod = "Game Wallet",
+                remarks = reason
+            )
+        )
+
+        // Parse Game Name from Reason
+        val gameDisplayName = when {
+            reason.contains("Hot Cricket", ignoreCase = true) -> "🏏 Hot Cricket Crash"
+            reason.contains("TrainX", ignoreCase = true) -> "🚂 TrainX Crash"
+            reason.contains("Tornado Roulette", ignoreCase = true) -> "🌪️ Tornado Roulette"
+            reason.contains("Mini Roulette", ignoreCase = true) -> "🎡 Mini Roulette"
+            reason.contains("Poker Roulette", ignoreCase = true) -> "♠️ Poker Roulette"
+            reason.contains("Triple Chance", ignoreCase = true) -> "🎯 Triple Chance"
+            reason.contains("Fish Prawn Crab", ignoreCase = true) -> "🦀 Fish Prawn Crab 2"
+            reason.contains("Bicho", ignoreCase = true) -> "🦁 Bicho Lottery"
+            reason.contains("CarX", ignoreCase = true) -> "🏁 CarX Nitro"
+            reason.contains("Rollx Pro", ignoreCase = true) || reason.contains("Rollx Smart", ignoreCase = true) -> "🟢 Rollx Wheel Pro"
+            reason.contains("Aviator", ignoreCase = true) -> "✈️ Spribe Aviator"
+            reason.contains("Balloon", ignoreCase = true) -> "🎈 SmartSoft Balloon"
+            reason.contains("Mines", ignoreCase = true) -> "💎 Mines Pro"
+            reason.contains("Chicken", ignoreCase = true) -> "🐔 Chicken Road"
+            reason.contains("Eagle", ignoreCase = true) -> "🦅 Golden Eagle"
+            reason.contains("Fruit", ignoreCase = true) -> "🍉 Lucky Fruits Slot"
+            reason.contains("Multi Hot", ignoreCase = true) -> "🔥 Multi Hot 5"
+            reason.contains("Mine Island", ignoreCase = true) -> "🏝️ Mine Island"
+            reason.contains("Fortune Catch", ignoreCase = true) -> "🦾 Fortune Catch"
+            reason.contains("Rollx", ignoreCase = true) -> "👑 Rollx Spin"
+            reason.contains("Parity", ignoreCase = true) || reason.contains("Color", true) -> "🎨 Color Prediction"
+            reason.contains("Big Small", ignoreCase = true) || reason.contains("Wingo", ignoreCase = true) -> "🔢 Wingo 30s"
+            reason.contains("Teen Patti", ignoreCase = true) -> "🃏 Teen Patti"
+            reason.contains("Dragon", ignoreCase = true) || reason.contains("Tiger", ignoreCase = true) || reason.contains("Bet on ", ignoreCase = true) -> "🐉 Dragon vs Tiger"
+            reason.contains("Live Casino", ignoreCase = true) -> "🎰 Live Casino"
+            reason.contains("Ludo", ignoreCase = true) -> "🎲 Ludo 1v1"
+            reason.contains("Cricket", ignoreCase = true) -> "🏏 Cricket Betting"
+            reason.contains("Fantasy", ignoreCase = true) -> "🏆 Fantasy Cricket"
+            reason.contains("Car", ignoreCase = true) -> "🏎️ Car Racing"
+            reason.contains("Spin", ignoreCase = true) -> "🎡 51CLUB Spin"
+            else -> "🎮 Live Game"
+        }
+
+        // Live Real Player Bet Recording for Master Admin Panel
+        val betId = "BET_${System.currentTimeMillis()}_${user.id.takeLast(4)}"
+        val liveRecord = AviatorLiveBetRecord(
+            betId = betId,
+            userId = user.id,
+            userName = user.name,
+            userMobile = user.mobileNumber,
+            amount = amount,
+            status = "ACTIVE",
+            timestamp = System.currentTimeMillis(),
+            isRealPlayer = true,
+            gameName = gameDisplayName,
+            betDetails = reason
+        )
+        _liveAviatorBets.value = (listOf(liveRecord) + _liveAviatorBets.value.filter { it.betId != liveRecord.betId }).take(50)
+
+        // Real-Time Sync to Firestore so Admin on other phone sees bet INSTANTLY
+        firestore?.collection("aviatorBets")?.document(betId)?.set(
+            hashMapOf(
+                "betId" to betId,
+                "userId" to user.id,
+                "userName" to user.name,
+                "userMobile" to user.mobileNumber,
+                "amount" to amount,
+                "status" to "ACTIVE",
+                "timestamp" to liveRecord.timestamp,
+                "isRealPlayer" to true,
+                "gameName" to gameDisplayName,
+                "betDetails" to reason
+            )
+        )
+
+        return true
+    }
+
+    fun deductBet(amount: Double, reason: String): Boolean = deductBetAmount(amount, reason)
+
+    fun recordLoss(amount: Double, reason: String) {
+        val user = _currentUser.value ?: return
+        val updatedUser = user.copy(
+            totalLostAmount = user.totalLostAmount + amount,
+            winStreak = 0,
+            totalGamesPlayed = user.totalGamesPlayed + 1
+        )
+        _currentUser.value = updatedUser
+        updateUserInList(updatedUser)
+        syncUserToCloud(updatedUser)
+        saveUserLocal(updatedUser)
+
+        // Update active bet status to CRASHED / LOST in Admin view and Firestore
+        _liveAviatorBets.value = _liveAviatorBets.value.map { b ->
+            if (b.userMobile == user.mobileNumber && b.status == "ACTIVE") {
+                firestore?.collection("aviatorBets")?.document(b.betId)?.update(
+                    mapOf("status" to "CRASHED")
+                )
+                b.copy(status = "CRASHED")
+            } else b
+        }
+    }
+
+    fun recordWin(amount: Double, reason: String) {
+        val safeAmt = sanitizeMoney(amount)
+        if (safeAmt <= 0.0) return
+        val user = _currentUser.value ?: return
+        val updatedWallet = user.wallet.copy(
+            winningsBalance = sanitizeMoney(sanitizeMoney(user.wallet.winningsBalance) + safeAmt)
+        )
+        val updatedUser = user.copy(
+            wallet = updatedWallet,
+            totalWonAmount = sanitizeMoney(sanitizeMoney(user.totalWonAmount) + safeAmt),
+            winStreak = user.winStreak + 1,
+            totalGamesPlayed = user.totalGamesPlayed + 1
+        )
+        _currentUser.value = updatedUser
+        updateUserInList(updatedUser)
+        syncUserToCloud(updatedUser)
+
+        // Update active bet status to CASHED_OUT / WON in Admin view and Firestore
+        _liveAviatorBets.value = _liveAviatorBets.value.map { b ->
+            if (b.userMobile == user.mobileNumber && b.status == "ACTIVE") {
+                val mult = if (b.amount > 0) amount / b.amount else 1.0
+                firestore?.collection("aviatorBets")?.document(b.betId)?.update(
+                    mapOf("status" to "CASHED_OUT", "winAmount" to amount, "cashedOutMultiplier" to mult)
+                )
+                b.copy(status = "CASHED_OUT", winAmount = amount, cashedOutMultiplier = mult)
+            } else b
+        }
+
+        addTransaction(
+            TransactionRecord(
+                id = "WIN-${Random.nextInt(10000, 99999)}",
+                userName = user.name,
+                userMobile = user.mobileNumber,
+                type = TransactionType.GAME_WIN,
+                amount = amount,
+                status = TransactionStatus.APPROVED,
+                paymentMethod = reason,
+                remarks = "Credited to winnings wallet: $reason"
+            )
+        )
+        playGameSound()
+    }
+
+    private fun updateUserInList(user: User) {
+        val exists = _allUsers.value.any { it.mobileNumber == user.mobileNumber }
+        _allUsers.value = if (exists) {
+            _allUsers.value.map {
+                if (it.mobileNumber == user.mobileNumber) user else it
+            }
+        } else {
+            sortUsersForDisplay(_allUsers.value + user)
+        }
+        val cur = _currentUser.value
+        if (cur != null && cur.mobileNumber == user.mobileNumber) {
+            _currentUser.value = user
+        }
+        saveUserLocal(user)
+    }
+
+    fun addTransaction(txn: TransactionRecord) {
+        val updated = (listOf(txn) + _transactions.value.filter { it.id != txn.id })
+            .sortedByDescending { it.timestamp }
+            .take(250)
+        _transactions.value = updated
+        saveTransactionsLocal(updated)
+        syncTransactionToCloud(txn)
+    }
+
+    private fun addTransactionsBatch(newTxns: List<TransactionRecord>) {
+        if (newTxns.isEmpty()) return
+        val newIds = newTxns.map { it.id }.toSet()
+        val updated = (newTxns + _transactions.value.filter { it.id !in newIds })
+            .sortedByDescending { it.timestamp }
+            .take(250)
+        _transactions.value = updated
+        saveTransactionsLocal(updated)
+        newTxns.forEach { syncTransactionToCloud(it) }
+    }
+
+    private fun syncTransactionToCloud(txn: TransactionRecord) {
+        val fs = firestore ?: return
+        val map = hashMapOf(
+            "id" to txn.id,
+            "userName" to txn.userName,
+            "userMobile" to txn.userMobile,
+            "type" to txn.type.name,
+            "amount" to txn.amount,
+            "status" to txn.status.name,
+            "paymentMethod" to txn.paymentMethod,
+            "utrNumber" to txn.utrNumber,
+            "remarks" to txn.remarks,
+            "timestamp" to txn.timestamp,
+            "bankAccountNumber" to txn.bankAccountNumber,
+            "bankIfsc" to txn.bankIfsc,
+            "bankHolderName" to txn.bankHolderName,
+            "upiId" to txn.upiId,
+            "receiptImageBase64" to txn.receiptImageBase64,
+            "gstCharge" to txn.gstCharge,
+            "netPayout" to txn.netPayout
+        )
+        fs.collection("transactions").document(txn.id).set(map, SetOptions.merge())
+            .addOnSuccessListener { _isCloudConnected.value = true }
+            .addOnFailureListener { e ->
+                Log.e("GameRepo", "syncTransactionToCloud failed: ${e.message}")
+            }
+    }
+
+    private fun saveTransactionsLocal(list: List<TransactionRecord>) {
+        val arr = JSONArray()
+        list.take(250).forEach { txn ->
+            val obj = JSONObject().apply {
+                put("id", txn.id)
+                put("userName", txn.userName)
+                put("userMobile", txn.userMobile)
+                put("type", txn.type.name)
+                put("amount", txn.amount)
+                put("status", txn.status.name)
+                put("paymentMethod", txn.paymentMethod)
+                put("utrNumber", txn.utrNumber)
+                put("remarks", txn.remarks)
+                put("timestamp", txn.timestamp)
+                put("bankAccountNumber", txn.bankAccountNumber)
+                put("bankIfsc", txn.bankIfsc)
+                put("bankHolderName", txn.bankHolderName)
+                put("upiId", txn.upiId)
+                put("gstCharge", txn.gstCharge)
+                put("netPayout", txn.netPayout)
+            }
+            arr.put(obj)
+        }
+        prefs.edit().putString("transactions_json", arr.toString()).apply()
+    }
+
+    private fun deserializeTransactions(raw: String?): List<TransactionRecord> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            val result = mutableListOf<TransactionRecord>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val id = obj.optString("id").trim()
+                if (id.isBlank()) continue
+                val type = try {
+                    TransactionType.valueOf(obj.optString("type", TransactionType.DEPOSIT.name))
+                } catch (_: Exception) {
+                    TransactionType.DEPOSIT
+                }
+                val status = try {
+                    TransactionStatus.valueOf(obj.optString("status", TransactionStatus.APPROVED.name))
+                } catch (_: Exception) {
+                    TransactionStatus.APPROVED
+                }
+                result.add(
+                    TransactionRecord(
+                        id = id,
+                        userName = obj.optString("userName", ""),
+                        userMobile = obj.optString("userMobile", ""),
+                        type = type,
+                        amount = obj.optDouble("amount", 0.0),
+                        status = status,
+                        paymentMethod = obj.optString("paymentMethod", "UPI"),
+                        utrNumber = obj.optString("utrNumber", ""),
+                        remarks = obj.optString("remarks", ""),
+                        timestamp = obj.optLong("timestamp", System.currentTimeMillis()),
+                        bankAccountNumber = obj.optString("bankAccountNumber", ""),
+                        bankIfsc = obj.optString("bankIfsc", ""),
+                        bankHolderName = obj.optString("bankHolderName", ""),
+                        upiId = obj.optString("upiId", ""),
+                        gstCharge = obj.optDouble("gstCharge", 0.0),
+                        netPayout = obj.optDouble("netPayout", 0.0)
+                    )
+                )
+            }
+            result
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun logAudit(action: String, target: String, remarks: String) {
+        val entry = SecurityAuditEntry(
+            id = "LOG-${System.currentTimeMillis() % 100000}",
+            action = action,
+            targetUser = target,
+            remarks = remarks
+        )
+        _auditLogs.value = listOf(entry) + _auditLogs.value.take(40)
+    }
+
+    private fun playGameSound() {
+        // Silenced hello audio per user request
+    }
+
+    // ─── EXTRA FIRST DEPOSIT BONUS POPUP HELPERS ───
+    data class FirstDepositBonusTierSpec(
+        val targetAmount: Double,
+        val bonusAmount: Double
+    )
+
+    val firstDepositBonusTiers: List<FirstDepositBonusTierSpec> = listOf(
+        FirstDepositBonusTierSpec(1_000_000.0, 5_888.0),
+        FirstDepositBonusTierSpec(500_000.0, 3_888.0),
+        FirstDepositBonusTierSpec(100_000.0, 800.0),
+        FirstDepositBonusTierSpec(50_000.0, 500.0),
+        FirstDepositBonusTierSpec(10_000.0, 200.0),
+        FirstDepositBonusTierSpec(5_000.0, 100.0),
+        FirstDepositBonusTierSpec(200.0, 10.0)
+    )
+
+    private fun currentDateKey(): String {
+        return java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+            .format(java.util.Date())
+    }
+
+    fun isFirstDepositPopupDismissedToday(mobile: String): Boolean {
+        val idKey = mobile.ifBlank { "guest" }
+        return prefs.getString("first_dep_popup_dismiss_${idKey}", "") == currentDateKey()
+    }
+
+    fun setFirstDepositPopupDismissedToday(mobile: String, dismissed: Boolean) {
+        val idKey = mobile.ifBlank { "guest" }
+        prefs.edit().putString(
+            "first_dep_popup_dismiss_${idKey}",
+            if (dismissed) currentDateKey() else ""
+        ).apply()
+    }
+
+    fun getFirstDepositProgressAmount(mobile: String): Double {
+        if (mobile.isBlank()) return 0.0
+        val approvedDeposits = _transactions.value.filter {
+            it.userMobile == mobile &&
+                it.type == TransactionType.DEPOSIT &&
+                it.status == TransactionStatus.APPROVED
+        }
+        return approvedDeposits.lastOrNull()?.amount ?: 0.0
+    }
+
+    fun isFirstDepositBonusClaimed(mobile: String): Boolean {
+        if (mobile.isBlank()) return false
+        return prefs.getBoolean("first_dep_bonus_claimed_${mobile}", false)
+    }
+
+    fun isFirstDepositTierClaimed(mobile: String, targetAmount: Double): Boolean {
+        if (mobile.isBlank()) return false
+        return prefs.getBoolean("first_dep_tier_claimed_${mobile}_${targetAmount.toLong()}", false)
+    }
+
+    fun claimFirstDepositTierBonus(targetAmount: Double): Result<Double> {
+        val user = _currentUser.value ?: return Result.failure(Exception("Please login first"))
+        val tier = firstDepositBonusTiers.firstOrNull { it.targetAmount.toLong() == targetAmount.toLong() }
+            ?: return Result.failure(Exception("Invalid deposit bonus tier"))
+        if (isFirstDepositBonusClaimed(user.mobileNumber)) {
+            return Result.failure(Exception("Each account can only receive first deposit rewards once"))
+        }
+        val firstDep = getFirstDepositProgressAmount(user.mobileNumber)
+        if (firstDep < tier.targetAmount) {
+            return Result.failure(
+                Exception("Deposit ₹${tier.targetAmount.toLong()} for the first time to unlock ₹${tier.bonusAmount.toInt()} bonus")
+            )
+        }
+        val updated = user.copy(
+            wallet = user.wallet.copy(
+                bonusBalance = sanitizeMoney(user.wallet.bonusBalance + tier.bonusAmount)
+            )
+        )
+        prefs.edit()
+            .putBoolean("first_dep_bonus_claimed_${user.mobileNumber}", true)
+            .putBoolean("first_dep_tier_claimed_${user.mobileNumber}_${tier.targetAmount.toLong()}", true)
+            .apply()
+        updateUserInList(updated)
+        syncUserToCloud(updated, isAdminAction = false)
+        _currentUser.value = updated
+        addTransaction(
+            TransactionRecord(
+                id = "FDB-${System.currentTimeMillis() % 100000}",
+                userName = updated.name,
+                userMobile = updated.mobileNumber,
+                type = TransactionType.GAME_WIN,
+                amount = tier.bonusAmount,
+                status = TransactionStatus.APPROVED,
+                paymentMethod = "First Deposit Bonus 🎁",
+                remarks = "Extra First Deposit Bonus (Tier ₹${tier.targetAmount.toLong()})"
+            )
+        )
+        return Result.success(tier.bonusAmount)
+    }
+
+    // ─── VIP CLUB (FULL LEVELS 1 TO 10) ───
+    data class VipTierSpec(
+        val level: Int,
+        val title: String,
+        val expRequired: Long,
+        val levelUpReward: Double,
+        val monthlyReward: Double,
+        val safePercent: String,
+        val rebatePercent: String,
+        val maintenanceExp: Long
+    )
+
+    val vipTierSpecs: List<VipTierSpec> = listOf(
+        VipTierSpec(1, "Bronze Royal", 0L, 60.0, 60.0, "0.2%", "0.6%", 1_000L),
+        VipTierSpec(2, "Silver Executive", 30_000L, 180.0, 90.0, "0.2%", "0.6%", 5_000L),
+        VipTierSpec(3, "Crimson Baron", 200_000L, 690.0, 290.0, "0.25%", "0.6%", 25_000L),
+        VipTierSpec(4, "Sapphire Knight", 2_000_000L, 1_690.0, 690.0, "0.25%", "0.65%", 100_000L),
+        VipTierSpec(5, "Amethyst Duke", 20_000_000L, 6_900.0, 1_690.0, "0.3%", "0.65%", 500_000L),
+        VipTierSpec(6, "Emerald Sovereign", 50_000_000L, 16_900.0, 6_900.0, "0.3%", "0.65%", 1_500_000L),
+        VipTierSpec(7, "Jade Legend", 100_000_000L, 69_000.0, 16_900.0, "0.35%", "0.7%", 3_000_000L),
+        VipTierSpec(8, "Royal Cobalt", 1_000_000_000L, 169_000.0, 69_000.0, "0.35%", "0.7%", 10_000_000L),
+        VipTierSpec(9, "Imperial Violet", 5_000_000_000L, 690_000.0, 169_000.0, "0.35%", "0.7%", 50_000_000L),
+        VipTierSpec(10, "Supreme Gold Emperor", 9_999_999_999L, 1_690_000.0, 690_000.0, "0.4%", "0.8%", 100_000_000L)
+    )
+
+    fun calculateUserVipExp(user: User?): Long {
+        if (user == null) return 0L
+        val gameplayExp = (user.totalGamesPlayed.toLong() * 50L) +
+            user.totalWonAmount.toLong().coerceAtLeast(0L) +
+            user.totalLostAmount.toLong().coerceAtLeast(0L)
+        val tierFloor = when (user.vipTier) {
+            VipTier.DIAMOND -> 20_000_000L
+            VipTier.PLATINUM -> 2_000_000L
+            VipTier.GOLD -> 200_000L
+            VipTier.SILVER -> 30_000L
+            VipTier.BRONZE -> 0L
+        }
+        return maxOf(gameplayExp, tierFloor)
+    }
+
+    fun calculateUserVipLevel(user: User?): Int {
+        if (user == null) return 1
+        val exp = calculateUserVipExp(user)
+        return vipTierSpecs.lastOrNull { exp >= it.expRequired }?.level ?: 1
+    }
+
+    fun getVipMonthlyBonusAmount(level: Int): Double {
+        return vipTierSpecs.firstOrNull { it.level == level }?.monthlyReward ?: 60.0
+    }
+
+    fun getVipLevelUpBonusAmount(level: Int): Double {
+        return vipTierSpecs.firstOrNull { it.level == level }?.levelUpReward ?: 60.0
+    }
+
+    fun getDaysUntilNextVipPayout(): Int {
+        val cal = java.util.Calendar.getInstance()
+        val maxDay = cal.getActualMaximum(java.util.Calendar.DAY_OF_MONTH)
+        val today = cal.get(java.util.Calendar.DAY_OF_MONTH)
+        return (maxDay - today + 1).coerceAtLeast(1)
+    }
+
+    private fun currentVipYearMonth(): String {
+        return java.text.SimpleDateFormat("yyyy-MM", java.util.Locale.US)
+            .format(java.util.Date())
+    }
+
+    fun isVipMonthlyBonusClaimed(mobile: String, level: Int): Boolean {
+        if (mobile.isBlank()) return false
+        val key = "vip_monthly_${mobile}_lvl${level}_${currentVipYearMonth()}"
+        return prefs.getBoolean(key, false)
+    }
+
+    fun isVipLevelUpClaimed(mobile: String, level: Int): Boolean {
+        if (mobile.isBlank()) return false
+        val key = "vip_lvlup_${mobile}_lvl${level}"
+        return prefs.getBoolean(key, false)
+    }
+
+    fun claimVipMonthlyBonus(level: Int): Result<Double> {
+        val user = _currentUser.value ?: return Result.failure(Exception("Please login first"))
+        if (level !in 1..10) return Result.failure(Exception("VIP supports Levels 1 to 10"))
+        val unlockedLevel = calculateUserVipLevel(user)
+        val spec = vipTierSpecs.firstOrNull { it.level == level }
+        if (unlockedLevel < level) {
+            val reqExp = spec?.expRequired ?: 0L
+            return Result.failure(Exception("Reach $reqExp EXP to unlock VIP $level Monthly Bonus"))
+        }
+        if (isVipMonthlyBonusClaimed(user.mobileNumber, level)) {
+            return Result.failure(Exception("VIP $level monthly bonus already claimed this month"))
+        }
+
+        val amount = getVipMonthlyBonusAmount(level)
+        val syncedTier = when {
+            unlockedLevel >= 5 -> VipTier.DIAMOND
+            unlockedLevel == 4 -> VipTier.PLATINUM
+            unlockedLevel == 3 -> VipTier.GOLD
+            unlockedLevel == 2 -> VipTier.SILVER
+            else -> VipTier.BRONZE
+        }
+        val updated = user.copy(
+            vipTier = syncedTier,
+            wallet = user.wallet.copy(bonusBalance = sanitizeMoney(user.wallet.bonusBalance + amount))
+        )
+        prefs.edit().putBoolean("vip_monthly_${user.mobileNumber}_lvl${level}_${currentVipYearMonth()}", true).apply()
+        updateUserInList(updated)
+        syncUserToCloud(updated, isAdminAction = false)
+        _currentUser.value = updated
+        addTransaction(
+            TransactionRecord(
+                id = "VIPM-${System.currentTimeMillis() % 100000}",
+                userName = updated.name,
+                userMobile = updated.mobileNumber,
+                type = TransactionType.GAME_WIN,
+                amount = amount,
+                status = TransactionStatus.APPROVED,
+                paymentMethod = "VIP $level Monthly Bonus 👑",
+                remarks = "VIP $level Monthly Bonus (${currentVipYearMonth()})"
+            )
+        )
+        return Result.success(amount)
+    }
+
+    fun claimVipLevelUpBonus(level: Int): Result<Double> {
+        val user = _currentUser.value ?: return Result.failure(Exception("Please login first"))
+        if (level !in 1..10) return Result.failure(Exception("VIP supports Levels 1 to 10"))
+        val unlockedLevel = calculateUserVipLevel(user)
+        val spec = vipTierSpecs.firstOrNull { it.level == level }
+        if (unlockedLevel < level) {
+            val reqExp = spec?.expRequired ?: 0L
+            return Result.failure(Exception("Reach $reqExp EXP to unlock VIP $level"))
+        }
+        if (isVipLevelUpClaimed(user.mobileNumber, level)) {
+            return Result.failure(Exception("VIP $level level-up reward already claimed"))
+        }
+
+        val amount = getVipLevelUpBonusAmount(level)
+        val syncedTier = when {
+            unlockedLevel >= 5 -> VipTier.DIAMOND
+            unlockedLevel == 4 -> VipTier.PLATINUM
+            unlockedLevel == 3 -> VipTier.GOLD
+            unlockedLevel == 2 -> VipTier.SILVER
+            else -> VipTier.BRONZE
+        }
+        val updated = user.copy(
+            vipTier = syncedTier,
+            wallet = user.wallet.copy(bonusBalance = sanitizeMoney(user.wallet.bonusBalance + amount))
+        )
+        prefs.edit().putBoolean("vip_lvlup_${user.mobileNumber}_lvl${level}", true).apply()
+        updateUserInList(updated)
+        syncUserToCloud(updated, isAdminAction = false)
+        _currentUser.value = updated
+        addTransaction(
+            TransactionRecord(
+                id = "VIPL-${System.currentTimeMillis() % 100000}",
+                userName = updated.name,
+                userMobile = updated.mobileNumber,
+                type = TransactionType.GAME_WIN,
+                amount = amount,
+                status = TransactionStatus.APPROVED,
+                paymentMethod = "VIP $level Upgrade Bonus 💎",
+                remarks = "One-time VIP $level Level Up Reward"
+            )
+        )
+        return Result.success(amount)
+    }
+
+    // =========================================================================
+    // ADVANCE FEATURES: SAFE VAULT (0.1% INTEREST), 7-DAY STREAK, PROMO CODES
+    // =========================================================================
+
+    private fun serializePromoCodes(list: List<PromoGiftCode>): String {
+        val arr = JSONArray()
+        list.forEach { p ->
+            arr.put(
+                JSONObject().apply {
+                    put("code", p.code)
+                    put("bonusAmount", p.bonusAmount)
+                    put("maxUses", p.maxUses)
+                    put("usedCount", p.usedCount)
+                    put("isEnabled", p.isEnabled)
+                    put("description", p.description)
+                    put("createdAt", p.createdAt)
+                }
+            )
+        }
+        return arr.toString()
+    }
+
+    private fun normalizePromoCodeEntry(code: String, description: String): Pair<String, String> {
+        val cleanCode = if (_isMiningOnlyMode.value) {
+            when (code.trim().uppercase()) {
+                "CLUB51VIP50" -> "ANGPTVIP50"
+                "CLUB51LUCKY100" -> "ANGPT100"
+                else -> code.trim().uppercase()
+            }
+        } else {
+            when (code.trim().uppercase()) {
+                "ANGPTVIP50" -> "CLUB51VIP50"
+                "ANGPT100" -> "CLUB51LUCKY100"
+                else -> code.trim().uppercase()
+            }
+        }
+        val cleanDesc = if (_isMiningOnlyMode.value) {
+            when {
+                description.contains("51CLUB", ignoreCase = true) || description.contains("CLUB51", ignoreCase = true) ->
+                    description.replace("51CLUB", "ANGPT MINING", ignoreCase = true)
+                        .replace("CLUB51", "ANGPT", ignoreCase = true)
+                else -> description
+            }
+        } else {
+            when {
+                description.contains("ANGPT", ignoreCase = true) || description.contains("Mining", ignoreCase = true) ->
+                    description.replace("ANGPT MINING", "51CLUB", ignoreCase = true)
+                        .replace("ANGPT", "51CLUB", ignoreCase = true)
+                        .replace("Mining", "51CLUB", ignoreCase = true)
+                else -> description
+            }
+        }
+        return cleanCode to cleanDesc
+    }
+
+    private fun deserializePromoCodes(rawJson: String?): List<PromoGiftCode> {
+        if (rawJson.isNullOrBlank()) return defaultPromoCodes()
+        return try {
+            val arr = JSONArray(rawJson)
+            val result = mutableListOf<PromoGiftCode>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val rawCode = obj.optString("code", "").trim().uppercase()
+                if (rawCode.isBlank()) continue
+                val (code, cleanDesc) = normalizePromoCodeEntry(
+                    rawCode,
+                    obj.optString("description", "51CLUB VIP Gift Code")
+                )
+                result.add(
+                    PromoGiftCode(
+                        code = code,
+                        bonusAmount = sanitizeMoney(obj.optDouble("bonusAmount", 50.0)).coerceAtLeast(1.0),
+                        maxUses = obj.optInt("maxUses", 500).coerceAtLeast(1),
+                        usedCount = obj.optInt("usedCount", 0).coerceAtLeast(0),
+                        isEnabled = obj.optBoolean("isEnabled", true),
+                        description = cleanDesc,
+                        createdAt = obj.optLong("createdAt", System.currentTimeMillis())
+                    )
+                )
+            }
+            if (result.isEmpty()) defaultPromoCodes() else result
+        } catch (_: Exception) {
+            defaultPromoCodes()
+        }
+    }
+
+    private fun parsePromoCodesFromCloud(
+        rawList: List<*>?,
+        current: List<PromoGiftCode>
+    ): List<PromoGiftCode> {
+        if (rawList == null) return current
+        val result = mutableListOf<PromoGiftCode>()
+        rawList.forEach { item ->
+            val m = item as? Map<*, *> ?: return@forEach
+            val rawCode = (m["code"] as? String)?.trim()?.uppercase().orEmpty()
+            if (rawCode.isBlank()) return@forEach
+            val (code, cleanDesc) = normalizePromoCodeEntry(
+                rawCode,
+                (m["description"] as? String) ?: "51CLUB VIP Gift Code"
+            )
+            result.add(
+                PromoGiftCode(
+                    code = code,
+                    bonusAmount = sanitizeMoney((m["bonusAmount"] as? Number)?.toDouble() ?: 50.0).coerceAtLeast(1.0),
+                    maxUses = ((m["maxUses"] as? Number)?.toInt() ?: 500).coerceAtLeast(1),
+                    usedCount = ((m["usedCount"] as? Number)?.toInt() ?: 0).coerceAtLeast(0),
+                    isEnabled = (m["isEnabled"] as? Boolean) ?: true,
+                    description = cleanDesc,
+                    createdAt = (m["createdAt"] as? Number)?.toLong() ?: System.currentTimeMillis()
+                )
+            )
+        }
+        return result
+    }
+
+    private fun promoCodesToCloudList(list: List<PromoGiftCode>): List<Map<String, Any>> {
+        return list.map { p ->
+            hashMapOf<String, Any>(
+                "code" to p.code.trim().uppercase(),
+                "bonusAmount" to sanitizeMoney(p.bonusAmount),
+                "maxUses" to p.maxUses,
+                "usedCount" to p.usedCount,
+                "isEnabled" to p.isEnabled,
+                "description" to p.description,
+                "createdAt" to p.createdAt
+            )
+        }
+    }
+
+    private fun savePromoCodesAndSync(list: List<PromoGiftCode>) {
+        _adminConfig.value = _adminConfig.value.copy(promoCodes = list)
+        prefs.edit().putString("admin_promo_codes_json", serializePromoCodes(list)).apply()
+        writeAdminConfigFields(hashMapOf("promoCodes" to promoCodesToCloudList(list)))
+    }
+
+    fun createOrUpdatePromoCode(
+        rawCode: String,
+        amount: Double,
+        maxUses: Int,
+        description: String
+    ): Result<PromoGiftCode> {
+        val code = rawCode.trim().uppercase().replace(" ", "")
+        if (code.length < 3) return Result.failure(Exception("Code must be at least 3 characters"))
+        if (amount <= 0.0) return Result.failure(Exception("Bonus amount must be greater than ₹0"))
+        val safeMax = maxUses.coerceIn(1, 100_000)
+        val current = _adminConfig.value.promoCodes.toMutableList()
+        val existingIdx = current.indexOfFirst { it.code.equals(code, ignoreCase = true) }
+        val entry = if (existingIdx >= 0) {
+            current[existingIdx].copy(
+                code = code,
+                bonusAmount = sanitizeMoney(amount),
+                maxUses = safeMax,
+                description = description.ifBlank { "VIP Gift Code" }
+            )
+        } else {
+            PromoGiftCode(
+                code = code,
+                bonusAmount = sanitizeMoney(amount),
+                maxUses = safeMax,
+                usedCount = 0,
+                isEnabled = true,
+                description = description.ifBlank { "VIP Gift Code" }
+            )
+        }
+        if (existingIdx >= 0) current[existingIdx] = entry else current.add(0, entry)
+        savePromoCodesAndSync(current)
+        logAudit("PROMO_SAVE", code, "Amount: ₹${entry.bonusAmount}, MaxUses: $safeMax")
+        return Result.success(entry)
+    }
+
+    fun togglePromoCode(code: String, enabled: Boolean) {
+        val updated = _adminConfig.value.promoCodes.map {
+            if (it.code.equals(code, ignoreCase = true)) it.copy(isEnabled = enabled) else it
+        }
+        savePromoCodesAndSync(updated)
+        logAudit("PROMO_TOGGLE", code, "Enabled: $enabled")
+    }
+
+    fun deletePromoCode(code: String) {
+        val updated = _adminConfig.value.promoCodes.filterNot { it.code.equals(code, ignoreCase = true) }
+        savePromoCodesAndSync(updated)
+        logAudit("PROMO_DELETE", code, "Deleted promo code")
+    }
+
+    fun hasUserRedeemedPromo(mobile: String, code: String): Boolean {
+        if (mobile.isBlank()) return false
+        val redeemed = prefs.getStringSet("u_${mobile}_redeemed_promos", emptySet()) ?: emptySet()
+        return redeemed.any { it.equals(code.trim(), ignoreCase = true) }
+    }
+
+    fun redeemPromoCode(rawCode: String): Result<Double> {
+        val user = _currentUser.value ?: return Result.failure(Exception("Please login first"))
+        val code = rawCode.trim().uppercase()
+        if (code.isBlank()) return Result.failure(Exception("Please enter a gift code"))
+
+        val promo = _adminConfig.value.promoCodes.firstOrNull { it.code.equals(code, ignoreCase = true) }
+            ?: return Result.failure(Exception("Invalid gift code: $code"))
+
+        if (!promo.isEnabled) {
+            return Result.failure(Exception("This gift code is currently paused by Admin"))
+        }
+        if (promo.usedCount >= promo.maxUses) {
+            return Result.failure(Exception("This gift code has reached its maximum usage limit"))
+        }
+        if (hasUserRedeemedPromo(user.mobileNumber, code)) {
+            return Result.failure(Exception("You have already redeemed code $code"))
+        }
+
+        val bonusAmt = sanitizeMoney(promo.bonusAmount)
+        val updatedUser = user.copy(
+            wallet = user.wallet.copy(
+                bonusBalance = sanitizeMoney(user.wallet.bonusBalance + bonusAmt)
+            )
+        )
+        val redeemedSet = (prefs.getStringSet("u_${user.mobileNumber}_redeemed_promos", emptySet()) ?: emptySet())
+            .toMutableSet()
+        redeemedSet.add(code)
+        prefs.edit().putStringSet("u_${user.mobileNumber}_redeemed_promos", redeemedSet).apply()
+
+        val updatedPromos = _adminConfig.value.promoCodes.map {
+            if (it.code.equals(code, ignoreCase = true)) it.copy(usedCount = it.usedCount + 1) else it
+        }
+        savePromoCodesAndSync(updatedPromos)
+
+        updateUserInList(updatedUser)
+        syncUserToCloud(updatedUser)
+        _currentUser.value = updatedUser
+
+        addTransaction(
+            TransactionRecord(
+                id = "GIFT-${System.currentTimeMillis() % 100000}",
+                userName = updatedUser.name,
+                userMobile = updatedUser.mobileNumber,
+                type = TransactionType.BONUS_CREDIT,
+                amount = bonusAmt,
+                status = TransactionStatus.APPROVED,
+                paymentMethod = "Gift Code: $code 🎁",
+                remarks = promo.description
+            )
+        )
+        return Result.success(bonusAmt)
+    }
+
+    // ─── SAFE VAULT (0.1% DAILY INTEREST) ───
+    fun calculatePendingSafeInterest(user: User? = _currentUser.value): Double {
+        if (user == null || user.safeVaultBalance <= 0.0 || user.safeLastInterestAt <= 0L) return 0.0
+        val elapsedMs = (System.currentTimeMillis() - user.safeLastInterestAt).coerceAtLeast(0L)
+        val elapsedMinutes = elapsedMs / 60_000.0
+        if (elapsedMinutes < 1.0) return 0.0
+        // 0.1% daily interest prorated by elapsed minutes (1440 mins/day)
+        val rawInterest = user.safeVaultBalance * 0.001 * (elapsedMinutes / 1440.0)
+        return kotlin.math.floor(rawInterest * 100.0) / 100.0
+    }
+
+    fun transferToSafeVault(amount: Double): Result<User> {
+        val user = _currentUser.value ?: return Result.failure(Exception("Please login first"))
+        val safeAmt = sanitizeMoney(amount)
+        if (safeAmt < 1.0) return Result.failure(Exception("Minimum vault transfer is ₹1"))
+        if (user.wallet.totalBalance < safeAmt) {
+            return Result.failure(Exception("Insufficient wallet balance"))
+        }
+
+        var remaining = safeAmt
+        val depDeduct = kotlin.math.min(user.wallet.depositBalance, remaining)
+        remaining -= depDeduct
+        val winDeduct = kotlin.math.min(user.wallet.winningsBalance, remaining)
+        remaining -= winDeduct
+        val bonDeduct = kotlin.math.min(user.wallet.bonusBalance, remaining)
+
+        val accrued = calculatePendingSafeInterest(user)
+        val updatedUser = user.copy(
+            wallet = Wallet(
+                depositBalance = sanitizeMoney(user.wallet.depositBalance - depDeduct),
+                winningsBalance = sanitizeMoney(user.wallet.winningsBalance - winDeduct),
+                bonusBalance = sanitizeMoney(user.wallet.bonusBalance - bonDeduct + accrued)
+            ),
+            safeVaultBalance = sanitizeMoney(user.safeVaultBalance + safeAmt),
+            safeLastInterestAt = System.currentTimeMillis()
+        )
+        updateUserInList(updatedUser)
+        syncUserToCloud(updatedUser)
+        _currentUser.value = updatedUser
+        addTransaction(
+            TransactionRecord(
+                id = "SAFEIN-${System.currentTimeMillis() % 100000}",
+                userName = updatedUser.name,
+                userMobile = updatedUser.mobileNumber,
+                type = TransactionType.ADMIN_BALANCE_ADJUST,
+                amount = safeAmt,
+                status = TransactionStatus.APPROVED,
+                paymentMethod = "Safe Vault Transfer In 🔒",
+                remarks = if (accrued > 0) "Moved ₹${safeAmt.toInt()} to Safe (+₹${String.format("%.2f", accrued)} interest claimed)" else "Moved ₹${safeAmt.toInt()} to 0.1% Interest Safe Vault"
+            )
+        )
+        return Result.success(updatedUser)
+    }
+
+    fun withdrawFromSafeVault(amount: Double): Result<User> {
+        val user = _currentUser.value ?: return Result.failure(Exception("Please login first"))
+        val safeAmt = sanitizeMoney(amount)
+        if (safeAmt < 1.0) return Result.failure(Exception("Minimum transfer out is ₹1"))
+        if (user.safeVaultBalance < safeAmt) {
+            return Result.failure(Exception("Insufficient Safe Vault balance"))
+        }
+
+        val accrued = calculatePendingSafeInterest(user)
+        val newSafe = sanitizeMoney(user.safeVaultBalance - safeAmt)
+        val updatedUser = user.copy(
+            wallet = user.wallet.copy(
+                depositBalance = sanitizeMoney(user.wallet.depositBalance + safeAmt),
+                bonusBalance = sanitizeMoney(user.wallet.bonusBalance + accrued)
+            ),
+            safeVaultBalance = newSafe,
+            safeLastInterestAt = if (newSafe > 0.0) System.currentTimeMillis() else 0L
+        )
+        updateUserInList(updatedUser)
+        syncUserToCloud(updatedUser)
+        _currentUser.value = updatedUser
+        addTransaction(
+            TransactionRecord(
+                id = "SAFEOUT-${System.currentTimeMillis() % 100000}",
+                userName = updatedUser.name,
+                userMobile = updatedUser.mobileNumber,
+                type = TransactionType.ADMIN_BALANCE_ADJUST,
+                amount = safeAmt,
+                status = TransactionStatus.APPROVED,
+                paymentMethod = "Safe Vault Transfer Out 🔓",
+                remarks = "Withdrawn ₹${safeAmt.toInt()} from Safe Vault back to Main Wallet"
+            )
+        )
+        return Result.success(updatedUser)
+    }
+
+    fun claimSafeInterest(): Result<Double> {
+        val user = _currentUser.value ?: return Result.failure(Exception("Please login first"))
+        val interest = calculatePendingSafeInterest(user)
+        if (interest < 0.01) {
+            return Result.failure(Exception("Wait at least 1 minute after deposit to accumulate interest (≥ ₹0.01)"))
+        }
+        val updatedUser = user.copy(
+            wallet = user.wallet.copy(
+                bonusBalance = sanitizeMoney(user.wallet.bonusBalance + interest)
+            ),
+            safeLastInterestAt = System.currentTimeMillis()
+        )
+        updateUserInList(updatedUser)
+        syncUserToCloud(updatedUser)
+        _currentUser.value = updatedUser
+        addTransaction(
+            TransactionRecord(
+                id = "SAFEINT-${System.currentTimeMillis() % 100000}",
+                userName = updatedUser.name,
+                userMobile = updatedUser.mobileNumber,
+                type = TransactionType.BONUS_CREDIT,
+                amount = interest,
+                status = TransactionStatus.APPROVED,
+                paymentMethod = "Safe Vault 0.1% Interest 📈",
+                remarks = "Daily 0.1% Safe Vault interest credited"
+            )
+        )
+        return Result.success(interest)
+    }
+
+    // ─── 7-DAY DAILY CHECK-IN STREAK ───
+    private fun yesterdayDateKey(): String {
+        val cal = java.util.Calendar.getInstance()
+        cal.add(java.util.Calendar.DAY_OF_YEAR, -1)
+        return java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(cal.time)
+    }
+
+    fun canClaimDailyCheckIn(user: User? = _currentUser.value): Boolean {
+        if (user == null || !_adminConfig.value.isDailyBonusEnabled) return false
+        return user.lastCheckInDate != currentDateKey()
+    }
+
+    fun getNextDailyCheckInDay(user: User? = _currentUser.value): Int {
+        if (user == null) return 1
+        val today = currentDateKey()
+        val yesterday = yesterdayDateKey()
+        return when {
+            user.lastCheckInDate == today -> user.dailyCheckInStreak.coerceIn(1, 7)
+            user.lastCheckInDate == yesterday -> ((user.dailyCheckInStreak % 7) + 1)
+            else -> 1
+        }
+    }
+
+    fun getDailyCheckInRewardForDay(day: Int): Double {
+        return sanitizeMoney(_adminConfig.value.dailyCheckInAmount.coerceAtLeast(1.0))
+    }
+
+    fun claimDailyCheckIn(): Result<Pair<Int, Double>> {
+        val user = _currentUser.value ?: return Result.failure(Exception("Please login first"))
+        if (!_adminConfig.value.isDailyBonusEnabled) {
+            return Result.failure(Exception("Daily Check-In Bonus is currently paused by Admin"))
+        }
+        val today = currentDateKey()
+        if (user.lastCheckInDate == today) {
+            return Result.failure(Exception("Today's Day ${user.dailyCheckInStreak} check-in bonus already claimed! Come back tomorrow."))
+        }
+
+        val dayNumber = getNextDailyCheckInDay(user)
+        val reward = getDailyCheckInRewardForDay(dayNumber)
+        val updatedUser = user.copy(
+            wallet = user.wallet.copy(
+                bonusBalance = sanitizeMoney(user.wallet.bonusBalance + reward)
+            ),
+            dailyCheckInStreak = dayNumber,
+            lastCheckInDate = today
+        )
+        updateUserInList(updatedUser)
+        syncUserToCloud(updatedUser)
+        _currentUser.value = updatedUser
+        addTransaction(
+            TransactionRecord(
+                id = "CHK-${System.currentTimeMillis() % 100000}",
+                userName = updatedUser.name,
+                userMobile = updatedUser.mobileNumber,
+                type = TransactionType.BONUS_CREDIT,
+                amount = reward,
+                status = TransactionStatus.APPROVED,
+                paymentMethod = "Daily Check-In Day $dayNumber/7 📅",
+                remarks = "7-Day Streak Check-In Reward (Day $dayNumber)"
+            )
+        )
+        return Result.success(dayNumber to reward)
+    }
+
+    fun updateDailyDepositLimit(limitAmount: Double): Result<User> {
+        val user = _currentUser.value ?: return Result.failure(Exception("Please login first"))
+        val safeLimit = sanitizeMoney(limitAmount).coerceAtLeast(0.0)
+        val updatedUser = user.copy(dailyDepositLimit = safeLimit)
+        updateUserInList(updatedUser)
+        syncUserToCloud(updatedUser)
+        _currentUser.value = updatedUser
+        return Result.success(updatedUser)
+    }
+
+    fun updateUserProfileAvatar(avatarId: String, customAvatarBase64: String? = null): Result<User> {
+        val user = _currentUser.value ?: return Result.failure(Exception("Please login first"))
+        val cleanId = avatarId.ifBlank { "vip_queen" }
+        val nextCustomBase64 = when {
+            customAvatarBase64 != null -> customAvatarBase64
+            else -> user.customAvatarBase64
+        }
+        val updatedUser = user.copy(
+            avatarId = cleanId,
+            customAvatarBase64 = nextCustomBase64
+        )
+        updateUserInList(updatedUser)
+        syncUserToCloud(updatedUser)
+        _currentUser.value = updatedUser
+        return Result.success(updatedUser)
+    }
+
+    // =========================================================================
+    // BIOMETRIC SECURITY, PROVABLY FAIR ENGINE, SALON PRIVE & AI LOBBY
+    // =========================================================================
+
+    fun setBiometricLoginEnabled(enabled: Boolean) {
+        _biometricLoginEnabled.value = enabled
+        prefs.edit().putBoolean("biometric_login_enabled", enabled).apply()
+    }
+
+    fun setBiometricAppLockEnabled(enabled: Boolean) {
+        _biometricAppLockEnabled.value = enabled
+        prefs.edit().putBoolean("biometric_app_lock_enabled", enabled).apply()
+    }
+
+    fun loginWithBiometrics(): Result<User> {
+        val targetMobile = _lastBiometricMobile.value
+            ?: _allUsers.value.firstOrNull()?.mobileNumber
+            ?: return Result.failure(Exception("No saved account found on this device. Please login with Mobile & PIN once."))
+        val saved = loadUserFromPrefs(targetMobile)
+            ?: _allUsers.value.find { it.mobileNumber == targetMobile }
+            ?: return Result.failure(Exception("Saved profile not found."))
+        if (saved.isFrozen) {
+            return Result.failure(Exception("Account suspended: ${saved.freezeReason}"))
+        }
+        _currentUser.value = saved
+        prefs.edit()
+            .putString("active_session_mobile", saved.mobileNumber)
+            .putString("last_biometric_mobile", saved.mobileNumber)
+            .commit()
+        logAudit("BIOMETRIC_LOGIN", saved.mobileNumber, "Face-ID / Biometric Vault Login succeeded for ${saved.id}")
+        syncUserToCloud(saved)
+        setupUserDocListener(saved.mobileNumber)
+        return Result.success(saved)
+    }
+
+    fun updateProvablyFairClientSeed(newSeed: String) {
+        val clean = newSeed.trim().take(36).ifBlank { "CLUB51VIP-777" }
+        _pfClientSeed.value = clean
+        prefs.edit().putString("pf_client_seed", clean).apply()
+    }
+
+    fun rotateProvablyFairServerSeed(): String {
+        val revealed = pfCurrentServerSeed
+        _pfLastRevealedServerSeed.value = revealed
+        pfCurrentServerSeed = ProvablyFairEngine.generateRandomSeed()
+        _pfServerSeedHash.value = ProvablyFairEngine.sha256(pfCurrentServerSeed)
+        _pfNonce.value = 1L
+        return revealed
+    }
+
+    fun recordProvablyFairRound(gameName: String, summaryOutcome: String): ProvablyFairRoundProof {
+        val currentNonce = _pfNonce.value
+        val proof = ProvablyFairEngine.createProofSnapshot(
+            gameName = gameName,
+            currentServerSeed = pfCurrentServerSeed,
+            clientSeed = _pfClientSeed.value,
+            nonce = currentNonce,
+            summaryOutcome = summaryOutcome
+        )
+        _pfNonce.value = currentNonce + 1L
+        _pfRecentProofs.value = (listOf(proof) + _pfRecentProofs.value).take(12)
+        return proof
+    }
+
+    fun setSelectedAvatarStyle(avatarId: String) {
+        _selectedAvatarId.value = avatarId
+        prefs.edit().putString("casino_3d_avatar_id", avatarId).apply()
+    }
+
+    fun createSalonPriveRoom(
+        tableId: String,
+        tableName: String,
+        isSoloPrivate: Boolean,
+        minBet: Double
+    ): SalonPriveRoom {
+        val user = _currentUser.value
+        val hostName = user?.name?.ifBlank { "VIP Host" } ?: "VIP Host"
+        val hostMobile = user?.mobileNumber.orEmpty()
+        val chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+        val code = "VIP-" + (1..4).map { chars[Random.nextInt(chars.length)] }.joinToString("")
+        val room = SalonPriveRoom(
+            roomCode = code,
+            hostName = hostName,
+            hostMobile = hostMobile,
+            tableId = tableId,
+            tableName = tableName,
+            isSoloPrivate = isSoloPrivate,
+            minBet = minBet,
+            seatedPlayers = listOf(hostName)
+        )
+        _activeSalonRoom.value = room
+        firestore?.collection("salonPriveRooms")?.document(code)?.set(
+            hashMapOf(
+                "roomCode" to room.roomCode,
+                "hostName" to room.hostName,
+                "hostMobile" to room.hostMobile,
+                "tableId" to room.tableId,
+                "tableName" to room.tableName,
+                "isSoloPrivate" to room.isSoloPrivate,
+                "minBet" to room.minBet,
+                "seatedPlayers" to room.seatedPlayers,
+                "createdAt" to room.createdAt
+            )
+        )
+        listenToSalonRoom(code)
+        return room
+    }
+
+    fun joinSalonPriveRoom(rawCode: String, onResult: (Result<SalonPriveRoom>) -> Unit) {
+        val code = rawCode.trim().uppercase()
+        if (code.isBlank()) {
+            onResult(Result.failure(Exception("Please enter a valid Salon Privé Invite Code")))
+            return
+        }
+        val playerName = _currentUser.value?.name?.ifBlank { "VIP Guest" } ?: "VIP Guest"
+        val db = firestore
+        if (db == null) {
+            onResult(Result.failure(Exception("Cloud Salon sync unavailable")))
+            return
+        }
+        val docRef = db.collection("salonPriveRooms").document(code)
+        docRef.get()
+            .addOnSuccessListener { snap ->
+                if (!snap.exists()) {
+                    onResult(Result.failure(Exception("Private room $code not found or expired.")))
+                    return@addOnSuccessListener
+                }
+                val isSolo = snap.getBoolean("isSoloPrivate") ?: false
+                if (isSolo) {
+                    onResult(Result.failure(Exception("Room $code is locked for Solo Privé play.")))
+                    return@addOnSuccessListener
+                }
+                @Suppress("UNCHECKED_CAST")
+                val existingPlayers = (snap.get("seatedPlayers") as? List<String>).orEmpty()
+                val updatedPlayers = if (playerName in existingPlayers) existingPlayers else existingPlayers + playerName
+                docRef.update("seatedPlayers", updatedPlayers)
+                val room = SalonPriveRoom(
+                    roomCode = code,
+                    hostName = snap.getString("hostName") ?: "VIP Host",
+                    hostMobile = snap.getString("hostMobile") ?: "",
+                    tableId = snap.getString("tableId") ?: "tbl_roulette_1",
+                    tableName = snap.getString("tableName") ?: "Salon Privé Roulette",
+                    isSoloPrivate = false,
+                    minBet = snap.getDouble("minBet") ?: 100.0,
+                    seatedPlayers = updatedPlayers,
+                    createdAt = snap.getLong("createdAt") ?: System.currentTimeMillis()
+                )
+                _activeSalonRoom.value = room
+                listenToSalonRoom(code)
+                onResult(Result.success(room))
+            }
+            .addOnFailureListener { e ->
+                onResult(Result.failure(Exception(e.localizedMessage ?: "Failed to join Salon Privé room")))
+            }
+    }
+
+    private fun listenToSalonRoom(code: String) {
+        salonRoomListener?.remove()
+        salonRoomListener = firestore?.collection("salonPriveRooms")?.document(code)
+            ?.addSnapshotListener { snap, _ ->
+                if (snap != null && snap.exists()) {
+                    @Suppress("UNCHECKED_CAST")
+                    val players = (snap.get("seatedPlayers") as? List<String>).orEmpty()
+                    _activeSalonRoom.value = SalonPriveRoom(
+                        roomCode = code,
+                        hostName = snap.getString("hostName") ?: "VIP Host",
+                        hostMobile = snap.getString("hostMobile") ?: "",
+                        tableId = snap.getString("tableId") ?: "tbl_roulette_1",
+                        tableName = snap.getString("tableName") ?: "Salon Privé Roulette",
+                        isSoloPrivate = snap.getBoolean("isSoloPrivate") ?: false,
+                        minBet = snap.getDouble("minBet") ?: 100.0,
+                        seatedPlayers = players,
+                        createdAt = snap.getLong("createdAt") ?: System.currentTimeMillis()
+                    )
+                }
+            }
+    }
+
+    fun leaveSalonPriveRoom() {
+        salonRoomListener?.remove()
+        salonRoomListener = null
+        _activeSalonRoom.value = null
+    }
+
+    // =========================================================================
+    // CRYPTO MINING & 16% MONTHLY INVESTMENT ENGINE + FINGERPRINT VAULT LOCK
+    // =========================================================================
+
+    fun setCryptoVaultLockEnabled(enabled: Boolean) {
+        _cryptoVaultLockEnabled.value = enabled
+        prefs.edit().putBoolean("crypto_vault_lock_enabled", enabled).apply()
+        logAudit("CRYPTO_VAULT_LOCK", _currentUser.value?.mobileNumber ?: "SYSTEM", "Crypto Vault Fingerprint Lock = $enabled")
+    }
+
+    fun updateAdminCryptoSettings(
+        enabled: Boolean,
+        monthlyReturnPct: Double,
+        withdrawalGstPct: Double,
+        enabledCoins: List<String>
+    ) {
+        updateBitcoinMiningControl(
+            enabled = enabled,
+            monthlyReturnPct = monthlyReturnPct,
+            apyPct = (monthlyReturnPct * 12.0).coerceIn(6.0, 2400.0),
+            hashrateMultiplier = _adminConfig.value.btcHashrateMultiplier,
+            withdrawalGstPct = withdrawalGstPct,
+            enabledCoins = enabledCoins,
+            liveVideoEnabled = _adminConfig.value.isLiveMiningVideoEnabled,
+            liveStreamUrl = _adminConfig.value.btcLiveStreamUrl,
+            poolLabel = _adminConfig.value.btcPoolDifficultyLabel
+        )
+    }
+
+    fun updateBitcoinMiningControl(
+        enabled: Boolean,
+        monthlyReturnPct: Double,
+        apyPct: Double,
+        hashrateMultiplier: Double,
+        withdrawalGstPct: Double,
+        enabledCoins: List<String>,
+        liveVideoEnabled: Boolean,
+        liveStreamUrl: String,
+        poolLabel: String
+    ) {
+        val cleanReturn = monthlyReturnPct.coerceIn(0.5, 200.0)
+        val cleanApy = apyPct.coerceIn(1.0, 2400.0)
+        val cleanMult = hashrateMultiplier.coerceIn(0.25, 10.0)
+        val cleanGst = withdrawalGstPct.coerceIn(0.0, 50.0)
+        val cleanCoins = enabledCoins.map { it.trim().uppercase() }.distinct()
+            .ifEmpty { listOf("BTC") }
+        val cleanUrl = liveStreamUrl.trim().ifBlank {
+            "https://m.youtube.com/results?search_query=bitcoin+mining+farm+live+4k"
+        }
+        val cleanPool = poolLabel.trim().ifBlank { "AntPool • SHA-256D • 24x7 Verified" }
+
+        _adminConfig.value = _adminConfig.value.copy(
+            isCryptoMiningEnabled = enabled,
+            cryptoMonthlyReturnPct = cleanReturn,
+            btcMiningApyPct = cleanApy,
+            btcHashrateMultiplier = cleanMult,
+            withdrawalGstPercent = cleanGst,
+            enabledCryptoCoins = cleanCoins,
+            isLiveMiningVideoEnabled = liveVideoEnabled,
+            btcLiveStreamUrl = cleanUrl,
+            btcPoolDifficultyLabel = cleanPool
+        )
+        prefs.edit()
+            .putBoolean("crypto_mining_enabled", enabled)
+            .putFloat("crypto_monthly_return_pct", cleanReturn.toFloat())
+            .putFloat("btc_mining_apy_pct", cleanApy.toFloat())
+            .putFloat("btc_hashrate_multiplier", cleanMult.toFloat())
+            .putFloat("withdrawal_gst_percent", cleanGst.toFloat())
+            .putString("crypto_enabled_coins", cleanCoins.joinToString(","))
+            .putBoolean("btc_live_mining_video_enabled", liveVideoEnabled)
+            .putString("btc_live_stream_url", cleanUrl)
+            .putString("btc_pool_difficulty_label", cleanPool)
+            .apply()
+        syncAdminConfigToCloud()
+        logAudit(
+            "ADMIN_BTC_MINING_CONTROL",
+            "SYSTEM",
+            "Mining=$enabled, ROI=${cleanReturn}%/mo, APY=${cleanApy}%, Mult=${cleanMult}x, LiveVideo=$liveVideoEnabled, GST=${cleanGst}%"
+        )
+    }
+
+    fun adminSaveMiningPlan(plan: DashboardInvestPlan): Result<DashboardInvestPlan> {
+        val cleanTitle = plan.title.trim()
+        if (cleanTitle.length < 2) {
+            return Result.failure(Exception("Plan name kam se kam 2 characters ka hona chahiye"))
+        }
+        if (plan.priceInr < 100.0) {
+            return Result.failure(Exception("Plan price kam se kam ₹100 honi chahiye"))
+        }
+        val cleanDays = plan.durationDays.coerceIn(1, 1095)
+        val cleanRate = plan.monthlyReturnPct.coerceIn(0.5, 200.0)
+        val sanitizedPlan = plan.copy(
+            id = plan.id.trim().ifBlank { "plan_${System.currentTimeMillis()}_${Random.nextInt(100, 999)}" },
+            title = cleanTitle,
+            sectionLabel = plan.sectionLabel.trim().ifBlank { "${plan.tier.label} • ₹${plan.priceInr.toInt()}" },
+            ribbonBadge = plan.ribbonBadge.trim().ifBlank { "★ ${cleanDays}D Plan" },
+            priceInr = sanitizeMoney(plan.priceInr),
+            durationDays = cleanDays,
+            monthlyReturnPct = cleanRate,
+            rigPowerLabel = plan.rigPowerLabel.trim().ifBlank { "120 GH/s Rig" }
+        )
+
+        val currentBase = DashboardPlanCatalog.resolvePlans(
+            monthlyReturnPct = _adminConfig.value.cryptoMonthlyReturnPct,
+            customPlans = _adminConfig.value.customMiningPlans
+        ).toMutableList()
+        val existingIdx = currentBase.indexOfFirst { it.id == sanitizedPlan.id }
+        val isEdit = existingIdx >= 0
+        if (isEdit) {
+            currentBase[existingIdx] = sanitizedPlan
+        } else {
+            currentBase.add(0, sanitizedPlan)
+        }
+
+        _adminConfig.value = _adminConfig.value.copy(customMiningPlans = currentBase)
+        prefs.edit().putString("custom_mining_plans_json", DashboardPlanCatalog.serializePlans(currentBase)).apply()
+        syncAdminConfigToCloud()
+        logAudit(
+            if (isEdit) "ADMIN_UPDATE_PLAN" else "ADMIN_ADD_PLAN",
+            "PLAN_PROGRAM",
+            "${if (isEdit) "Updated" else "Added"} ${sanitizedPlan.title}: ₹${sanitizedPlan.priceInr.toInt()} • ${sanitizedPlan.durationDays}D @ ${sanitizedPlan.monthlyReturnPct}%/mo"
+        )
+        return Result.success(sanitizedPlan)
+    }
+
+    fun adminToggleMiningPlanEnabled(planId: String, enabled: Boolean): Result<Unit> {
+        val currentBase = DashboardPlanCatalog.resolvePlans(
+            monthlyReturnPct = _adminConfig.value.cryptoMonthlyReturnPct,
+            customPlans = _adminConfig.value.customMiningPlans
+        )
+        val idx = currentBase.indexOfFirst { it.id == planId }
+        if (idx < 0) return Result.failure(Exception("Plan not found"))
+        val updated = currentBase.map { if (it.id == planId) it.copy(isEnabled = enabled) else it }
+        _adminConfig.value = _adminConfig.value.copy(customMiningPlans = updated)
+        prefs.edit().putString("custom_mining_plans_json", DashboardPlanCatalog.serializePlans(updated)).apply()
+        syncAdminConfigToCloud()
+        logAudit("ADMIN_TOGGLE_PLAN", "PLAN_PROGRAM", "${currentBase[idx].title} set enabled=$enabled")
+        return Result.success(Unit)
+    }
+
+    fun adminDeleteMiningPlan(planId: String): Result<Unit> {
+        val currentBase = DashboardPlanCatalog.resolvePlans(
+            monthlyReturnPct = _adminConfig.value.cryptoMonthlyReturnPct,
+            customPlans = _adminConfig.value.customMiningPlans
+        )
+        val target = currentBase.find { it.id == planId } ?: return Result.failure(Exception("Plan not found"))
+        if (currentBase.size <= 1) {
+            return Result.failure(Exception("Kam se kam 1 plan active rakhna zaroori hai"))
+        }
+        val updated = currentBase.filterNot { it.id == planId }
+        _adminConfig.value = _adminConfig.value.copy(customMiningPlans = updated)
+        prefs.edit().putString("custom_mining_plans_json", DashboardPlanCatalog.serializePlans(updated)).apply()
+        syncAdminConfigToCloud()
+        logAudit("ADMIN_DELETE_PLAN", "PLAN_PROGRAM", "Removed plan ${target.title} (₹${target.priceInr.toInt()})")
+        return Result.success(Unit)
+    }
+
+    fun adminResetDefaultMiningPlans(): Result<Unit> {
+        _adminConfig.value = _adminConfig.value.copy(customMiningPlans = emptyList())
+        prefs.edit().remove("custom_mining_plans_json").apply()
+        syncAdminConfigToCloud()
+        logAudit("ADMIN_RESET_PLANS", "PLAN_PROGRAM", "Reset all plans back to ANGPT MINING defaults")
+        return Result.success(Unit)
+    }
+
+    fun adminManageCryptoPosition(
+        positionId: String,
+        bonusYieldInr: Double = 0.0,
+        newMonthlyRatePct: Double? = null,
+        setActive: Boolean? = null,
+        forceSettle: Boolean = false
+    ): Result<String> {
+        val pos = _cryptoPositions.value.find { it.id == positionId }
+            ?: return Result.failure(Exception("Mining rig position not found"))
+        val targetUser = _allUsers.value.find { it.mobileNumber == pos.userMobile }
+            ?: _currentUser.value?.takeIf { it.mobileNumber == pos.userMobile }
+
+        val now = System.currentTimeMillis()
+        var messageSummary = ""
+
+        if (forceSettle && pos.isActive) {
+            val accrued = sanitizeMoney(CryptoRoiCalculator.calculateAccruedYield(pos, now))
+            val settleAmount = sanitizeMoney(pos.principalInr + accrued + bonusYieldInr.coerceAtLeast(0.0))
+            val updatedPos = pos.copy(
+                lastClaimedAtMs = now,
+                totalClaimedInr = sanitizeMoney(pos.totalClaimedInr + accrued + bonusYieldInr.coerceAtLeast(0.0)),
+                isActive = false
+            )
+            val updatedList = _cryptoPositions.value.map { if (it.id == positionId) updatedPos else it }
+            _cryptoPositions.value = updatedList
+            prefs.edit().putString("crypto_positions_json", serializeCryptoPositions(updatedList)).apply()
+            syncCryptoPositionToCloud(updatedPos)
+
+            if (targetUser != null) {
+                val updatedUser = targetUser.copy(
+                    wallet = targetUser.wallet.copy(
+                        winningsBalance = sanitizeMoney(targetUser.wallet.winningsBalance + settleAmount)
+                    ),
+                    totalWonAmount = sanitizeMoney(targetUser.totalWonAmount + accrued + bonusYieldInr.coerceAtLeast(0.0))
+                )
+                updateUserInList(updatedUser)
+                if (_currentUser.value?.mobileNumber == updatedUser.mobileNumber) {
+                    _currentUser.value = updatedUser
+                    saveUserLocal(updatedUser)
+                }
+                syncUserToCloud(updatedUser)
+                addTransaction(
+                    TransactionRecord(
+                        id = "STL-${Random.nextInt(10000, 99999)}",
+                        userName = updatedUser.name,
+                        userMobile = updatedUser.mobileNumber,
+                        type = TransactionType.ADMIN_CREDIT,
+                        amount = settleAmount,
+                        status = TransactionStatus.APPROVED,
+                        paymentMethod = "ANGPT Bitcoin Rig Settlement",
+                        remarks = "Admin settled ${pos.coinId} rig (Principal + Yield ₹${String.format("%.2f", settleAmount)})"
+                    )
+                )
+            }
+            messageSummary = "Settled rig ${pos.id} (+₹${String.format("%.2f", settleAmount)})"
+        } else {
+            val cleanBonus = bonusYieldInr.coerceAtLeast(0.0)
+            val cleanRate = newMonthlyRatePct?.coerceIn(0.5, 200.0) ?: pos.monthlyReturnPct
+            val nextActive = setActive ?: pos.isActive
+
+            val updatedPos = pos.copy(
+                monthlyReturnPct = cleanRate,
+                isActive = nextActive,
+                totalClaimedInr = sanitizeMoney(pos.totalClaimedInr + cleanBonus)
+            )
+            val updatedList = _cryptoPositions.value.map { if (it.id == positionId) updatedPos else it }
+            _cryptoPositions.value = updatedList
+            prefs.edit().putString("crypto_positions_json", serializeCryptoPositions(updatedList)).apply()
+            syncCryptoPositionToCloud(updatedPos)
+
+            if (cleanBonus > 0.0 && targetUser != null) {
+                val updatedUser = targetUser.copy(
+                    wallet = targetUser.wallet.copy(
+                        winningsBalance = sanitizeMoney(targetUser.wallet.winningsBalance + cleanBonus)
+                    ),
+                    totalWonAmount = sanitizeMoney(targetUser.totalWonAmount + cleanBonus)
+                )
+                updateUserInList(updatedUser)
+                if (_currentUser.value?.mobileNumber == updatedUser.mobileNumber) {
+                    _currentUser.value = updatedUser
+                    saveUserLocal(updatedUser)
+                }
+                syncUserToCloud(updatedUser)
+                addTransaction(
+                    TransactionRecord(
+                        id = "MYL-${Random.nextInt(10000, 99999)}",
+                        userName = updatedUser.name,
+                        userMobile = updatedUser.mobileNumber,
+                        type = TransactionType.BONUS_CREDIT,
+                        amount = cleanBonus,
+                        status = TransactionStatus.APPROVED,
+                        paymentMethod = "Bitcoin Mining Yield Boost",
+                        remarks = "Admin credited +₹${String.format("%.2f", cleanBonus)} mining yield (${pos.coinId})"
+                    )
+                )
+            }
+            messageSummary = "Updated ${pos.coinId} rig: Rate=${cleanRate}%/mo, Active=$nextActive" +
+                if (cleanBonus > 0.0) ", +₹${cleanBonus.toInt()} credited" else ""
+        }
+
+        logAudit("ADMIN_RIG_CONTROL", pos.userMobile, messageSummary)
+        return Result.success(messageSummary)
+    }
+
+    fun getUserCryptoPositions(mobile: String? = _currentUser.value?.mobileNumber): List<CryptoInvestmentPosition> {
+        if (mobile.isNullOrBlank()) return emptyList()
+        return _cryptoPositions.value.filter { it.userMobile == mobile }
+    }
+
+    fun startCryptoInvestment(
+        coin: CryptoCoin,
+        amount: Double,
+        durationMonths: Int,
+        isCompounded: Boolean,
+        planName: String = "",
+        durationDays: Int = 0,
+        overrideMonthlyReturnPct: Double? = null
+    ): Result<CryptoInvestmentPosition> {
+        val user = _currentUser.value ?: return Result.failure(Exception("Please login first"))
+        val cfg = _adminConfig.value
+        if (!cfg.isCryptoMiningEnabled) {
+            return Result.failure(Exception("Crypto Mining & Investment is currently paused by Admin."))
+        }
+        if (coin.id !in cfg.enabledCryptoCoins) {
+            return Result.failure(Exception("${coin.displayName} (${coin.symbol}) is currently disabled by Admin."))
+        }
+        if (amount < 100.0) {
+            return Result.failure(Exception("Minimum investment / mining amount is ₹100"))
+        }
+        if (user.wallet.totalBalance < amount) {
+            return Result.failure(Exception("Insufficient wallet balance. Available: ₹${String.format("%.2f", user.wallet.totalBalance)}. Add funds via UPI Deposit."))
+        }
+
+        // Debit Deposit first, then Winnings, then Bonus so winnings stay protected when possible
+        var remaining = amount
+        val depDeduct = kotlin.math.min(user.wallet.depositBalance, remaining)
+        remaining -= depDeduct
+        val winDeduct = kotlin.math.min(user.wallet.winningsBalance, remaining)
+        remaining -= winDeduct
+        val bonDeduct = kotlin.math.min(user.wallet.bonusBalance, remaining)
+
+        val updatedWallet = Wallet(
+            depositBalance = sanitizeMoney(user.wallet.depositBalance - depDeduct),
+            winningsBalance = sanitizeMoney(user.wallet.winningsBalance - winDeduct),
+            bonusBalance = sanitizeMoney(user.wallet.bonusBalance - bonDeduct)
+        )
+        val updatedUser = user.copy(wallet = updatedWallet)
+        _currentUser.value = updatedUser
+        updateUserInList(updatedUser)
+        saveUserLocal(updatedUser)
+        syncUserToCloud(updatedUser)
+
+        val now = System.currentTimeMillis()
+        val effectiveDays = if (durationDays > 0) durationDays else durationMonths.coerceIn(1, 36) * 30
+        val effectiveMonthlyRate = overrideMonthlyReturnPct?.coerceIn(0.5, 200.0) ?: cfg.cryptoMonthlyReturnPct
+        val pos = CryptoInvestmentPosition(
+            id = "CRYP-${now}-${Random.nextInt(100, 999)}",
+            userMobile = user.mobileNumber,
+            coinId = coin.id,
+            principalInr = sanitizeMoney(amount),
+            monthlyReturnPct = effectiveMonthlyRate,
+            durationMonths = durationMonths.coerceIn(1, 36),
+            isCompounded = isCompounded,
+            startedAtMs = now,
+            lastClaimedAtMs = now,
+            totalClaimedInr = 0.0,
+            isActive = true,
+            planName = planName.ifBlank { "${coin.symbol} Cloud Plan" },
+            durationDays = effectiveDays,
+            lastHourlyCreditAtMs = now,
+            totalHourlyCreditedInr = 0.0,
+            hourlyCreditsCount = 0
+        )
+
+        val updatedList = listOf(pos) + _cryptoPositions.value
+        _cryptoPositions.value = updatedList
+        prefs.edit().putString("crypto_positions_json", serializeCryptoPositions(updatedList)).apply()
+        syncCryptoPositionToCloud(pos)
+
+        addTransaction(
+            TransactionRecord(
+                id = "INV-${Random.nextInt(10000, 99999)}",
+                userName = user.name,
+                userMobile = user.mobileNumber,
+                type = TransactionType.GAME_BET,
+                amount = amount,
+                status = TransactionStatus.APPROVED,
+                paymentMethod = "Crypto Mining Vault",
+                remarks = "Started ${pos.planName} • ${coin.symbol} (${effectiveDays}D @ ${pos.monthlyReturnPct}%/mo)"
+            )
+        )
+        logAudit("CRYPTO_INVEST", user.mobileNumber, "Invested ₹${amount.toInt()} in ${pos.planName} (${coin.symbol}) @ ${pos.monthlyReturnPct}%/mo")
+        return Result.success(pos)
+    }
+
+    fun claimCryptoMiningYield(positionId: String): Result<Double> {
+        val user = _currentUser.value ?: return Result.failure(Exception("Please login first"))
+        val pos = _cryptoPositions.value.find { it.id == positionId && it.userMobile == user.mobileNumber }
+            ?: return Result.failure(Exception("Mining position not found"))
+        if (!pos.isActive) return Result.failure(Exception("Position is already closed"))
+
+        val now = System.currentTimeMillis()
+        val accrued = sanitizeMoney(CryptoRoiCalculator.calculateAccruedYield(pos, now))
+        if (accrued < 0.01) {
+            return Result.failure(Exception("Mined yield is still accumulating (min ₹0.01 required to claim)."))
+        }
+
+        val updatedPos = pos.copy(
+            lastClaimedAtMs = now,
+            totalClaimedInr = sanitizeMoney(pos.totalClaimedInr + accrued)
+        )
+        val updatedList = _cryptoPositions.value.map { if (it.id == positionId) updatedPos else it }
+        _cryptoPositions.value = updatedList
+        prefs.edit().putString("crypto_positions_json", serializeCryptoPositions(updatedList)).apply()
+        syncCryptoPositionToCloud(updatedPos)
+
+        val updatedWallet = user.wallet.copy(
+            winningsBalance = sanitizeMoney(user.wallet.winningsBalance + accrued)
+        )
+        val updatedUser = user.copy(
+            wallet = updatedWallet,
+            totalWonAmount = sanitizeMoney(user.totalWonAmount + accrued)
+        )
+        _currentUser.value = updatedUser
+        updateUserInList(updatedUser)
+        saveUserLocal(updatedUser)
+        syncUserToCloud(updatedUser)
+
+        addTransaction(
+            TransactionRecord(
+                id = "YLD-${Random.nextInt(10000, 99999)}",
+                userName = user.name,
+                userMobile = user.mobileNumber,
+                type = TransactionType.BONUS_CREDIT,
+                amount = accrued,
+                status = TransactionStatus.APPROVED,
+                paymentMethod = "Crypto Mining Yield",
+                remarks = "Claimed ${pos.coinId} mining profit (₹${String.format("%.2f", accrued)})"
+            )
+        )
+        return Result.success(accrued)
+    }
+
+    fun withdrawDailyPlanAccrual(
+        positionId: String,
+        nowMs: Long = System.currentTimeMillis()
+    ): Result<DailyWithdrawalReceipt> {
+        val user = _currentUser.value ?: return Result.failure(Exception("Please login first"))
+        val pos = _cryptoPositions.value.find { it.id == positionId && it.userMobile == user.mobileNumber }
+            ?: return Result.failure(Exception("Mining plan position not found"))
+        if (!pos.isActive) return Result.failure(Exception("This plan is already closed/settled"))
+        if (pos.remainingDailyClaims <= 0) {
+            return Result.failure(Exception("All ${pos.effectiveDurationDays} daily payouts for ${pos.planName} are already completed."))
+        }
+
+        val todayKey = CryptoRoiCalculator.todayDateKey(nowMs)
+        if (pos.lastDailyWithdrawDate == todayKey) {
+            val countdown = CryptoRoiCalculator.formatCountdownHms(CryptoRoiCalculator.millisUntilNextDay(nowMs))
+            return Result.failure(
+                Exception("Aaj ka Daily Withdrawal (₹${String.format(Locale.US, "%.2f", pos.exactDailyAccrualInr)}) pehle hi ho chuka hai! Next withdrawal in $countdown.")
+            )
+        }
+
+        val dailyAmount = sanitizeMoney(pos.exactDailyAccrualInr)
+        if (dailyAmount < 0.01) {
+            return Result.failure(Exception("Calculated daily accrual is below ₹0.01"))
+        }
+
+        val newDayCount = pos.dailyWithdrawCount + 1
+        val nextHourlyAnchor = maxOf(pos.effectiveHourlyAnchorMs(), nowMs + (24L * CryptoRoiCalculator.MILLIS_PER_HOUR))
+        val updatedPos = pos.copy(
+            lastClaimedAtMs = nowMs,
+            totalClaimedInr = sanitizeMoney(pos.totalClaimedInr + dailyAmount),
+            lastDailyWithdrawDate = todayKey,
+            dailyWithdrawCount = newDayCount,
+            lastHourlyCreditAtMs = nextHourlyAnchor
+        )
+        val updatedList = _cryptoPositions.value.map { if (it.id == positionId) updatedPos else it }
+        _cryptoPositions.value = updatedList
+        prefs.edit().putString("crypto_positions_json", serializeCryptoPositions(updatedList)).apply()
+        syncCryptoPositionToCloud(updatedPos)
+
+        val updatedWallet = user.wallet.copy(
+            winningsBalance = sanitizeMoney(user.wallet.winningsBalance + dailyAmount)
+        )
+        val updatedUser = user.copy(
+            wallet = updatedWallet,
+            totalWonAmount = sanitizeMoney(user.totalWonAmount + dailyAmount)
+        )
+        _currentUser.value = updatedUser
+        updateUserInList(updatedUser)
+        saveUserLocal(updatedUser)
+        syncUserToCloud(updatedUser)
+
+        val label = pos.planName.ifBlank { "${pos.coinId} Plan" }
+        addTransaction(
+            TransactionRecord(
+                id = "DWD-${Random.nextInt(10000, 99999)}",
+                userName = user.name,
+                userMobile = user.mobileNumber,
+                type = TransactionType.BONUS_CREDIT,
+                amount = dailyAmount,
+                status = TransactionStatus.APPROVED,
+                paymentMethod = "Daily Plan Withdrawal",
+                remarks = "Daily Withdrawal • $label (Day $newDayCount/${pos.effectiveDurationDays}) • ₹${String.format(Locale.US, "%.2f", dailyAmount)}"
+            )
+        )
+        logAudit(
+            "DAILY_PLAN_WITHDRAW",
+            user.mobileNumber,
+            "Withdrew daily accrual ₹${String.format(Locale.US, "%.2f", dailyAmount)} for $label (Day $newDayCount/${pos.effectiveDurationDays})"
+        )
+        return Result.success(
+            DailyWithdrawalReceipt(
+                positionId = pos.id,
+                planName = label,
+                coinId = pos.coinId,
+                amountInr = dailyAmount,
+                dayNumber = newDayCount,
+                totalDays = pos.effectiveDurationDays,
+                dateKey = todayKey
+            )
+        )
+    }
+
+    fun withdrawAllEligibleDailyAccruals(
+        nowMs: Long = System.currentTimeMillis()
+    ): Result<DailyWithdrawalBatchReceipt> {
+        val user = _currentUser.value ?: return Result.failure(Exception("Please login first"))
+        val todayKey = CryptoRoiCalculator.todayDateKey(nowMs)
+        val eligible = _cryptoPositions.value.filter {
+            it.userMobile == user.mobileNumber && it.canWithdrawDailyToday(todayKey)
+        }
+        if (eligible.isEmpty()) {
+            val countdown = CryptoRoiCalculator.formatCountdownHms(CryptoRoiCalculator.millisUntilNextDay(nowMs))
+            return Result.failure(Exception("Aaj ke sabhi eligible plans ka Daily Withdrawal ho chuka hai. Next window in $countdown."))
+        }
+
+        val eligibleIds = eligible.map { it.id }.toSet()
+        var totalBatchAmount = 0.0
+        val updatedPositions = _cryptoPositions.value.map { pos ->
+            if (pos.id in eligibleIds) {
+                val dailyAmt = sanitizeMoney(pos.exactDailyAccrualInr)
+                totalBatchAmount += dailyAmt
+                val nextHourlyAnchor = maxOf(pos.effectiveHourlyAnchorMs(), nowMs + (24L * CryptoRoiCalculator.MILLIS_PER_HOUR))
+                val newPos = pos.copy(
+                    lastClaimedAtMs = nowMs,
+                    totalClaimedInr = sanitizeMoney(pos.totalClaimedInr + dailyAmt),
+                    lastDailyWithdrawDate = todayKey,
+                    dailyWithdrawCount = pos.dailyWithdrawCount + 1,
+                    lastHourlyCreditAtMs = nextHourlyAnchor
+                )
+                syncCryptoPositionToCloud(newPos)
+                newPos
+            } else {
+                pos
+            }
+        }
+        totalBatchAmount = sanitizeMoney(totalBatchAmount)
+
+        _cryptoPositions.value = updatedPositions
+        prefs.edit().putString("crypto_positions_json", serializeCryptoPositions(updatedPositions)).apply()
+
+        val updatedWallet = user.wallet.copy(
+            winningsBalance = sanitizeMoney(user.wallet.winningsBalance + totalBatchAmount)
+        )
+        val updatedUser = user.copy(
+            wallet = updatedWallet,
+            totalWonAmount = sanitizeMoney(user.totalWonAmount + totalBatchAmount)
+        )
+        _currentUser.value = updatedUser
+        updateUserInList(updatedUser)
+        saveUserLocal(updatedUser)
+        syncUserToCloud(updatedUser)
+
+        addTransaction(
+            TransactionRecord(
+                id = "DWDB-${Random.nextInt(10000, 99999)}",
+                userName = user.name,
+                userMobile = user.mobileNumber,
+                type = TransactionType.BONUS_CREDIT,
+                amount = totalBatchAmount,
+                status = TransactionStatus.APPROVED,
+                paymentMethod = "Daily Plan Withdrawal",
+                remarks = "Batch Daily Withdrawal (${eligible.size} plans) • ₹${String.format(Locale.US, "%.2f", totalBatchAmount)}"
+            )
+        )
+        logAudit(
+            "DAILY_PLAN_BATCH_WITHDRAW",
+            user.mobileNumber,
+            "Batch withdrew ₹${String.format(Locale.US, "%.2f", totalBatchAmount)} across ${eligible.size} active plans"
+        )
+        return Result.success(
+            DailyWithdrawalBatchReceipt(
+                plansWithdrawnCount = eligible.size,
+                totalAmountInr = totalBatchAmount,
+                dateKey = todayKey
+            )
+        )
+    }
+
+    /**
+     * Automatically credits 1/24th of each active plan's Daily Profit into the user's
+     * withdrawable balance (`winningsBalance`) for every completed elapsed hour.
+     */
+    fun processHourlyProfitAutoCredits(
+        nowMs: Long = System.currentTimeMillis()
+    ): Result<HourlyProfitBatchReceipt> = synchronized(this) {
+        val user = _currentUser.value ?: return Result.failure(Exception("Please login first"))
+        val duePositions = _cryptoPositions.value.filter {
+            it.userMobile == user.mobileNumber && it.pendingHourlyCount(nowMs) > 0
+        }
+        if (duePositions.isEmpty()) {
+            return Result.success(
+                HourlyProfitBatchReceipt(
+                    plansCreditedCount = 0,
+                    hoursCreditedTotal = 0,
+                    totalAmountInr = 0.0,
+                    creditedAtMs = nowMs
+                )
+            )
+        }
+
+        val dueById = duePositions.associateBy { it.id }
+        var totalCreditAmount = 0.0
+        var totalHoursCredited = 0
+        var creditedPlans = 0
+        val hourlyHistoryEntries = mutableListOf<TransactionRecord>()
+
+        val updatedPositions = _cryptoPositions.value.map { pos ->
+            if (pos.id in dueById) {
+                val dueHours = pos.pendingHourlyCount(nowMs)
+                val perHourAmt = sanitizeMoney(pos.hourlyYieldInr)
+                val dueAmt = sanitizeMoney(perHourAmt * dueHours)
+                if (dueHours > 0 && perHourAmt >= 0.01 && dueAmt >= 0.01) {
+                    creditedPlans += 1
+                    totalHoursCredited += dueHours
+                    totalCreditAmount += dueAmt
+                    val anchorMs = pos.effectiveHourlyAnchorMs()
+                    val newAnchorMs = anchorMs + (dueHours.toLong() * CryptoRoiCalculator.MILLIS_PER_HOUR)
+                    val planLabel = pos.planName.ifBlank { pos.coin.displayName }
+                    val maxDetailedHours = 120
+                    val detailedStart = if (dueHours > maxDetailedHours) dueHours - maxDetailedHours + 1 else 1
+
+                    if (dueHours > maxDetailedHours) {
+                        val catchupCount = detailedStart - 1
+                        val catchupAmt = sanitizeMoney(perHourAmt * catchupCount)
+                        val catchupTs = anchorMs + (catchupCount.toLong() * CryptoRoiCalculator.MILLIS_PER_HOUR)
+                        hourlyHistoryEntries.add(
+                            TransactionRecord(
+                                id = "HRLY-${pos.id.takeLast(6)}-B${pos.hourlyCreditsCount + catchupCount}",
+                                userName = user.name,
+                                userMobile = user.mobileNumber,
+                                type = TransactionType.BONUS_CREDIT,
+                                amount = catchupAmt,
+                                status = TransactionStatus.APPROVED,
+                                paymentMethod = "Hourly Auto-Profit",
+                                remarks = "Hours #${pos.hourlyCreditsCount + 1}-#${pos.hourlyCreditsCount + catchupCount} Profit • $planLabel • +₹${String.format(Locale.US, "%.2f", catchupAmt)}",
+                                timestamp = catchupTs
+                            )
+                        )
+                    }
+
+                    for (h in detailedStart..dueHours) {
+                        val hourNumber = pos.hourlyCreditsCount + h
+                        val hourTimestampMs = anchorMs + (h.toLong() * CryptoRoiCalculator.MILLIS_PER_HOUR)
+                        hourlyHistoryEntries.add(
+                            TransactionRecord(
+                                id = "HRLY-${pos.id.takeLast(6)}-H$hourNumber",
+                                userName = user.name,
+                                userMobile = user.mobileNumber,
+                                type = TransactionType.BONUS_CREDIT,
+                                amount = perHourAmt,
+                                status = TransactionStatus.APPROVED,
+                                paymentMethod = "Hourly Auto-Profit",
+                                remarks = "Hour #$hourNumber Profit • $planLabel • +₹${String.format(Locale.US, "%.2f", perHourAmt)}/hr",
+                                timestamp = hourTimestampMs
+                            )
+                        )
+                    }
+
+                    val newPos = pos.copy(
+                        lastClaimedAtMs = maxOf(pos.lastClaimedAtMs, newAnchorMs),
+                        totalClaimedInr = sanitizeMoney(pos.totalClaimedInr + dueAmt),
+                        lastHourlyCreditAtMs = newAnchorMs,
+                        totalHourlyCreditedInr = sanitizeMoney(pos.totalHourlyCreditedInr + dueAmt),
+                        hourlyCreditsCount = pos.hourlyCreditsCount + dueHours
+                    )
+                    syncCryptoPositionToCloud(newPos)
+                    newPos
+                } else {
+                    pos
+                }
+            } else {
+                pos
+            }
+        }
+
+        totalCreditAmount = sanitizeMoney(totalCreditAmount)
+        if (totalCreditAmount < 0.01 || creditedPlans == 0) {
+            return Result.success(
+                HourlyProfitBatchReceipt(
+                    plansCreditedCount = 0,
+                    hoursCreditedTotal = 0,
+                    totalAmountInr = 0.0,
+                    creditedAtMs = nowMs
+                )
+            )
+        }
+
+        _cryptoPositions.value = updatedPositions
+        prefs.edit().putString("crypto_positions_json", serializeCryptoPositions(updatedPositions)).apply()
+
+        val updatedWallet = user.wallet.copy(
+            winningsBalance = sanitizeMoney(user.wallet.winningsBalance + totalCreditAmount)
+        )
+        val updatedUser = user.copy(
+            wallet = updatedWallet,
+            totalWonAmount = sanitizeMoney(user.totalWonAmount + totalCreditAmount)
+        )
+        _currentUser.value = updatedUser
+        updateUserInList(updatedUser)
+        saveUserLocal(updatedUser)
+        syncUserToCloud(updatedUser)
+
+        addTransactionsBatch(hourlyHistoryEntries)
+        logAudit(
+            "HOURLY_PROFIT_CREDIT",
+            user.mobileNumber,
+            "Auto-credited ₹${String.format(Locale.US, "%.2f", totalCreditAmount)} for $totalHoursCredited hr across $creditedPlans active plan(s)"
+        )
+        return Result.success(
+            HourlyProfitBatchReceipt(
+                plansCreditedCount = creditedPlans,
+                hoursCreditedTotal = totalHoursCredited,
+                totalAmountInr = totalCreditAmount,
+                creditedAtMs = nowMs
+            )
+        )
+    }
+
+    fun redeemCryptoPrincipal(positionId: String): Result<Double> {
+        val user = _currentUser.value ?: return Result.failure(Exception("Please login first"))
+        val pos = _cryptoPositions.value.find { it.id == positionId && it.userMobile == user.mobileNumber }
+            ?: return Result.failure(Exception("Mining position not found"))
+        if (!pos.isActive) return Result.failure(Exception("Position is already redeemed"))
+
+        val now = System.currentTimeMillis()
+        if (!pos.isMatured(now)) {
+            val remDays = pos.remainingDays(now)
+            return Result.failure(
+                Exception("Plan validity abhi poori nahi hui hai ($remDays din baaki hain). Validity poori hone se pehle poora paisa nahi nikal sakte — sirf Daily Yield nikal sakte hain!")
+            )
+        }
+
+        val accrued = sanitizeMoney(CryptoRoiCalculator.calculateAccruedYield(pos, now))
+        val totalCredit = sanitizeMoney(pos.principalInr + accrued)
+
+        val updatedPos = pos.copy(
+            lastClaimedAtMs = now,
+            totalClaimedInr = sanitizeMoney(pos.totalClaimedInr + accrued),
+            isActive = false
+        )
+        val updatedList = _cryptoPositions.value.map { if (it.id == positionId) updatedPos else it }
+        _cryptoPositions.value = updatedList
+        prefs.edit().putString("crypto_positions_json", serializeCryptoPositions(updatedList)).apply()
+        syncCryptoPositionToCloud(updatedPos)
+
+        val updatedWallet = user.wallet.copy(
+            winningsBalance = sanitizeMoney(user.wallet.winningsBalance + totalCredit)
+        )
+        val updatedUser = user.copy(wallet = updatedWallet)
+        _currentUser.value = updatedUser
+        updateUserInList(updatedUser)
+        saveUserLocal(updatedUser)
+        syncUserToCloud(updatedUser)
+
+        addTransaction(
+            TransactionRecord(
+                id = "RDM-${Random.nextInt(10000, 99999)}",
+                userName = user.name,
+                userMobile = user.mobileNumber,
+                type = TransactionType.ADMIN_CREDIT,
+                amount = totalCredit,
+                status = TransactionStatus.APPROVED,
+                paymentMethod = "Crypto Portfolio Redeem",
+                remarks = "Matured ${pos.coinId} principal ₹${String.format("%.2f", pos.principalInr)} + yield ₹${String.format("%.2f", accrued)}"
+            )
+        )
+        return Result.success(totalCredit)
+    }
+
+    fun submitUserKyc(
+        fullName: String,
+        panNumber: String,
+        aadhaarNumber: String
+    ): Result<User> {
+        val cur = _currentUser.value ?: return Result.failure(Exception("Please login first"))
+        val cleanName = fullName.trim()
+        val cleanPan = panNumber.trim().uppercase(java.util.Locale.US)
+        val cleanAadhaar = aadhaarNumber.filter { it.isDigit() }
+        if (cleanName.length < 3) {
+            return Result.failure(Exception("Kripya apna poora naam (kam se kam 3 akshar) dalein"))
+        }
+        if (!Regex("^[A-Z]{5}[0-9]{4}[A-Z]$").matches(cleanPan)) {
+            return Result.failure(Exception("Sahi 10-character PAN number dalein (e.g. ABCDE1234F)"))
+        }
+        if (cleanAadhaar.length != 12) {
+            return Result.failure(Exception("Sahi 12-digit Aadhaar number dalein"))
+        }
+
+        val updated = cur.copy(
+            kycStatus = KycStatus.PENDING_VERIFICATION,
+            kycFullName = cleanName,
+            kycPanNumber = cleanPan,
+            kycAadhaarNumber = cleanAadhaar,
+            kycSubmittedAt = System.currentTimeMillis(),
+            kycRemarks = "Submitted for Admin Verification"
+        )
+        _currentUser.value = updated
+        updateUserInList(updated)
+        saveUserLocal(updated)
+        syncUserToCloud(updated)
+        logAudit("KYC_SUBMITTED", updated.mobileNumber, "KYC submitted by $cleanName (PAN: $cleanPan)")
+        return Result.success(updated)
+    }
+
+    fun adminUpdateUserKyc(
+        mobile: String,
+        newStatus: KycStatus,
+        remarks: String = ""
+    ): Result<Unit> {
+        val target = _allUsers.value.find { it.mobileNumber == mobile }
+            ?: loadUserFromPrefs(mobile)
+            ?: return Result.failure(Exception("User not found"))
+
+        val finalRemarks = remarks.ifBlank {
+            when (newStatus) {
+                KycStatus.VERIFIED -> "Verified by Admin"
+                KycStatus.REJECTED -> "Rejected by Admin — please resubmit clear details"
+                else -> "Updated by Admin"
+            }
+        }
+        val updated = target.copy(
+            kycStatus = newStatus,
+            kycRemarks = finalRemarks
+        )
+        updateUserInList(updated)
+        if (_currentUser.value?.mobileNumber == mobile) {
+            _currentUser.value = updated
+        }
+        saveUserLocal(updated)
+        syncUserToCloud(updated, isAdminAction = true)
+        logAudit("ADMIN_KYC_UPDATE", mobile, "KYC set to ${newStatus.name}: $finalRemarks")
+        return Result.success(Unit)
+    }
+
+    private fun syncCryptoPositionToCloud(pos: CryptoInvestmentPosition) {
+        val map = hashMapOf(
+            "id" to pos.id,
+            "userMobile" to pos.userMobile,
+            "coinId" to pos.coinId,
+            "principalInr" to pos.principalInr,
+            "monthlyReturnPct" to pos.monthlyReturnPct,
+            "durationMonths" to pos.durationMonths,
+            "isCompounded" to pos.isCompounded,
+            "startedAtMs" to pos.startedAtMs,
+            "lastClaimedAtMs" to pos.lastClaimedAtMs,
+            "totalClaimedInr" to pos.totalClaimedInr,
+            "isActive" to pos.isActive,
+            "planName" to pos.planName,
+            "durationDays" to pos.durationDays,
+            "lastDailyWithdrawDate" to pos.lastDailyWithdrawDate,
+            "dailyWithdrawCount" to pos.dailyWithdrawCount,
+            "lastHourlyCreditAtMs" to pos.lastHourlyCreditAtMs,
+            "totalHourlyCreditedInr" to pos.totalHourlyCreditedInr,
+            "hourlyCreditsCount" to pos.hourlyCreditsCount
+        )
+        firestore?.collection("crypto_investments")?.document(pos.id)?.set(map, SetOptions.merge())
+    }
+
+    // =========================================================================
+    // NPCI e-NACH & AADHAAR e-MANDATE ENGINE (ANGPT MINING)
+    // =========================================================================
+
+    fun updateENachAdminConfig(
+        isENachMandateEnabled: Boolean,
+        requireManualENachApproval: Boolean
+    ) {
+        _adminConfig.value = _adminConfig.value.copy(
+            isENachMandateEnabled = isENachMandateEnabled,
+            requireManualENachApproval = requireManualENachApproval
+        )
+        prefs.edit()
+            .putBoolean("enach_mandate_enabled", isENachMandateEnabled)
+            .putBoolean("enach_manual_approval", requireManualENachApproval)
+            .apply()
+        syncAdminConfigToCloud()
+        logAudit(
+            "ADMIN_ENACH_CONFIG",
+            "SYSTEM",
+            "e-NACH=$isENachMandateEnabled (ManualApprove=$requireManualENachApproval)"
+        )
+    }
+
+    fun getUserENachMandates(mobile: String? = _currentUser.value?.mobileNumber): List<ENachMandateRecord> {
+        if (mobile.isNullOrBlank()) return emptyList()
+        return _eNachMandates.value.filter { it.userMobile == mobile }
+    }
+
+    fun registerENachMandate(
+        bankName: String,
+        accountNumber: String,
+        confirmAccountNumber: String,
+        ifscCode: String,
+        accountHolderName: String,
+        maxAmountInr: Double,
+        frequency: ENachFrequency,
+        authMode: ENachAuthMode,
+        linkedPlanTitle: String = "Auto-Invest SIP & Wallet Top-Up",
+        aadhaarNumberOrVid: String = ""
+    ): Result<ENachMandateRecord> {
+        val user = _currentUser.value ?: return Result.failure(Exception("Please login first"))
+        val cfg = _adminConfig.value
+        if (!cfg.isENachMandateEnabled) {
+            return Result.failure(Exception("e-NACH Mandate service is currently paused by Admin."))
+        }
+        val cleanBank = bankName.trim()
+        val cleanAcc = accountNumber.filter { it.isDigit() }
+        val cleanConfirm = confirmAccountNumber.filter { it.isDigit() }
+        val cleanIfsc = ifscCode.trim().uppercase(Locale.US)
+        val cleanHolder = accountHolderName.trim()
+        val cleanAadhaarDigits = aadhaarNumberOrVid.filter { it.isDigit() }
+
+        if (cleanBank.length < 2) {
+            return Result.failure(Exception("Kripya sahi Bank Name chunein ya likhein"))
+        }
+        if (cleanHolder.length < 2) {
+            return Result.failure(Exception("Account Holder Name kam se kam 2 letters ka hona chahiye"))
+        }
+        if (!ENachMandateCodec.isValidAccountNumber(cleanAcc)) {
+            return Result.failure(Exception("Sahi 9 se 18 digit Bank Account Number dalein"))
+        }
+        if (cleanAcc != cleanConfirm) {
+            return Result.failure(Exception("Bank Account Number aur Confirm Account Number match nahi kar rahe"))
+        }
+        if (!ENachMandateCodec.isValidIfsc(cleanIfsc)) {
+            return Result.failure(Exception("Sahi 11-character IFSC Code dalein (e.g. SBIN0001234)"))
+        }
+        if (maxAmountInr < 500.0 || maxAmountInr > 1000000.0) {
+            return Result.failure(Exception("Mandate Max Limit ₹500 se ₹10,00,000 ke beech honi chahiye"))
+        }
+
+        // Security: Never persist or log raw 12-digit Aadhaar or 16-digit VID. Mask immediately.
+        var maskedAadhaar = ""
+        var eSignTxnRef = ""
+        val now = System.currentTimeMillis()
+        if (authMode == ENachAuthMode.AADHAAR_ESIGN) {
+            if (!ENachMandateCodec.isValidAadhaarOrVid(cleanAadhaarDigits)) {
+                return Result.failure(Exception("Kripya valid 12-digit Aadhaar Number ya 16-digit VID dalein"))
+            }
+            maskedAadhaar = ENachMandateCodec.maskAadhaarOrVid(cleanAadhaarDigits)
+            eSignTxnRef = "UIDAI-${now % 1000000L}-${Random.nextInt(1000, 9999)}"
+        }
+
+        val id = "NACH-${now}-${Random.nextInt(100, 999)}"
+        val umrn = "UMRN${cleanIfsc.take(4)}${now % 100000000L}${Random.nextInt(10, 99)}"
+        val mandate = ENachMandateRecord(
+            id = id,
+            umrn = umrn,
+            userMobile = user.mobileNumber,
+            userName = user.name,
+            bankName = cleanBank,
+            accountNumber = cleanAcc,
+            ifscCode = cleanIfsc,
+            accountHolderName = cleanHolder,
+            maxAmountInr = sanitizeMoney(maxAmountInr),
+            frequency = frequency,
+            authMode = authMode,
+            linkedPlanTitle = linkedPlanTitle.trim().ifBlank { "Auto-Invest SIP & Wallet Top-Up" },
+            aadhaarMasked = maskedAadhaar,
+            eSignTxnRef = eSignTxnRef,
+            status = ENachMandateStatus.PENDING_ESIGN,
+            eSignVerified = false,
+            createdAtMs = now,
+            remarks = if (authMode == ENachAuthMode.AADHAAR_ESIGN) {
+                "Awaiting UIDAI Aadhaar e-Sign OTP ($maskedAadhaar)"
+            } else {
+                "Awaiting NPCI e-Sign verification"
+            }
+        )
+
+        val updated = listOf(mandate) + _eNachMandates.value
+        _eNachMandates.value = updated
+        prefs.edit().putString("e_nach_mandates_json", ENachMandateCodec.serialize(updated)).apply()
+        syncENachMandateToCloud(mandate)
+        val aadhaarNote = if (maskedAadhaar.isNotBlank()) ", Aadhaar=$maskedAadhaar" else ""
+        logAudit("ENACH_REGISTER", user.mobileNumber, "Registered e-NACH $umrn ($cleanBank ${mandate.maskedAccountNumber}$aadhaarNote, Max ₹${mandate.maxAmountInr.toInt()})")
+        return Result.success(mandate)
+    }
+
+    fun verifyENachMandateESign(mandateId: String, otpCode: String): Result<ENachMandateRecord> {
+        val user = _currentUser.value ?: return Result.failure(Exception("Please login first"))
+        val cleanOtp = otpCode.filter { it.isDigit() }
+        if (cleanOtp.length != 6) {
+            return Result.failure(Exception("Kripya sahi 6-digit e-Sign OTP dalein"))
+        }
+        val existing = _eNachMandates.value.find { it.id == mandateId && it.userMobile == user.mobileNumber }
+            ?: return Result.failure(Exception("e-NACH Mandate nahi mila"))
+
+        val nextStatus = if (_adminConfig.value.requireManualENachApproval) {
+            ENachMandateStatus.PENDING_ADMIN
+        } else {
+            ENachMandateStatus.ACTIVE
+        }
+        val isAadhaar = existing.authMode == ENachAuthMode.AADHAAR_ESIGN
+        val updatedMandate = existing.copy(
+            status = nextStatus,
+            eSignVerified = true,
+            remarks = when {
+                nextStatus == ENachMandateStatus.ACTIVE && isAadhaar ->
+                    "UIDAI Aadhaar e-Sign Verified (${existing.aadhaarMasked}) • Mandate Active"
+                isAadhaar ->
+                    "UIDAI Aadhaar e-Sign Verified (${existing.aadhaarMasked}) • Awaiting Admin Approval"
+                nextStatus == ENachMandateStatus.ACTIVE ->
+                    "NPCI e-Sign OTP Verified • Mandate Active"
+                else ->
+                    "e-Sign Verified • Awaiting Admin Approval"
+            }
+        )
+        persistUpdatedENachMandate(updatedMandate)
+        logAudit("ENACH_ESIGN_VERIFIED", user.mobileNumber, "Verified e-Sign for ${existing.umrn} -> ${nextStatus.name}")
+        return Result.success(updatedMandate)
+    }
+
+    fun executeENachAutoDebitDeposit(
+        mandateId: String,
+        amountInr: Double,
+        purpose: String = "e-NACH Auto-Debit Wallet Top-Up"
+    ): Result<TransactionRecord> {
+        val user = _currentUser.value ?: return Result.failure(Exception("Please login first"))
+        val mandate = _eNachMandates.value.find { it.id == mandateId && it.userMobile == user.mobileNumber }
+            ?: return Result.failure(Exception("e-NACH Mandate nahi mila"))
+        if (mandate.status != ENachMandateStatus.ACTIVE) {
+            return Result.failure(Exception("Mandate active nahi hai (Current: ${mandate.status.label})"))
+        }
+        val cleanAmt = sanitizeMoney(amountInr)
+        if (cleanAmt < 100.0) {
+            return Result.failure(Exception("Minimum auto-debit amount ₹100 hai"))
+        }
+        if (cleanAmt > mandate.maxAmountInr) {
+            return Result.failure(Exception("Amount ₹${cleanAmt.toInt()} mandate max limit ₹${mandate.maxAmountInr.toInt()} se zyada hai"))
+        }
+
+        val now = System.currentTimeMillis()
+        val updatedWallet = user.wallet.copy(
+            depositBalance = sanitizeMoney(user.wallet.depositBalance + cleanAmt)
+        )
+        val updatedUser = user.copy(wallet = updatedWallet)
+        _currentUser.value = updatedUser
+        updateUserInList(updatedUser)
+        saveUserLocal(updatedUser)
+        syncUserToCloud(updatedUser)
+
+        val updatedMandate = mandate.copy(
+            totalDebitsCount = mandate.totalDebitsCount + 1,
+            totalDebitedInr = sanitizeMoney(mandate.totalDebitedInr + cleanAmt),
+            lastDebitAtMs = now
+        )
+        persistUpdatedENachMandate(updatedMandate)
+
+        val utr = "NACH${now % 100000000L}"
+        val txn = TransactionRecord(
+            id = "NDEP-${Random.nextInt(10000, 99999)}",
+            userName = updatedUser.name,
+            userMobile = updatedUser.mobileNumber,
+            type = TransactionType.DEPOSIT,
+            amount = cleanAmt,
+            status = TransactionStatus.APPROVED,
+            paymentMethod = "e-NACH Auto-Debit (${mandate.bankName})",
+            utrNumber = utr,
+            remarks = "$purpose • UMRN: ${mandate.umrn} • ${mandate.maskedAccountNumber}",
+            timestamp = now,
+            bankAccountNumber = mandate.accountNumber,
+            bankIfsc = mandate.ifscCode,
+            bankHolderName = mandate.accountHolderName
+        )
+        addTransaction(txn)
+        dispatchTransactionGmailAlert(txn, updatedUser, "APPROVED")
+        logAudit("ENACH_AUTO_DEBIT", updatedUser.mobileNumber, "Auto-debited ₹${cleanAmt.toInt()} via ${mandate.umrn}")
+        return Result.success(txn)
+    }
+
+    fun toggleENachMandatePause(mandateId: String, pause: Boolean): Result<ENachMandateRecord> {
+        val user = _currentUser.value ?: return Result.failure(Exception("Please login first"))
+        val mandate = _eNachMandates.value.find { it.id == mandateId && it.userMobile == user.mobileNumber }
+            ?: return Result.failure(Exception("e-NACH Mandate nahi mila"))
+        if (mandate.status != ENachMandateStatus.ACTIVE && mandate.status != ENachMandateStatus.PAUSED) {
+            return Result.failure(Exception("Sirf Active ya Paused mandate ko toggle kar sakte hain"))
+        }
+        val nextStatus = if (pause) ENachMandateStatus.PAUSED else ENachMandateStatus.ACTIVE
+        val updated = mandate.copy(
+            status = nextStatus,
+            remarks = if (pause) "Paused by user" else "Resumed by user"
+        )
+        persistUpdatedENachMandate(updated)
+        logAudit("ENACH_TOGGLE", user.mobileNumber, "${mandate.umrn} set to ${nextStatus.name}")
+        return Result.success(updated)
+    }
+
+    fun cancelENachMandate(mandateId: String): Result<ENachMandateRecord> {
+        val user = _currentUser.value ?: return Result.failure(Exception("Please login first"))
+        val mandate = _eNachMandates.value.find { it.id == mandateId && it.userMobile == user.mobileNumber }
+            ?: return Result.failure(Exception("e-NACH Mandate nahi mila"))
+        val updated = mandate.copy(
+            status = ENachMandateStatus.CANCELLED,
+            remarks = "Cancelled by investor"
+        )
+        persistUpdatedENachMandate(updated)
+        logAudit("ENACH_CANCEL", user.mobileNumber, "Cancelled e-NACH ${mandate.umrn}")
+        return Result.success(updated)
+    }
+
+    fun adminUpdateENachMandateStatus(
+        mandateId: String,
+        newStatus: ENachMandateStatus,
+        remarks: String = ""
+    ): Result<ENachMandateRecord> {
+        val mandate = _eNachMandates.value.find { it.id == mandateId }
+            ?: return Result.failure(Exception("Mandate not found"))
+        val finalRemarks = remarks.ifBlank {
+            when (newStatus) {
+                ENachMandateStatus.ACTIVE -> "Approved & Activated by Admin"
+                ENachMandateStatus.PAUSED -> "Paused by Admin"
+                ENachMandateStatus.REJECTED -> "Rejected by Admin"
+                ENachMandateStatus.CANCELLED -> "Revoked by Admin"
+                else -> "Updated by Admin"
+            }
+        }
+        val updated = mandate.copy(status = newStatus, remarks = finalRemarks)
+        persistUpdatedENachMandate(updated)
+        logAudit("ADMIN_ENACH_STATUS", mandate.userMobile, "${mandate.umrn} -> ${newStatus.name}: $finalRemarks")
+        return Result.success(updated)
+    }
+
+    private fun persistUpdatedENachMandate(updatedMandate: ENachMandateRecord) {
+        val nextList = _eNachMandates.value.map { if (it.id == updatedMandate.id) updatedMandate else it }
+        _eNachMandates.value = nextList
+        prefs.edit().putString("e_nach_mandates_json", ENachMandateCodec.serialize(nextList)).apply()
+        syncENachMandateToCloud(updatedMandate)
+    }
+
+    private fun syncENachMandateToCloud(m: ENachMandateRecord) {
+        val map = hashMapOf(
+            "id" to m.id,
+            "umrn" to m.umrn,
+            "userMobile" to m.userMobile,
+            "userName" to m.userName,
+            "bankName" to m.bankName,
+            "accountNumber" to m.accountNumber,
+            "ifscCode" to m.ifscCode,
+            "accountHolderName" to m.accountHolderName,
+            "maxAmountInr" to m.maxAmountInr,
+            "frequency" to m.frequency.name,
+            "authMode" to m.authMode.name,
+            "linkedPlanTitle" to m.linkedPlanTitle,
+            "aadhaarMasked" to m.aadhaarMasked,
+            "eSignTxnRef" to m.eSignTxnRef,
+            "status" to m.status.name,
+            "eSignVerified" to m.eSignVerified,
+            "totalDebitsCount" to m.totalDebitsCount,
+            "totalDebitedInr" to m.totalDebitedInr,
+            "createdAtMs" to m.createdAtMs,
+            "lastDebitAtMs" to m.lastDebitAtMs,
+            "remarks" to m.remarks
+        )
+        firestore?.collection("e_nach_mandates")?.document(m.id)?.set(map, SetOptions.merge())
+    }
+
+    private fun serializeCryptoPositions(list: List<CryptoInvestmentPosition>): String {
+        val arr = JSONArray()
+        list.forEach { p ->
+            val obj = JSONObject().apply {
+                put("id", p.id)
+                put("userMobile", p.userMobile)
+                put("coinId", p.coinId)
+                put("principalInr", p.principalInr)
+                put("monthlyReturnPct", p.monthlyReturnPct)
+                put("durationMonths", p.durationMonths)
+                put("isCompounded", p.isCompounded)
+                put("startedAtMs", p.startedAtMs)
+                put("lastClaimedAtMs", p.lastClaimedAtMs)
+                put("totalClaimedInr", p.totalClaimedInr)
+                put("isActive", p.isActive)
+                put("planName", p.planName)
+                put("durationDays", p.durationDays)
+                put("lastDailyWithdrawDate", p.lastDailyWithdrawDate)
+                put("dailyWithdrawCount", p.dailyWithdrawCount)
+                put("lastHourlyCreditAtMs", p.lastHourlyCreditAtMs)
+                put("totalHourlyCreditedInr", p.totalHourlyCreditedInr)
+                put("hourlyCreditsCount", p.hourlyCreditsCount)
+            }
+            arr.put(obj)
+        }
+        return arr.toString()
+    }
+
+    private fun deserializeCryptoPositions(raw: String?): List<CryptoInvestmentPosition> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            val result = mutableListOf<CryptoInvestmentPosition>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val startedAt = obj.optLong("startedAtMs", System.currentTimeMillis())
+                val rawHourlyAt = obj.optLong("lastHourlyCreditAtMs", startedAt)
+                result.add(
+                    CryptoInvestmentPosition(
+                        id = obj.optString("id"),
+                        userMobile = obj.optString("userMobile"),
+                        coinId = obj.optString("coinId", "BTC"),
+                        principalInr = obj.optDouble("principalInr", 0.0),
+                        monthlyReturnPct = obj.optDouble("monthlyReturnPct", 16.0),
+                        durationMonths = obj.optInt("durationMonths", 1),
+                        isCompounded = obj.optBoolean("isCompounded", false),
+                        startedAtMs = startedAt,
+                        lastClaimedAtMs = obj.optLong("lastClaimedAtMs", startedAt),
+                        totalClaimedInr = obj.optDouble("totalClaimedInr", 0.0),
+                        isActive = obj.optBoolean("isActive", true),
+                        planName = obj.optString("planName", ""),
+                        durationDays = obj.optInt("durationDays", 0),
+                        lastDailyWithdrawDate = obj.optString("lastDailyWithdrawDate", ""),
+                        dailyWithdrawCount = obj.optInt("dailyWithdrawCount", 0),
+                        lastHourlyCreditAtMs = if (rawHourlyAt > 0L) rawHourlyAt else startedAt,
+                        totalHourlyCreditedInr = obj.optDouble("totalHourlyCreditedInr", 0.0),
+                        hourlyCreditsCount = obj.optInt("hourlyCreditsCount", 0)
+                    )
+                )
+            }
+            result
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    companion object {
+        @Volatile
+        private var instance: GameRepository? = null
+
+        fun getInstance(context: Context): GameRepository {
+            return instance ?: synchronized(this) {
+                instance ?: GameRepository(context.applicationContext).also { instance = it }
+            }
+        }
+    }
+}

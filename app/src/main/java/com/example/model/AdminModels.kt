@@ -1,0 +1,629 @@
+package com.example.model
+
+enum class CrashControlMode(val title: String, val description: String) {
+    STANDARD_FAIR("Fair Random (RTP 96%)", "Simulates standard provably-fair multiplier curve."),
+    RIGGED_FIXED("Force Target Multiplier", "Forces round to crash at specific configured multiplier."),
+    HOUSE_PROFIT("House Advantage Protect", "Crashes early when aggregate user bets exceed safety threshold."),
+    THREE_CRASH_ONE_HIGH("3 Crash : 1 High (३ बार क्रैश : १ बार ऊपर)", "3 rounds crash early (1.01x-1.15x), followed by 1 high run (4x-18x)."),
+    BONUS_BOOST("Promotion Run (10x-50x)", "Encourages higher runs to engage players.")
+}
+
+enum class TeenPattiRigMode(val title: String) {
+    FAIR("Fair RNG (Unbiased)"),
+    HOUSE_WIN("Dealer Always Wins (House Profit)"),
+    PLAYER_WIN("Player Wins (Promo Run)")
+}
+
+enum class LudoRigMode(val title: String, val description: String) {
+    FAIR("Fair Match (50-50 RNG)", "Natural random dice rolls for bot and player"),
+    BOT_WIN("Bot Always Wins (House Profit)", "Fake player gets lucky 6s, captures player tokens, house wins"),
+    PLAYER_WIN("Player Always Wins (Promo)", "Player gets high rolls & 6s, bot misses chances"),
+    FORCE_BOT_SIX("Bot Always Rolls 6", "Fake player gets instant 6 to exit base and capture")
+}
+
+enum class DragonTigerChoice(val label: String, val payout: String) {
+    DRAGON("Dragon (ड्रैगन)", "1:1"),
+    TIGER("Tiger (टाइगर)", "1:1"),
+    TIE("Tie (टाई)", "1:8")
+}
+
+enum class CarBrand(val brandName: String, val multiplier: Double, val colorHex: Long) {
+    FERRARI("Ferrari Supercar", 40.0, 0xFFFF1744),
+    LAMBORGHINI("Lamborghini V12", 20.0, 0xFFFFEA00),
+    PORSCHE("Porsche 911 GT", 10.0, 0xFF2979FF),
+    MERCEDES("Mercedes AMG", 5.0, 0xFFE0E0E0),
+    BMW("BMW M-Sport", 5.0, 0xFF00E676)
+}
+
+enum class CricketBallOutcome(val label: String, val runs: Int, val isWicket: Boolean, val odds: Double) {
+    DOT("Dot Ball (0)", 0, false, 1.8),
+    SINGLE("Single (1 Run)", 1, false, 1.5),
+    FOUR("Boundary Four (4)", 4, false, 3.5),
+    SIX("Maximum Six (6) 🔥", 6, false, 5.0),
+    WICKET("Wicket Fall 🚨", 0, true, 4.2)
+}
+
+enum class BigSmallChoice(val label: String, val hindiLabel: String, val multiplier: Double) {
+    BIG("BIG (5-9)", "बड़ा (5-9)", 2.0),
+    SMALL("SMALL (0-4)", "छोटा (0-4)", 2.0)
+}
+
+data class BigSmallRoundResult(
+    val periodId: String,
+    val winningNumber: Int,
+    val choice: BigSmallChoice,
+    val color: ParityColor,
+    val totalPool: Double = 50000.0,
+    val timestamp: Long = System.currentTimeMillis()
+)
+
+data class RoundSettlementSummary(
+    val gameType: String,
+    val periodId: String,
+    val winningNumber: Int,
+    val choice: BigSmallChoice,
+    val colors: List<ParityColor>,
+    val totalBetAmount: Double,
+    val wonAmount: Double,
+    val timestamp: Long = System.currentTimeMillis()
+)
+
+data class SystemBroadcast(
+    val id: String = "BC-1",
+    val title: String = "Official Announcement",
+    val message: String = "Welcome to 51CLUB! Play Aviator, Wingo, Teen Patti, Ludo & Sports with Safe Vault 0.1% interest & instant UPI payouts.",
+    val isEnabled: Boolean = true
+)
+
+data class SecurityAuditEntry(
+    val id: String,
+    val action: String,
+    val targetUser: String,
+    val remarks: String,
+    val timestamp: Long = System.currentTimeMillis()
+)
+
+data class HomeBannerConfig(
+    val slot: Int = 1, // 1..6
+    val title: String = "51CLUB",
+    val subtitle: String = "India's #1 Luxury Gaming • Aviator • Wingo • Live Casino & Sports",
+    val badge: String = "51CLUB OFFICIAL • INSTANT UPI PAYOUT",
+    val theme: String = "LUXURY_GOLD", // "LUXURY_GOLD", "AVIATOR_RED", "NEON_CYAN", "ROYAL_PURPLE", "EMERALD_GREEN", "SUNSET_ORANGE"
+    val customImageUrl: String = "",
+    val targetRoute: String = "AVIATOR",
+    val actionText: String = "PLAY NOW ✈️",
+    val isEnabled: Boolean = true
+)
+
+fun defaultHomeBanners(): List<HomeBannerConfig> = listOf(
+    HomeBannerConfig(
+        slot = 1,
+        title = "51CLUB • SPRIBE AVIATOR",
+        subtitle = "India's #1 Crash Multiplier Game • Cashout up to 50x Instant!",
+        badge = "51CLUB OFFICIAL • LIVE MULTIPLIER",
+        theme = "AVIATOR_RED",
+        customImageUrl = "",
+        targetRoute = "AVIATOR",
+        actionText = "FLY AVIATOR ✈️",
+        isEnabled = true
+    ),
+    HomeBannerConfig(
+        slot = 2,
+        title = "WINGO 1-MIN COLOR & BIG/SMALL",
+        subtitle = "Fast 60-Second Rounds • Green, Red, Violet & Lucky Number 9x",
+        badge = "⚡ 1-MIN WINGO • INSTANT RESULT",
+        theme = "EMERALD_GREEN",
+        customImageUrl = "",
+        targetRoute = "COLOR_PREDICTION",
+        actionText = "PLAY WINGO 🎯",
+        isEnabled = true
+    ),
+    HomeBannerConfig(
+        slot = 3,
+        title = "VIP CLUB & 0.1% INTEREST VAULT",
+        subtitle = "Earn 0.1% daily vault interest • ₹60+ level-up bonus • VIP rebates",
+        badge = "👑 VIP CLUB & REWARDS • SAFE",
+        theme = "ROYAL_PURPLE",
+        customImageUrl = "",
+        targetRoute = "VIP_LEVEL",
+        actionText = "VIEW VIP 👑",
+        isEnabled = true
+    ),
+    HomeBannerConfig(
+        slot = 4,
+        title = "AGENCY COMMISSIONS & REFERRAL",
+        subtitle = "Invite friends & build a team • Earn ₹25,959+ monthly commission",
+        badge = "💰 1 REFER = ₹100 • UNLIMITED",
+        theme = "NEON_CYAN",
+        customImageUrl = "",
+        targetRoute = "PROMOTION_AGENCY",
+        actionText = "EARN CASH 🎁",
+        isEnabled = true
+    ),
+    HomeBannerConfig(
+        slot = 5,
+        title = "TEEN PATTI & DRAGON TIGER LIVE",
+        subtitle = "Royal 3-Card Poker & 15-Second Dragon vs Tiger Tables • 8x Tie",
+        badge = "🃏 LIVE CASINO TABLES • 24x7",
+        theme = "SUNSET_ORANGE",
+        customImageUrl = "",
+        targetRoute = "TEEN_PATTI",
+        actionText = "PLAY TABLES 🃏",
+        isEnabled = true
+    ),
+    HomeBannerConfig(
+        slot = 6,
+        title = "ROYAL LUDO & LIVE CRICKET",
+        subtitle = "Classic Multiplayer Ludo & Live Ball-by-Ball Cricket Odds",
+        badge = "🎲 BOARD & SPORTS • INSTANT WIN",
+        theme = "LUXURY_GOLD",
+        customImageUrl = "",
+        targetRoute = "LUDO_KING",
+        actionText = "PLAY NOW 🎲",
+        isEnabled = true
+    )
+)
+
+data class PromoGiftCode(
+    val code: String = "CLUB51VIP50",
+    val bonusAmount: Double = 50.0,
+    val maxUses: Int = 500,
+    val usedCount: Int = 0,
+    val isEnabled: Boolean = true,
+    val description: String = "51CLUB VIP Welcome Gift Code",
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+enum class TopUpCouponStatus { UNUSED, USED, EXPIRED }
+
+data class TopUpCoupon(
+    val id: String,
+    val code: String,
+    val bonusPercent: Int,
+    val maxBonusAmount: Double,
+    val channelRestriction: String = "8 channels only",
+    val validUntil: String = "2026-11-26",
+    val status: TopUpCouponStatus = TopUpCouponStatus.UNUSED
+)
+
+fun defaultTopUpCoupons(): List<TopUpCoupon> = listOf(
+    TopUpCoupon(
+        id = "cpn_1",
+        code = "QKKVGT9AJJTK",
+        bonusPercent = 5,
+        maxBonusAmount = 2000.0,
+        channelRestriction = "8 channels only",
+        validUntil = "2026-11-26",
+        status = TopUpCouponStatus.UNUSED
+    ),
+    TopUpCoupon(
+        id = "cpn_2",
+        code = "XDJE5OYG53AW",
+        bonusPercent = 8,
+        maxBonusAmount = 2000.0,
+        channelRestriction = "8 channels only",
+        validUntil = "2026-11-26",
+        status = TopUpCouponStatus.UNUSED
+    ),
+    TopUpCoupon(
+        id = "cpn_3",
+        code = "EZUVMIP5K5G7",
+        bonusPercent = 2,
+        maxBonusAmount = 2000.0,
+        channelRestriction = "8 channels only",
+        validUntil = "2026-11-26",
+        status = TopUpCouponStatus.UNUSED
+    ),
+    TopUpCoupon(
+        id = "cpn_exp_1",
+        code = "WELCOME10VIP",
+        bonusPercent = 10,
+        maxBonusAmount = 1000.0,
+        channelRestriction = "All UPI channels",
+        validUntil = "2026-10-31",
+        status = TopUpCouponStatus.EXPIRED
+    )
+)
+
+fun defaultPromoCodes(): List<PromoGiftCode> = listOf(
+    PromoGiftCode(
+        code = "CLUB51VIP50",
+        bonusAmount = 50.0,
+        maxUses = 1000,
+        usedCount = 0,
+        isEnabled = true,
+        description = "Official 51CLUB ₹50 Gift Code"
+    ),
+    PromoGiftCode(
+        code = "CLUB51LUCKY100",
+        bonusAmount = 100.0,
+        maxUses = 500,
+        usedCount = 0,
+        isEnabled = true,
+        description = "Special ₹100 51CLUB Bonus Voucher"
+    )
+)
+
+data class AdminConfig(
+    val masterPin: String = "8888",
+    val maintenanceMode: Boolean = false,
+    val maintenanceMessage: String = "Server under maintenance. We will be back online shortly!",
+
+    // Game Switches
+    val isAviatorEnabled: Boolean = true,
+    val isColorParityEnabled: Boolean = true,
+    val isSpinEnabled: Boolean = true,
+    val isTeenPattiEnabled: Boolean = true,
+    val isDragonTigerEnabled: Boolean = true,
+    val isCarRacingEnabled: Boolean = true,
+    val isCricketBettingEnabled: Boolean = true,
+    val isBigSmallEnabled: Boolean = true,
+    val isFantasyEnabled: Boolean = true,
+    val isLudoEnabled: Boolean = true,
+    val isFruitsEnabled: Boolean = true,
+    val isEagleEnabled: Boolean = true,
+    val isChickenRoadEnabled: Boolean = true,
+    val isMinesEnabled: Boolean = true,
+    val isBalloonEnabled: Boolean = true,
+    val isFortuneCatchEnabled: Boolean = true,
+    val isRollxSpinEnabled: Boolean = true,
+    val isMultiHot5Enabled: Boolean = true,
+    val isMineIslandEnabled: Boolean = true,
+    val isLiveCasinoEnabled: Boolean = true,
+    val liveCasinoPlayerWins: Boolean = false, // Direct YES / NO (true = Player Wins, false = House Wins)
+    val liveCasinoOutcomeMode: String = "HOUSE_WIN", // "PLAYER_WIN", "HOUSE_WIN", "FAIR"
+    val disabledCasinoTables: List<String> = emptyList(), // e.g. ["tbl_roulette_1", "tbl_baccarat_1"]
+    val casinoTableOutcomes: Map<String, String> = emptyMap(), // tableId -> "PLAYER_WIN" | "HOUSE_WIN" | "FAIR"
+
+    // 9 New Games Rigging & Outcome Controls (Direct YES / NO: खिलाड़ी जीतेगा (YES) / हारेगा (NO))
+    val fruitsOutcomeMode: String = "FORCE_LOSS", // "FAIR", "JACKPOT_777", "WATERMELON", "FORCE_LOSS"
+    val fruitsPlayerWins: Boolean = false, // Direct YES / NO (true = Player Wins, false = Player Loses)
+    val eagleCrashTarget: Double = 1.10,
+    val eagleRigMode: String = "EARLY_CRASH", // "FAIR", "HIGH_FLY", "EARLY_CRASH"
+    val eaglePlayerWins: Boolean = false, // Direct YES / NO (true = Soars high 10x+, false = Crashes immediately 1.1x)
+    val chickenSafeLanes: Int = 1, // 1 to 5 safe lanes
+    val chickenRoadPlayerWins: Boolean = false, // Direct YES / NO (true = All 5 lanes safe 10x win, false = Hits car at lane 1)
+    val minesRigMode: String = "EARLY_BOMB", // "FAIR", "ALWAYS_WIN", "EARLY_BOMB"
+    val minesPlayerWins: Boolean = false, // Direct YES / NO (true = All 25 tiles are safe gems, false = Hits bomb immediately)
+    val balloonPopTarget: Double = 1.10,
+    val balloonPlayerWins: Boolean = false, // Direct YES / NO (true = Inflates to 10x+ without popping, false = Pops instantly at 1.1x)
+    val fortuneCatchMultiplier: Double = 0.0,
+    val fortuneCatchPlayerWins: Boolean = false, // Direct YES / NO (true = Grabs 10x Gold Chest, false = Misses claw 0x)
+    val rollxSpinWinningSector: Int = 7, // 1=1.5x, 2=1.8x, 3=2.0x, 4=2.5x, 5=0.5x, 6=8x, 7=0x
+    val rollxSpinPlayerWins: Boolean = false, // Direct YES / NO (true = Wins selected sector, false = Lands on 0x)
+    val multiHot5Mode: String = "FORCE_LOSS", // "FAIR", "WIN_ALL_5", "FORCE_LOSS"
+    val multiHot5PlayerWins: Boolean = false, // Direct YES / NO (true = All 5 Flaming 7s match 150x, false = No match loss)
+    val mineIslandSafeIslands: Int = 1, // 1 to 10 safe islands
+    val mineIslandPlayerWins: Boolean = false, // Direct YES / NO (true = Reaches 100x safely, false = Collapses on island 1)
+
+    // 10 New Casino, Crash & Arcade Games (All Admin Controlled + Live Cloud Sync)
+    val isHotCricketEnabled: Boolean = true,
+    val hotCricketPlayerWins: Boolean = false,
+    val hotCricketOutcomeMode: String = "HOUSE_WIN", // "PLAYER_WIN", "HOUSE_WIN", "FAIR", "FIXED"
+    val hotCricketFixedCrash: Double = 1.15,
+
+    val isTrainXEnabled: Boolean = true,
+    val trainXPlayerWins: Boolean = false,
+    val trainXOutcomeMode: String = "HOUSE_WIN", // "PLAYER_WIN", "HOUSE_WIN", "FAIR"
+
+    val isTornadoRouletteEnabled: Boolean = true,
+    val tornadoRoulettePlayerWins: Boolean = false,
+    val tornadoRouletteOutcomeMode: String = "HOUSE_WIN", // "PLAYER_WIN", "HOUSE_WIN", "FAIR"
+    val tornadoRouletteForcedNumber: Int = -1, // -1 = Auto, 0..36 = Exact forced number
+
+    val isCarXEnabled: Boolean = true,
+    val carXPlayerWins: Boolean = false,
+    val carXOutcomeMode: String = "HOUSE_WIN", // "PLAYER_WIN", "HOUSE_WIN", "FAIR"
+
+    val isBichoEnabled: Boolean = true,
+    val bichoPlayerWins: Boolean = false,
+    val bichoOutcomeMode: String = "HOUSE_WIN", // "PLAYER_WIN", "HOUSE_WIN", "FAIR"
+    val bichoForcedAnimal: Int = 0, // 0 = Auto, 1..25 = Exact Animal Group
+
+    val isRollxSmartEnabled: Boolean = true,
+    val rollxSmartPlayerWins: Boolean = false,
+    val rollxSmartOutcomeMode: String = "HOUSE_WIN", // "PLAYER_WIN", "HOUSE_WIN", "FAIR"
+
+    val isTripleChanceEnabled: Boolean = true,
+    val tripleChancePlayerWins: Boolean = false,
+    val tripleChanceOutcomeMode: String = "HOUSE_WIN", // "PLAYER_WIN", "HOUSE_WIN", "FAIR"
+    val tripleChanceForcedCode: String = "", // "" = Auto, "000".."999" = Exact 3-digit result
+
+    val isMiniRouletteEnabled: Boolean = true,
+    val miniRoulettePlayerWins: Boolean = false,
+    val miniRouletteOutcomeMode: String = "HOUSE_WIN", // "PLAYER_WIN", "HOUSE_WIN", "FAIR"
+    val miniRouletteForcedNumber: Int = 0, // 0 = Auto, 1..12 = Exact forced number
+
+    val isFishPrawnCrabEnabled: Boolean = true,
+    val fishPrawnCrabPlayerWins: Boolean = false,
+    val fishPrawnCrabOutcomeMode: String = "HOUSE_WIN", // "PLAYER_WIN", "HOUSE_WIN", "FAIR"
+
+    val isPokerRouletteEnabled: Boolean = true,
+    val pokerRoulettePlayerWins: Boolean = false,
+    val pokerRouletteOutcomeMode: String = "HOUSE_WIN", // "PLAYER_WIN", "HOUSE_WIN", "FAIR"
+
+    // Playable Rummy, Board & Arcade Games (Full Admin Control)
+    val isRoyalRummyEnabled: Boolean = true,
+    val royalRummyPlayerWins: Boolean = false,
+    val royalRummyOutcomeMode: String = "HOUSE_WIN",
+
+    val isPoolChampsEnabled: Boolean = true,
+    val poolChampsPlayerWins: Boolean = false,
+    val poolChampsOutcomeMode: String = "HOUSE_WIN",
+
+    val isSnakesNumbersEnabled: Boolean = true,
+    val snakesNumbersPlayerWins: Boolean = false,
+    val snakesNumbersOutcomeMode: String = "HOUSE_WIN",
+
+    val isBingoSkillEnabled: Boolean = true,
+    val bingoSkillPlayerWins: Boolean = false,
+    val bingoSkillOutcomeMode: String = "HOUSE_WIN",
+
+    val isCarromEnabled: Boolean = true,
+    val carromPlayerWins: Boolean = false,
+    val carromOutcomeMode: String = "HOUSE_WIN",
+
+    val isFruitDartEnabled: Boolean = true,
+    val fruitDartPlayerWins: Boolean = false,
+    val fruitDartOutcomeMode: String = "HOUSE_WIN",
+
+    val isSpeedChessEnabled: Boolean = true,
+    val speedChessPlayerWins: Boolean = false,
+    val speedChessOutcomeMode: String = "HOUSE_WIN",
+
+    val isFruitChopEnabled: Boolean = true,
+    val fruitChopPlayerWins: Boolean = false,
+    val fruitChopOutcomeMode: String = "HOUSE_WIN",
+
+    val isBlockPuzzleEnabled: Boolean = true,
+    val blockPuzzlePlayerWins: Boolean = false,
+    val blockPuzzleOutcomeMode: String = "HOUSE_WIN",
+
+    val isSurferSharkEnabled: Boolean = true,
+    val surferSharkPlayerWins: Boolean = false,
+    val surferSharkOutcomeMode: String = "HOUSE_WIN",
+
+    // Deposit & Withdrawal Limits (कम / ज्यादा लिमिट)
+    val minDepositAmount: Double = 100.0,
+    val maxDepositAmount: Double = 2000000.0,
+    val minWithdrawalAmount: Double = 100.0,
+    val requireDepositVerification: Boolean = true,
+    val requireManualWithdrawalApproval: Boolean = true,
+
+    // Game Outcome Rigging & Controls (Direct YES / NO / FAIR: PLAYER_WIN / HOUSE_WIN / FAIR)
+    val aviatorPlayerWins: Boolean = false, // true = YES (Plane flies high 10x-50x), false = NO (Crashes at 1.1x)
+    val aviatorOutcomeMode: String = "AUTO", // "PLAYER_WIN", "HOUSE_WIN", "AUTO" (uses Kill/Provider/Mode rules)
+    val colorParityPlayerWins: Boolean = false, // true = YES (User wins color/number), false = NO (Opposite color wins)
+    val colorParityOutcomeMode: String = "HOUSE_WIN", // "PLAYER_WIN", "HOUSE_WIN", "FAIR"
+    val spinPlayerWins: Boolean = false, // true = YES (Lands on 10x Golden Jackpot), false = NO (Lands on 0x / 1x)
+    val spinOutcomeMode: String = "HOUSE_WIN", // "PLAYER_WIN", "HOUSE_WIN", "FAIR"
+    val teenPattiPlayerWins: Boolean = false, // true = YES (Player gets Trail/Pure Sequence), false = NO (Dealer wins)
+    val dragonTigerPlayerWins: Boolean = false, // true = YES (Player side wins), false = NO (House side wins)
+    val dragonTigerOutcomeMode: String = "HOUSE_WIN", // "PLAYER_WIN", "HOUSE_WIN", "FAIR"
+    val carRacingPlayerWins: Boolean = false, // true = YES (Ferrari 40x wins), false = NO (Low multiplier wins)
+    val carRacingOutcomeMode: String = "HOUSE_WIN", // "PLAYER_WIN", "HOUSE_WIN", "FAIR"
+    val cricketPlayerWins: Boolean = false, // true = YES (Forces Six 6), false = NO (Forces Wicket)
+    val cricketOutcomeMode: String = "HOUSE_WIN", // "PLAYER_WIN", "HOUSE_WIN", "FAIR"
+    val bigSmallPlayerWins: Boolean = false, // true = YES (Player choice wins), false = NO (Opposite choice wins)
+    val bigSmallOutcomeMode: String = "HOUSE_WIN", // "PLAYER_WIN", "HOUSE_WIN", "FAIR"
+    val chickenRoadOutcomeMode: String = "HOUSE_WIN", // "PLAYER_WIN", "HOUSE_WIN", "FAIR"
+    val balloonOutcomeMode: String = "HOUSE_WIN", // "PLAYER_WIN", "HOUSE_WIN", "FAIR"
+    val fortuneCatchOutcomeMode: String = "HOUSE_WIN", // "PLAYER_WIN", "HOUSE_WIN", "FAIR"
+    val rollxSpinOutcomeMode: String = "HOUSE_WIN", // "PLAYER_WIN", "HOUSE_WIN", "FAIR"
+    val mineIslandOutcomeMode: String = "HOUSE_WIN", // "PLAYER_WIN", "HOUSE_WIN", "FAIR"
+
+    val crashMode: CrashControlMode = CrashControlMode.STANDARD_FAIR,
+    val fixedNextCrashValue: Double = 2.10,
+    val colorPredictionOverride: ParityColor? = null,
+    val colorPredictionNumberOverride: Int? = null,
+    val teenPattiMode: TeenPattiRigMode = TeenPattiRigMode.FAIR,
+    val dragonTigerOverride: DragonTigerChoice? = null,
+    val carRacingOverride: CarBrand? = null,
+    val cricketBallOverride: CricketBallOutcome? = null,
+    val bigSmallOverride: BigSmallChoice? = null,
+    val bigSmallNumberOverride: Int? = null,
+    val ludoRigMode: LudoRigMode = LudoRigMode.BOT_WIN,
+    val ludoPlayerWins: Boolean = false, // Direct YES / NO: true = Player Wins (YES), false = Bot Wins (NO / House Profit)
+    val ludoDiceOverride: Int? = null,
+
+    // Aviator Auto Crash: ₹20 से ज्यादा दांव लगाने पर तुरंत 1.1x पर क्रैश
+    val isAviatorAutoCrashAboveEnabled: Boolean = true,
+    val aviatorAutoCrashAboveAmount: Double = 20.0,
+    val aviatorAutoCrashTargetValue: Double = 1.10,
+
+    // Aviator 1..10 Crash : 1 High Pattern (1 से 10 चांस क्रैश : 1 बार ऊपर)
+    val isThreeCrashOneHighPatternEnabled: Boolean = true,
+    val aviatorCrashPatternCount: Int = 3,
+
+    // Multi-Company Aviator Suite (Spribe, Turbo JetX, Pragmatic Spaceman, SmartSoft Balloon)
+    val selectedAviatorProvider: AviatorProvider = AviatorProvider.SPRIBE,
+    val providerCrashOverrides: Map<String, Double> = emptyMap(),
+
+    // Bonus Management System (एडमिन बोनस कंट्रोल)
+    val defaultReferralBonus: Double = 100.0,
+    val welcomeBonusAmount: Double = 100.0,
+    val dailyLoginBonus: Double = 10.0,
+    val dailyCheckInAmount: Double = 10.0,
+    val isDailyBonusEnabled: Boolean = true,
+
+    // Payment Gateway QR Timer (10 Minutes)
+    val qrValidityMinutes: Int = 10,
+
+    // Display Banner Customization
+    val bannerTitle: String = "51CLUB",
+    val bannerSubtitle: String = "India's #1 Luxury Gaming • Aviator • Wingo • Live Casino & Sports",
+    val bannerBadge: String = "51CLUB OFFICIAL • INSTANT UPI PAYOUT",
+    val bannerTheme: String = "LUXURY_GOLD", // "LUXURY_GOLD", "AVIATOR_RED", "NEON_CYAN", "ROYAL_PURPLE"
+    val bannerCustomImageUrl: String = "",
+
+    // 🎯 100% AUTO-KILL: कैसे भी खिलाड़ी को हराना है (TARGET: PLAYER MUST LOSE)
+    val autoKillPlayer: Boolean = true,
+
+    val merchantUpiId: String = "BHARATPE.9I0L0L0S6B386335@unitype",
+    val merchantUpiId2: String = "",
+    val merchantUpiId3: String = "",
+    val isAutoRotateUpiEnabled: Boolean = true,
+    val homeBanners: List<HomeBannerConfig> = defaultHomeBanners(),
+    val promoCodes: List<PromoGiftCode> = defaultPromoCodes(),
+    val broadcast: SystemBroadcast = SystemBroadcast(),
+
+    // Secure Backend OTP & Gmail Proxy URL (Zero secrets stored in APK or Firestore)
+    val otpBackendProxyUrl: String = "",
+
+    // Gmail Deposit & Withdrawal Alert Settings
+    val isGmailAlertEnabled: Boolean = true,
+    val isGmailOtpEnabled: Boolean = false,
+    val requireGmailOtpOnLogin: Boolean = false,
+    val adminAlertGmail: String = "techboy8416@gmail.com",
+    val sendGmailToPlayer: Boolean = true,
+    val sendGmailToAdmin: Boolean = true,
+    val gmailWebhookUrl: String = "",
+
+    // WhatsApp OTP Settings (Disabled - Restored standard password auth)
+    val isWhatsAppOtpEnabled: Boolean = false,
+    val requireWhatsAppOtpOnLogin: Boolean = false,
+    val requireWhatsAppOtpOnSignup: Boolean = false,
+    val adminWhatsAppNumber: String = "",
+
+    // New Slots, Vortex & Lottery Suite Toggles & Admin Outcomes
+    val isDragonGemsEnabled: Boolean = true,
+    val dragonGemsPlayerWins: Boolean = false,
+    val dragonGemsOutcomeMode: String = "HOUSE_WIN",
+
+    val isVortexEnabled: Boolean = true,
+    val vortexPlayerWins: Boolean = false,
+    val vortexOutcomeMode: String = "HOUSE_WIN",
+
+    val isK3Enabled: Boolean = true,
+    val k3PlayerWins: Boolean = false,
+    val k3OutcomeMode: String = "HOUSE_WIN",
+
+    val is5DEnabled: Boolean = true,
+    val fiveDPlayerWins: Boolean = false,
+    val fiveDOutcomeMode: String = "HOUSE_WIN",
+
+    val isTrxWinEnabled: Boolean = true,
+    val trxWinPlayerWins: Boolean = false,
+    val trxWinOutcomeMode: String = "HOUSE_WIN",
+
+    val isMotoRacingEnabled: Boolean = true,
+    val motoRacingPlayerWins: Boolean = false,
+    val motoRacingOutcomeMode: String = "HOUSE_WIN",
+
+    // Crypto Cloud Mining & Investment Hub + Account Payout GST (3% on Account Payout Only)
+    val isCryptoMiningEnabled: Boolean = true,
+    val cryptoMonthlyReturnPct: Double = 16.0,
+    val withdrawalGstPercent: Double = 3.0,
+    val enabledCryptoCoins: List<String> = listOf("BTC", "USDT", "SOL", "ETH", "BNB", "XRP"),
+    val isLiveMiningVideoEnabled: Boolean = true,
+    val btcLiveStreamUrl: String = "https://m.youtube.com/results?search_query=bitcoin+mining+farm+live+4k",
+    val btcMiningApyPct: Double = 192.0,
+    val btcHashrateMultiplier: Double = 1.0,
+    val btcPoolDifficultyLabel: String = "AntPool • SHA-256D • 24x7 Verified",
+    val customMiningPlans: List<DashboardInvestPlan> = emptyList(),
+
+    // NPCI e-NACH & Aadhaar e-Mandate Controls (ANGPT MINING)
+    val isENachMandateEnabled: Boolean = true,
+    val requireManualENachApproval: Boolean = false
+)
+
+enum class AviatorProvider(
+    val id: String,
+    val brandName: String,
+    val company: String,
+    val themeColorHex: Long,
+    val accentColorHex: Long,
+    val flightSpeedFactor: Float,
+    val description: String
+) {
+    SPRIBE(
+        id = "spribe",
+        brandName = "Spribe Aviator",
+        company = "Spribe Gaming Ltd (Official)",
+        themeColorHex = 0xFFE50914,
+        accentColorHex = 0xFFFF5252,
+        flightSpeedFactor = 1.0f,
+        description = "The classic red propeller airplane with parabolic radar trajectory."
+    ),
+    TURBO_JETX(
+        id = "jetx",
+        brandName = "Turbo JetX",
+        company = "SmartSoft / Turbo Games",
+        themeColorHex = 0xFFFFB300,
+        accentColorHex = 0xFFFFD54F,
+        flightSpeedFactor = 1.15f,
+        description = "Supersonic jet fighter with galaxy boost and cosmic stars."
+    ),
+    PRAGMATIC_SPACEMAN(
+        id = "spaceman",
+        brandName = "Pragmatic Spaceman",
+        company = "Pragmatic Play Gaming",
+        themeColorHex = 0xFF7C4DFF,
+        accentColorHex = 0xFFB388FF,
+        flightSpeedFactor = 0.95f,
+        description = "Interstellar astronaut spacewalk soaring towards celestial planets."
+    ),
+    SMARTSOFT_BALLOON(
+        id = "balloon",
+        brandName = "SmartSoft Balloon X",
+        company = "SmartSoft Gaming",
+        themeColorHex = 0xFF00B0FF,
+        accentColorHex = 0xFF80D8FF,
+        flightSpeedFactor = 1.05f,
+        description = "Rapid inflating hot-air balloon with high-altitude atmospheric multiplier."
+    ),
+    BET_CRASH(
+        id = "betcrash",
+        brandName = "1xBet / Bet365 Crash",
+        company = "Global Sportsbook Engine",
+        themeColorHex = 0xFF00E676,
+        accentColorHex = 0xFF69F0AE,
+        flightSpeedFactor = 1.2f,
+        description = "High-octane rocket propulsion with hyper-speed cashout tables."
+    )
+}
+
+data class AviatorLiveBetRecord(
+    val betId: String,
+    val userId: String,
+    val userName: String,
+    val userMobile: String,
+    val amount: Double,
+    val cashedOutMultiplier: Double? = null,
+    val winAmount: Double = 0.0,
+    val status: String = "ACTIVE", // "ACTIVE", "CASHED_OUT", "CRASHED", "LOST", "WON"
+    val timestamp: Long = System.currentTimeMillis(),
+    val isRealPlayer: Boolean = false,
+    val gameName: String = "Spribe Aviator ✈️",
+    val betDetails: String = "Live Bet"
+)
+
+data class EmailAlertLog(
+    val id: String,
+    val txnId: String,
+    val type: String,
+    val amount: Double,
+    val playerName: String,
+    val playerMobile: String,
+    val recipients: String,
+    val subject: String,
+    val body: String,
+    val deliveryStatus: String, // "SENT_AUTO", "GMAIL_APP_READY", "FAILED"
+    val detailMessage: String = "",
+    val timestamp: Long = System.currentTimeMillis()
+)
+
+data class WhatsAppOtpLog(
+    val id: String,
+    val mobile: String,
+    val purpose: String, // "LOGIN" | "SIGNUP"
+    val otpCode: String = "****",
+    val playerName: String = "",
+    val messagePreview: String = "",
+    val deliveryStatus: String = "NO_API_CONFIGURED", // "SENT_API", "SENT_AUTO", "NO_API_CONFIGURED", "FAILED"
+    val detailMessage: String = "",
+    val verified: Boolean = false,
+    val timestamp: Long = System.currentTimeMillis(),
+    val channel: String = "WHATSAPP", // "WHATSAPP" | "GMAIL"
+    val recipient: String = ""
+)

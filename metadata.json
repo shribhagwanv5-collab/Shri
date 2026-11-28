@@ -1,0 +1,6 @@
+{
+  "name": "51CLUB",
+  "description": "51CLUB luxury gaming & live casino platform with 45+ games, Aviator, Color Parity, Teen Patti, Ludo, UPI Gateway, and VIP Rewards.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

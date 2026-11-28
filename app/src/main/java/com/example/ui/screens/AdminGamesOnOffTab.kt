@@ -1,0 +1,389 @@
+package com.example.ui.screens
+
+import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.data.GameRepository
+import com.example.model.AdminConfig
+import com.example.ui.components.GameLogoBadge
+import com.example.ui.components.GameLogoType
+import com.example.ui.theme.*
+
+private data class GameSwitchItem(
+    val key: String,
+    val title: String,
+    val logoType: GameLogoType,
+    val category: String,
+    val isEnabled: Boolean
+)
+
+@Composable
+fun GamesOnOffControlTab(
+    repository: GameRepository,
+    config: AdminConfig
+) {
+    val context = LocalContext.current
+    var searchQuery by remember { mutableStateOf("") }
+    var statusFilter by remember { mutableStateOf("ALL") } // "ALL", "ON", "OFF"
+    var customMaintenanceMsg by remember(config.maintenanceMessage) { mutableStateOf(config.maintenanceMessage) }
+
+    val allGameItems = remember(config) {
+        listOf(
+            GameSwitchItem("aviator", "Aviator Crash Engine", GameLogoType.SPRIBE_AVIATOR, "CRASH", config.isAviatorEnabled),
+            GameSwitchItem("carRacing", "Nitro Car Crash (Aviator Style)", GameLogoType.CAR_RACING, "CRASH", config.isCarRacingEnabled),
+            GameSwitchItem("liveCasino", "Royal Live Casino Suite", GameLogoType.LIVE_CASINO, "CASINO", config.isLiveCasinoEnabled),
+            GameSwitchItem("colorParity", "Color Parity Wingo", GameLogoType.COLOR_PARITY, "PREDICTION", config.isColorParityEnabled),
+            GameSwitchItem("bigSmall", "Big / Small Wingo", GameLogoType.BIG_SMALL_WINGO, "PREDICTION", config.isBigSmallEnabled),
+            GameSwitchItem("ludo", "Ludo Real Money", GameLogoType.LUDO, "BOARD", config.isLudoEnabled),
+            GameSwitchItem("spin", "51CLUB Royal Spin", GameLogoType.GANESH_SPIN, "CASINO", config.isSpinEnabled),
+            GameSwitchItem("teenPatti", "Teen Patti Royal", GameLogoType.TEEN_PATTI, "CASINO", config.isTeenPattiEnabled),
+            GameSwitchItem("dragonTiger", "Dragon vs Tiger", GameLogoType.DRAGON_TIGER, "CASINO", config.isDragonTigerEnabled),
+            GameSwitchItem("cricket", "Live Cricket Betting", GameLogoType.CRICKET_BETTING, "SPORTS", config.isCricketBettingEnabled),
+            GameSwitchItem("fantasy", "Fantasy Dream Team", GameLogoType.FANTASY_CRICKET, "SPORTS", config.isFantasyEnabled),
+            GameSwitchItem("fruits", "Lucky Fruits 777", GameLogoType.FRUITS_SLOT, "SLOTS", config.isFruitsEnabled),
+            GameSwitchItem("eagle", "Eagle Sky Crash", GameLogoType.EAGLE_GAME, "CRASH", config.isEagleEnabled),
+            GameSwitchItem("chickenRoad", "Chicken Road Crossing", GameLogoType.CHICKEN_ROAD, "ARCADE", config.isChickenRoadEnabled),
+            GameSwitchItem("mines", "Mines Gold & Bombs", GameLogoType.MINES_GAME, "ARCADE", config.isMinesEnabled),
+            GameSwitchItem("balloon", "Balloon Pump Burst", GameLogoType.BALLOON_GAME, "CRASH", config.isBalloonEnabled),
+            GameSwitchItem("fortuneCatch", "Fortune Claw Catcher", GameLogoType.FORTUNE_CATCH, "ARCADE", config.isFortuneCatchEnabled),
+            GameSwitchItem("rollxSpin", "RollX VIP Wheel", GameLogoType.ROLLX_SPIN, "CASINO", config.isRollxSpinEnabled),
+            GameSwitchItem("multiHot5", "Multi Hot 5 Slots", GameLogoType.MULTI_HOT_5, "SLOTS", config.isMultiHot5Enabled),
+            GameSwitchItem("mineIsland", "Mine Island Adventure", GameLogoType.MINE_ISLAND, "ARCADE", config.isMineIslandEnabled),
+            GameSwitchItem("hotCricket", "Hot Cricket Crash", GameLogoType.HOT_CRICKET, "CRASH", config.isHotCricketEnabled),
+            GameSwitchItem("trainX", "TrainX Canyon Crash", GameLogoType.TRAINX, "CRASH", config.isTrainXEnabled),
+            GameSwitchItem("tornadoRoulette", "Tornado Roulette 500x", GameLogoType.TORNADO_ROULETTE, "CASINO", config.isTornadoRouletteEnabled),
+            GameSwitchItem("carX", "CarX Nitro Crash", GameLogoType.CARX, "CRASH", config.isCarXEnabled),
+            GameSwitchItem("bicho", "Bicho Animal Lottery", GameLogoType.BICHO, "LOTTERY", config.isBichoEnabled),
+            GameSwitchItem("rollxSmart", "Rollx Wheel Pro (SmartSoft)", GameLogoType.ROLLX_SMARTSOFT, "CASINO", config.isRollxSmartEnabled),
+            GameSwitchItem("tripleChance", "Triple Chance (000-999)", GameLogoType.TRIPLE_CHANCE, "LOTTERY", config.isTripleChanceEnabled),
+            GameSwitchItem("miniRoulette", "Mini Roulette (1-12)", GameLogoType.MINI_ROULETTE, "CASINO", config.isMiniRouletteEnabled),
+            GameSwitchItem("fishPrawnCrab", "Fish Prawn Crab 2", GameLogoType.FISH_PRAWN_CRAB, "CASINO", config.isFishPrawnCrabEnabled),
+            GameSwitchItem("pokerRoulette", "Poker Roulette (J-Q-K)", GameLogoType.POKER_ROULETTE, "CASINO", config.isPokerRouletteEnabled),
+            GameSwitchItem("royalRummy", "Royal 13-Card Rummy", GameLogoType.ROYAL_RUMMY, "CARDS", config.isRoyalRummyEnabled),
+            GameSwitchItem("poolChamps", "Pool Champs 8-Ball", GameLogoType.POOL_CHAMPS, "SPORTS", config.isPoolChampsEnabled),
+            GameSwitchItem("snakesNumbers", "Snakes & Ladders Numbers", GameLogoType.SNAKES_NUMBERS, "BOARD", config.isSnakesNumbersEnabled),
+            GameSwitchItem("bingoSkill", "Bingo Skill Blitz", GameLogoType.BINGO_SKILL, "ARCADE", config.isBingoSkillEnabled),
+            GameSwitchItem("carrom", "Carrom Royal Striker", GameLogoType.CARROM, "BOARD", config.isCarromEnabled),
+            GameSwitchItem("fruitDart", "Fruit Dart Master", GameLogoType.FRUIT_DART, "ARCADE", config.isFruitDartEnabled),
+            GameSwitchItem("speedChess", "Speed Chess Blitz", GameLogoType.SPEED_CHESS, "BOARD", config.isSpeedChessEnabled),
+            GameSwitchItem("fruitChop", "Fruit Chop Slicer", GameLogoType.FRUIT_CHOP, "ARCADE", config.isFruitChopEnabled),
+            GameSwitchItem("blockPuzzle", "Block Puzzle Jewel", GameLogoType.BLOCK_PUZZLE, "PUZZLE", config.isBlockPuzzleEnabled),
+            GameSwitchItem("surferShark", "Surfer Shark Ocean", GameLogoType.SURFER_SHARK, "ARCADE", config.isSurferSharkEnabled),
+            GameSwitchItem("dragonGems", "DragonGems Clash Slot", GameLogoType.DRAGONGEMS_CLASH, "SLOTS", config.isDragonGemsEnabled),
+            GameSwitchItem("vortex", "Vortex Elemental Crash", GameLogoType.VORTEX, "CRASH", config.isVortexEnabled),
+            GameSwitchItem("k3", "K3 Dice Lottery", GameLogoType.K3_LOTTERY, "LOTTERY", config.isK3Enabled),
+            GameSwitchItem("fiveD", "5D Lottery", GameLogoType.FIVE_D_LOTTERY, "LOTTERY", config.is5DEnabled),
+            GameSwitchItem("trxWin", "TRX Win Hash Lottery", GameLogoType.TRX_WIN, "LOTTERY", config.isTrxWinEnabled),
+            GameSwitchItem("motoRacing", "Moto Racing Lottery", GameLogoType.MOTO_RACING, "LOTTERY", config.isMotoRacingEnabled)
+        )
+    }
+
+    val enabledCount = allGameItems.count { it.isEnabled }
+    val disabledCount = allGameItems.size - enabledCount
+
+    val filteredGames = remember(allGameItems, searchQuery, statusFilter) {
+        allGameItems.filter { item ->
+            val matchesQuery = searchQuery.isBlank() ||
+                item.title.contains(searchQuery, ignoreCase = true) ||
+                item.category.contains(searchQuery, ignoreCase = true)
+            val matchesFilter = when (statusFilter) {
+                "ON" -> item.isEnabled
+                "OFF" -> !item.isEnabled
+                else -> true
+            }
+            matchesQuery && matchesFilter
+        }
+    }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // 1. MASTER ALL GAMES ON / OFF HERO CARD
+        item {
+            Card(
+                colors = CardDefaults.cardColors(
+                    containerColor = if (config.maintenanceMode) Color(0xFF281014) else Color(0xFF0E1F18)
+                ),
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(
+                    1.5.dp,
+                    Brush.horizontalGradient(
+                        if (config.maintenanceMode) listOf(NeonRed, GoldPrimary) else listOf(NeonGreen, GoldPrimary)
+                    )
+                ),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "⚡ ALL GAMES ON / OFF CENTER",
+                                color = GoldLight,
+                                fontWeight = FontWeight.Black,
+                                fontSize = 15.sp
+                            )
+                            Spacer(modifier = Modifier.height(3.dp))
+                            Text(
+                                text = "सभी गेम चालू या बंद करने का अलग पेज (Live Cloud Sync)",
+                                color = TextSecondary,
+                                fontSize = 11.sp
+                            )
+                        }
+                        Surface(
+                            color = if (config.maintenanceMode) NeonRed.copy(alpha = 0.2f) else NeonGreen.copy(alpha = 0.2f),
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, if (config.maintenanceMode) NeonRed else NeonGreen)
+                        ) {
+                            Text(
+                                text = if (config.maintenanceMode) "MAINTENANCE ON" else "$enabledCount / ${allGameItems.size} LIVE",
+                                color = if (config.maintenanceMode) NeonRed else NeonGreen,
+                                fontWeight = FontWeight.Black,
+                                fontSize = 10.sp,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    // Two Bulk Action Buttons: Turn ALL ON vs Turn ALL OFF
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                repository.setAllGamesMaintenance(false, customMaintenanceMsg)
+                                Toast.makeText(context, "✅ सभी ${allGameItems.size} गेम्स ON हो गए!", Toast.LENGTH_SHORT).show()
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = NeonGreen),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(46.dp)
+                                .testTag("all_games_on_btn")
+                        ) {
+                            Icon(Icons.Default.CheckCircle, contentDescription = null, tint = DarkBackground, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("ALL ON ✅", color = DarkBackground, fontWeight = FontWeight.Black, fontSize = 12.sp)
+                        }
+
+                        Button(
+                            onClick = {
+                                repository.setAllGamesMaintenance(true, customMaintenanceMsg)
+                                Toast.makeText(context, "🔒 सभी ${allGameItems.size} गेम्स OFF (Maintenance) हो गए!", Toast.LENGTH_SHORT).show()
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = NeonRed),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(46.dp)
+                                .testTag("all_games_off_btn")
+                        ) {
+                            Icon(Icons.Default.PowerSettingsNew, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("ALL OFF 🔒", color = Color.White, fontWeight = FontWeight.Black, fontSize = 12.sp)
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    OutlinedTextField(
+                        value = customMaintenanceMsg,
+                        onValueChange = { customMaintenanceMsg = it },
+                        label = { Text("Maintenance Banner Message (बंद होने पर दिखेगा)", fontSize = 11.sp) },
+                        singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = GoldPrimary,
+                            unfocusedBorderColor = DarkBorder,
+                            focusedTextColor = TextPrimary,
+                            unfocusedTextColor = TextPrimary
+                        ),
+                        trailingIcon = {
+                            TextButton(onClick = {
+                                repository.setAllGamesMaintenance(config.maintenanceMode, customMaintenanceMsg)
+                                Toast.makeText(context, "Message saved!", Toast.LENGTH_SHORT).show()
+                            }) {
+                                Text("SAVE", color = GoldPrimary, fontWeight = FontWeight.Black, fontSize = 11.sp)
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        }
+
+        // 2. SEARCH + FILTER STRIP
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = { Text("Search game name (e.g. Aviator, Ludo, Casino...)", fontSize = 12.sp) },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = GoldPrimary) },
+                    trailingIcon = {
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(onClick = { searchQuery = "" }) {
+                                Icon(Icons.Default.Clear, contentDescription = "Clear", tint = TextSecondary)
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = GoldPrimary,
+                        unfocusedBorderColor = DarkBorder,
+                        focusedContainerColor = DarkSurface,
+                        unfocusedContainerColor = DarkSurface,
+                        focusedTextColor = TextPrimary,
+                        unfocusedTextColor = TextPrimary
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val filters = listOf(
+                        "ALL" to "ALL (${allGameItems.size})",
+                        "ON" to "ACTIVE ON 🟢 ($enabledCount)",
+                        "OFF" to "DISABLED OFF 🔴 ($disabledCount)"
+                    )
+                    items(filters) { (key, label) ->
+                        val selected = statusFilter == key
+                        Surface(
+                            color = if (selected) GoldPrimary else DarkSurface,
+                            shape = RoundedCornerShape(20.dp),
+                            border = BorderStroke(1.dp, if (selected) GoldLight else DarkBorder),
+                            modifier = Modifier.clickable { statusFilter = key }
+                        ) {
+                            Text(
+                                text = label,
+                                color = if (selected) DarkBackground else TextPrimary,
+                                fontWeight = FontWeight.Black,
+                                fontSize = 11.sp,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. INDIVIDUAL GAME ON/OFF ROWS
+        items(filteredGames, key = { it.key }) { game ->
+            Card(
+                colors = CardDefaults.cardColors(
+                    containerColor = if (game.isEnabled) DarkSurface else Color(0xFF1A1115)
+                ),
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(
+                    1.dp,
+                    if (game.isEnabled) NeonGreen.copy(alpha = 0.4f) else NeonRed.copy(alpha = 0.45f)
+                ),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        GameLogoBadge(
+                            type = game.logoType,
+                            size = 46.dp
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column {
+                            Text(
+                                text = game.title,
+                                color = TextPrimary,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Surface(
+                                    color = DarkCardSurface,
+                                    shape = RoundedCornerShape(4.dp)
+                                ) {
+                                    Text(
+                                        text = game.category,
+                                        color = GoldLight,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 9.sp,
+                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(if (game.isEnabled) NeonGreen else NeonRed)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = if (game.isEnabled) "GAME ON (चालू)" else "GAME OFF (बंद)",
+                                    color = if (game.isEnabled) NeonGreen else NeonRed,
+                                    fontWeight = FontWeight.Black,
+                                    fontSize = 10.sp
+                                )
+                            }
+                        }
+                    }
+
+                    Switch(
+                        checked = game.isEnabled,
+                        onCheckedChange = { enabled ->
+                            repository.toggleNewGame(game.key, enabled)
+                            Toast.makeText(
+                                context,
+                                "${game.title}: ${if (enabled) "ON ✅" else "OFF 🔒"}",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = NeonGreen,
+                            uncheckedThumbColor = Color.White,
+                            uncheckedTrackColor = NeonRed.copy(alpha = 0.7f)
+                        ),
+                        modifier = Modifier.testTag("switch_game_${game.key}")
+                    )
+                }
+            }
+        }
+    }
+}

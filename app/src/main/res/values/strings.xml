@@ -1,0 +1,18 @@
+<resources>
+    <string name="app_name">51CLUB</string>
+    <string name="admin_app_name">51CLUB Admin</string>
+    <string name="mining_app_name">ANGPT MINING</string>
+    <string name="faq_section_title">QUICK HELP &amp; FAQ</string>
+    <string name="faq_section_badge">TRUSTED 24x7</string>
+    <string name="faq_q_add_balance">How to add balance?</string>
+    <string name="faq_a_add_balance">Open Wallet → Deposit, choose or enter an amount (min ₹%1$d), pay via UPI App or QR Code (PhonePe, Google Pay, Paytm), and submit your 12-digit UTR number. Balance is credited once verified.</string>
+    <string name="faq_q_withdraw_winnings">How to withdraw winnings?</string>
+    <string name="faq_a_withdraw_winnings">Go to Wallet → Withdraw, save your Bank Account (A/C &amp; IFSC) or UPI ID, enter an amount from your Winnings Balance (min ₹%1$d), and confirm. Verified payouts are processed 24x7 via IMPS/UPI.</string>
+    <string name="faq_q_processing_time">How long do deposits and withdrawals take?</string>
+    <string name="faq_a_processing_time">Deposits with a valid 12-digit UTR and verified payouts are processed 24x7. Track live Pending or Approved status and download PDF/CSV receipts anytime in Wallet → Passbook.</string>
+    <string name="faq_q_security_fairness">Is gameplay fair and my wallet secure?</string>
+    <string name="faq_a_security_fairness">All rounds support SHA-256 Provably Fair verification. Your funds are protected by Biometric Vault Lock, and Safe Vault deposits earn 0.1% daily interest.</string>
+    <string name="faq_cta_deposit">Add Balance</string>
+    <string name="faq_cta_withdraw">Withdraw Winnings</string>
+    <string name="faq_cta_passbook">Open Passbook</string>
+</resources>

@@ -1,0 +1,706 @@
+package com.example
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import com.example.data.GameRepository
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class ExampleRobolectricTest {
+
+  @Test
+  fun `read string from context`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val appName = context.getString(R.string.app_name)
+    val adminAppName = context.getString(R.string.admin_app_name)
+    assertEquals("51CLUB", appName)
+    assertEquals("51CLUB Admin", adminAppName)
+  }
+
+  @Test
+  fun `verify 51CLUB is the sole launcher app without extra icons`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val launcherIntent = android.content.Intent(android.content.Intent.ACTION_MAIN).apply {
+      addCategory(android.content.Intent.CATEGORY_LAUNCHER)
+      `package` = context.packageName
+    }
+    val activities = context.packageManager.queryIntentActivities(launcherIntent, 0)
+      .map { it.activityInfo.name }
+    assertEquals(1, activities.size)
+    assert(activities.single().endsWith("MainActivity"))
+  }
+
+  @Test
+  fun `verify 51CLUB mode removes all mining banners and routes`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val repository = GameRepository.getInstance(context)
+    repository.setMiningOnlyMode(false)
+    assertEquals(false, repository.isMiningOnlyMode.value)
+
+    val banners = com.example.model.defaultHomeBanners()
+    assert(banners.none { it.targetRoute == "CRYPTO_MINING_INVEST" || it.targetRoute == "CCTV_CAMERA" })
+    assert(banners.none { it.title.contains("MINING", ignoreCase = true) || it.title.contains("ANGPT", ignoreCase = true) })
+  }
+
+  @Test
+  fun `verify wallet balance starts at zero on login`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val repository = GameRepository.getInstance(context)
+    val loginResult = repository.loginWithMobile("9988776655", "Test Investor")
+
+    assert(loginResult.isSuccess)
+    val user = loginResult.getOrNull()
+    assertNotNull(user)
+    assertEquals(0.0, user!!.wallet.totalBalance, 0.001)
+    assertEquals(0.0, user.wallet.depositBalance, 0.001)
+    assertEquals(0.0, user.wallet.winningsBalance, 0.001)
+  }
+
+  @Test
+  fun `verify daily plan withdrawal accrues daily profit without waiting for plan maturity`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val repository = GameRepository.getInstance(context)
+    val mobile = "9876500112"
+    val loginRes = repository.loginWithMobile(mobile, "Daily Investor")
+    assert(loginRes.isSuccess)
+    repository.adminAdjustBalance(mobile, 10000.0, true, "DEPOSIT", "Test seed")
+
+    val plan = com.example.model.DashboardPlanCatalog.buildPlans(16.0).first { it.durationDays == 60 }
+    val investRes = repository.startCryptoInvestment(
+      coin = com.example.model.CryptoCoin.BTC,
+      amount = 6000.0,
+      durationMonths = plan.durationMonthsRounded,
+      isCompounded = plan.isCompounded,
+      planName = plan.title,
+      durationDays = plan.durationDays,
+      overrideMonthlyReturnPct = 16.0
+    )
+    assert(investRes.isSuccess)
+
+    val beforeWithdrawable = repository.currentUser.value?.wallet?.winningsBalance ?: 0.0
+    val withdrawDailyRes = repository.withdrawAllEligibleDailyAccruals()
+    assert(withdrawDailyRes.isSuccess)
+
+    val batch = withdrawDailyRes.getOrNull()!!
+    val expectedDaily = com.example.model.CryptoRoiCalculator.calculateDailyAccrual(
+      principalInr = 6000.0,
+      monthlyReturnPct = 16.0
+    )
+    assertEquals(1, batch.plansWithdrawnCount)
+    assertEquals(expectedDaily, batch.totalAmountInr, 0.01)
+
+    val afterWithdrawable = repository.currentUser.value?.wallet?.winningsBalance ?: 0.0
+    assertEquals(beforeWithdrawable + expectedDaily, afterWithdrawable, 0.01)
+
+    // Second claim on same calendar day is blocked
+    val duplicateRes = repository.withdrawAllEligibleDailyAccruals()
+    assert(duplicateRes.isFailure)
+  }
+
+  @Test
+  fun `verify hourly daily profit auto credits every hour into withdrawable wallet`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val repository = GameRepository.getInstance(context)
+    val mobile = "9876500999"
+    val loginRes = repository.loginWithMobile(mobile, "Hourly Investor")
+    assert(loginRes.isSuccess)
+    repository.adminAdjustBalance(mobile, 10000.0, true, "DEPOSIT", "Hourly seed")
+
+    val investRes = repository.startCryptoInvestment(
+      coin = com.example.model.CryptoCoin.BTC,
+      amount = 7200.0,
+      durationMonths = 2,
+      isCompounded = false,
+      planName = "60-Day Hourly Test",
+      durationDays = 60,
+      overrideMonthlyReturnPct = 16.0
+    )
+    assert(investRes.isSuccess)
+    val pos = investRes.getOrNull()!!
+    val startedAt = pos.startedAtMs
+    val expectedHourly = com.example.model.CryptoRoiCalculator.calculateHourlyAccrual(7200.0, 16.0)
+    val startWithdrawable = repository.currentUser.value?.wallet?.winningsBalance ?: 0.0
+
+    // After 3 full hours, 3x hourly yield auto-credits to withdrawable balance
+    val t3 = startedAt + (3L * com.example.model.CryptoRoiCalculator.MILLIS_PER_HOUR) + 120_000L
+    val credit3Res = repository.processHourlyProfitAutoCredits(nowMs = t3)
+    assert(credit3Res.isSuccess)
+    val receipt3 = credit3Res.getOrNull()!!
+    assertEquals(1, receipt3.plansCreditedCount)
+    assertEquals(3, receipt3.hoursCreditedTotal)
+    assertEquals(expectedHourly * 3.0, receipt3.totalAmountInr, 0.02)
+
+    val midWithdrawable = repository.currentUser.value?.wallet?.winningsBalance ?: 0.0
+    assertEquals(startWithdrawable + (expectedHourly * 3.0), midWithdrawable, 0.02)
+
+    val hourlyHistoryAfter3 = repository.transactions.value.filter {
+      it.userMobile == mobile && it.paymentMethod == "Hourly Auto-Profit"
+    }
+    assertEquals(3, hourlyHistoryAfter3.size)
+    assert(hourlyHistoryAfter3.any { it.remarks.contains("Hour #1 Profit") })
+    assert(hourlyHistoryAfter3.any { it.remarks.contains("Hour #2 Profit") })
+    assert(hourlyHistoryAfter3.any { it.remarks.contains("Hour #3 Profit") })
+
+    // Re-running immediately at same timestamp does NOT double-credit
+    val noDupRes = repository.processHourlyProfitAutoCredits(nowMs = t3)
+    assertEquals(0, noDupRes.getOrNull()!!.hoursCreditedTotal)
+
+    // Advancing 1 more hour past anchor credits exactly 1 more hour and appends Hour #4 history
+    val t4 = startedAt + (4L * com.example.model.CryptoRoiCalculator.MILLIS_PER_HOUR) + 5_000L
+    val credit4Res = repository.processHourlyProfitAutoCredits(nowMs = t4)
+    assertEquals(1, credit4Res.getOrNull()!!.hoursCreditedTotal)
+    val endWithdrawable = repository.currentUser.value?.wallet?.winningsBalance ?: 0.0
+    assertEquals(startWithdrawable + (expectedHourly * 4.0), endWithdrawable, 0.02)
+
+    val hourlyHistoryAfter4 = repository.transactions.value.filter {
+      it.userMobile == mobile && it.paymentMethod == "Hourly Auto-Profit"
+    }
+    assertEquals(4, hourlyHistoryAfter4.size)
+    assert(hourlyHistoryAfter4.any { it.remarks.contains("Hour #4 Profit") })
+  }
+
+  @Test
+  fun `verify admin can add update toggle delete and reset mining plan program`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val repository = GameRepository.getInstance(context)
+
+    repository.adminResetDefaultMiningPlans()
+    val initialPlans = com.example.model.DashboardPlanCatalog.resolvePlans(
+      monthlyReturnPct = repository.adminConfig.value.cryptoMonthlyReturnPct,
+      customPlans = repository.adminConfig.value.customMiningPlans
+    )
+    assert(initialPlans.isNotEmpty())
+
+    // Add a new custom plan
+    val newPlan = com.example.model.DashboardInvestPlan(
+      id = "custom_test_plan_75d",
+      title = "VIP Custom 75D Rig",
+      sectionLabel = "VIP • 75 Days",
+      ribbonBadge = "★ 20% Custom",
+      tier = com.example.model.InvestPlanTier.VIP,
+      defaultCoin = com.example.model.CryptoCoin.BTC,
+      priceInr = 12500.0,
+      durationDays = 75,
+      monthlyReturnPct = 20.0,
+      isCompounded = true,
+      rigPowerLabel = "650 GH/s Rig",
+      hasFixedRate = true,
+      isEnabled = true
+    )
+    val addRes = repository.adminSaveMiningPlan(newPlan)
+    assert(addRes.isSuccess)
+    assertEquals(initialPlans.size + 1, repository.adminConfig.value.customMiningPlans.size)
+
+    // Update its price and monthly rate
+    val updateRes = repository.adminSaveMiningPlan(newPlan.copy(priceInr = 15000.0, monthlyReturnPct = 22.0))
+    assert(updateRes.isSuccess)
+    val updated = repository.adminConfig.value.customMiningPlans.first { it.id == "custom_test_plan_75d" }
+    assertEquals(15000.0, updated.priceInr, 0.01)
+    assertEquals(22.0, updated.monthlyReturnPct, 0.01)
+
+    // Toggle OFF
+    val toggleRes = repository.adminToggleMiningPlanEnabled("custom_test_plan_75d", false)
+    assert(toggleRes.isSuccess)
+    assert(!repository.adminConfig.value.customMiningPlans.first { it.id == "custom_test_plan_75d" }.isEnabled)
+
+    // Delete custom plan
+    val deleteRes = repository.adminDeleteMiningPlan("custom_test_plan_75d")
+    assert(deleteRes.isSuccess)
+    assert(repository.adminConfig.value.customMiningPlans.none { it.id == "custom_test_plan_75d" })
+  }
+
+  @Test
+  fun `verify e-NACH mandate validation e-Sign auto-debit pause cancel and 51CLUB isolation`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val repository = GameRepository.getInstance(context)
+    val mobile = "9876543210"
+    assert(repository.loginWithMobile(mobile, "Mandate Investor").isSuccess)
+
+    repository.updateENachAdminConfig(
+      isENachMandateEnabled = true,
+      requireManualENachApproval = false
+    )
+
+    // 1. Invalid IFSC and mismatched accounts are rejected
+    val invalidIfscRes = repository.registerENachMandate(
+      bankName = "HDFC Bank",
+      accountNumber = "123456789012",
+      confirmAccountNumber = "123456789012",
+      ifscCode = "INVALID",
+      accountHolderName = "Mandate Investor",
+      maxAmountInr = 25000.0,
+      frequency = com.example.model.ENachFrequency.MONTHLY,
+      authMode = com.example.model.ENachAuthMode.NETBANKING
+    )
+    assert(invalidIfscRes.isFailure)
+
+    val mismatchRes = repository.registerENachMandate(
+      bankName = "HDFC Bank",
+      accountNumber = "123456789012",
+      confirmAccountNumber = "123456789099",
+      ifscCode = "HDFC0001234",
+      accountHolderName = "Mandate Investor",
+      maxAmountInr = 25000.0,
+      frequency = com.example.model.ENachFrequency.MONTHLY,
+      authMode = com.example.model.ENachAuthMode.NETBANKING
+    )
+    assert(mismatchRes.isFailure)
+
+    // 2. Valid registration starts as PENDING_ESIGN and activates via 6-digit OTP
+    val regRes = repository.registerENachMandate(
+      bankName = "State Bank of India",
+      accountNumber = "301234567890",
+      confirmAccountNumber = "301234567890",
+      ifscCode = "sbin0001234",
+      accountHolderName = "Mandate Investor",
+      maxAmountInr = 10000.0,
+      frequency = com.example.model.ENachFrequency.MONTHLY,
+      authMode = com.example.model.ENachAuthMode.NETBANKING
+    )
+    assert(regRes.isSuccess)
+    val pending = regRes.getOrNull()!!
+    assertEquals(com.example.model.ENachMandateStatus.PENDING_ESIGN, pending.status)
+    assertEquals("SBIN0001234", pending.ifscCode)
+    assertEquals("•••• •••• 7890", pending.maskedAccountNumber)
+
+    // Verify Admin manual approval works as expected
+    val adminApproveRes = repository.adminUpdateENachMandateStatus(
+      mandateId = pending.id,
+      newStatus = com.example.model.ENachMandateStatus.ACTIVE,
+      remarks = "Admin verified"
+    )
+    assert(adminApproveRes.isSuccess)
+
+    val verifyRes = repository.verifyENachMandateESign(pending.id, "123456")
+    assert(verifyRes.isSuccess)
+    assertEquals(com.example.model.ENachMandateStatus.ACTIVE, verifyRes.getOrNull()!!.status)
+
+    // 3. Auto-debit within max limit credits deposit balance and updates counters
+    val startDeposit = repository.currentUser.value?.wallet?.depositBalance ?: 0.0
+    val debitRes = repository.executeENachAutoDebitDeposit(pending.id, 1500.0, "Monthly SIP")
+    assert(debitRes.isSuccess)
+    val endDeposit = repository.currentUser.value?.wallet?.depositBalance ?: 0.0
+    assertEquals(startDeposit + 1500.0, endDeposit, 0.01)
+
+    val refreshed = repository.getUserENachMandates(mobile).first { it.id == pending.id }
+    assertEquals(1, refreshed.totalDebitsCount)
+    assertEquals(1500.0, refreshed.totalDebitedInr, 0.01)
+
+    // Over-limit debit is rejected
+    val overLimitRes = repository.executeENachAutoDebitDeposit(pending.id, 15000.0, "Over limit")
+    assert(overLimitRes.isFailure)
+
+    // 4. Pause / Resume / Cancel transitions
+    val pauseRes = repository.toggleENachMandatePause(pending.id, pause = true)
+    assert(pauseRes.isSuccess)
+    assertEquals(com.example.model.ENachMandateStatus.PAUSED, pauseRes.getOrNull()!!.status)
+    assert(repository.executeENachAutoDebitDeposit(pending.id, 500.0, "While paused").isFailure)
+
+    val resumeRes = repository.toggleENachMandatePause(pending.id, pause = false)
+    assert(resumeRes.isSuccess)
+    assertEquals(com.example.model.ENachMandateStatus.ACTIVE, resumeRes.getOrNull()!!.status)
+
+    val cancelRes = repository.cancelENachMandate(pending.id)
+    assert(cancelRes.isSuccess)
+    assertEquals(com.example.model.ENachMandateStatus.CANCELLED, cancelRes.getOrNull()!!.status)
+
+    // 5. 51CLUB isolation remains intact
+    repository.setMiningOnlyMode(false)
+    assertEquals(false, repository.isMiningOnlyMode.value)
+  }
+
+  @Test
+  fun `verify Aadhaar card e-Mandate Verhoeff validation masking and UIDAI OTP activation`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val repository = GameRepository.getInstance(context)
+    val mobile = "9876501122"
+    assert(repository.loginWithMobile(mobile, "Aadhaar Investor").isSuccess)
+
+    repository.updateENachAdminConfig(
+      isENachMandateEnabled = true,
+      requireManualENachApproval = false
+    )
+
+    // Construct a mathematically valid 12-digit Aadhaar (starts with 2-9 + Verhoeff check digit)
+    val prefix11 = "45678912345"
+    val checkDigit = com.example.model.ENachMandateCodec.computeVerhoeffCheckDigit(prefix11)
+    val validAadhaar = "$prefix11$checkDigit"
+    assert(com.example.model.ENachMandateCodec.isValidAadhaar(validAadhaar))
+    assert(!com.example.model.ENachMandateCodec.isValidAadhaar("05678912345$checkDigit"))
+    assert(!com.example.model.ENachMandateCodec.isValidAadhaar("${prefix11}${(checkDigit + 1) % 10}"))
+
+    // 1. Reject registration with invalid Aadhaar checksum
+    val badRes = repository.registerENachMandate(
+      bankName = "HDFC Bank",
+      accountNumber = "50100234567890",
+      confirmAccountNumber = "50100234567890",
+      ifscCode = "HDFC0001234",
+      accountHolderName = "Aadhaar Investor",
+      maxAmountInr = 25000.0,
+      frequency = com.example.model.ENachFrequency.MONTHLY,
+      authMode = com.example.model.ENachAuthMode.AADHAAR_ESIGN,
+      aadhaarNumberOrVid = "${prefix11}${(checkDigit + 1) % 10}"
+    )
+    assert(badRes.isFailure)
+
+    // 2. Register with valid Aadhaar -> stores ONLY masked Aadhaar (never raw 12 digits)
+    val goodRes = repository.registerENachMandate(
+      bankName = "HDFC Bank",
+      accountNumber = "50100234567890",
+      confirmAccountNumber = "50100234567890",
+      ifscCode = "HDFC0001234",
+      accountHolderName = "Aadhaar Investor",
+      maxAmountInr = 25000.0,
+      frequency = com.example.model.ENachFrequency.MONTHLY,
+      authMode = com.example.model.ENachAuthMode.AADHAAR_ESIGN,
+      aadhaarNumberOrVid = validAadhaar
+    )
+    assert(goodRes.isSuccess)
+    val mandate = goodRes.getOrNull()!!
+    assertEquals("XXXX XXXX ${validAadhaar.takeLast(4)}", mandate.aadhaarMasked)
+    assert(mandate.eSignTxnRef.startsWith("UIDAI-"))
+
+    // Verify serialized JSON never contains raw 12-digit Aadhaar
+    val serialized = com.example.model.ENachMandateCodec.serialize(listOf(mandate))
+    assert(!serialized.contains(validAadhaar))
+
+    // 3. Complete UIDAI 6-digit e-Sign OTP and test Auto-Debit
+    val otpRes = repository.verifyENachMandateESign(mandate.id, "654321")
+    assert(otpRes.isSuccess)
+    assertEquals(com.example.model.ENachMandateStatus.ACTIVE, otpRes.getOrNull()!!.status)
+
+    val beforeDeposit = repository.currentUser.value?.wallet?.depositBalance ?: 0.0
+    val debitRes = repository.executeENachAutoDebitDeposit(mandate.id, 2000.0, "Aadhaar SIP")
+    assert(debitRes.isSuccess)
+    val afterDeposit = repository.currentUser.value?.wallet?.depositBalance ?: 0.0
+    assertEquals(beforeDeposit + 2000.0, afterDeposit, 0.01)
+  }
+
+  @Test
+  fun `verify 51CLUB global maintenance and individual new game toggles`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val repository = GameRepository.getInstance(context)
+
+    repository.setAllGamesMaintenance(turnAllOff = true, message = "System Upgrade")
+    val offCfg = repository.adminConfig.value
+    assertEquals(true, offCfg.maintenanceMode)
+    assertEquals("System Upgrade", offCfg.maintenanceMessage)
+    assertEquals(false, offCfg.isAviatorEnabled)
+    assertEquals(false, offCfg.isColorParityEnabled)
+    assertEquals(false, offCfg.isLudoEnabled)
+    assertEquals(false, offCfg.isDragonGemsEnabled)
+    assertEquals(false, offCfg.isVortexEnabled)
+    assertEquals(false, offCfg.isK3Enabled)
+    assertEquals(false, offCfg.is5DEnabled)
+    assertEquals(false, offCfg.isTrxWinEnabled)
+    assertEquals(false, offCfg.isMotoRacingEnabled)
+
+    repository.setAllGamesMaintenance(turnAllOff = false, message = "All Live")
+    val onCfg = repository.adminConfig.value
+    assertEquals(false, onCfg.maintenanceMode)
+    assertEquals(true, onCfg.isAviatorEnabled)
+    assertEquals(true, onCfg.isDragonGemsEnabled)
+    assertEquals(true, onCfg.isVortexEnabled)
+    assertEquals(true, onCfg.isK3Enabled)
+    assertEquals(true, onCfg.is5DEnabled)
+    assertEquals(true, onCfg.isTrxWinEnabled)
+    assertEquals(true, onCfg.isMotoRacingEnabled)
+
+    repository.toggleNewGame("dragonGems", false)
+    repository.toggleNewGame("motoRacing", false)
+    assertEquals(false, repository.adminConfig.value.isDragonGemsEnabled)
+    assertEquals(false, repository.adminConfig.value.isMotoRacingEnabled)
+    repository.toggleNewGame("dragonGems", true)
+    repository.toggleNewGame("motoRacing", true)
+    assertEquals(true, repository.adminConfig.value.isDragonGemsEnabled)
+    assertEquals(true, repository.adminConfig.value.isMotoRacingEnabled)
+  }
+
+  @Test
+  fun `verify 51CLUB admin outcome controls broadcast and PIN update`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val repository = GameRepository.getInstance(context)
+
+    repository.setDragonGemsControl("PLAYER_WIN")
+    repository.setVortexControl("FAIR")
+    repository.setK3Control("PLAYER_WIN")
+    repository.set5DControl("HOUSE_WIN")
+    repository.setTrxWinControl("PLAYER_WIN")
+    repository.setMotoRacingControl("FAIR")
+
+    val cfg = repository.adminConfig.value
+    assertEquals("PLAYER_WIN", cfg.dragonGemsOutcomeMode)
+    assertEquals(true, cfg.dragonGemsPlayerWins)
+    assertEquals("FAIR", cfg.vortexOutcomeMode)
+    assertEquals(false, cfg.vortexPlayerWins)
+    assertEquals("PLAYER_WIN", cfg.k3OutcomeMode)
+    assertEquals(true, cfg.k3PlayerWins)
+    assertEquals("HOUSE_WIN", cfg.fiveDOutcomeMode)
+    assertEquals(false, cfg.fiveDPlayerWins)
+    assertEquals("PLAYER_WIN", cfg.trxWinOutcomeMode)
+    assertEquals(true, cfg.trxWinPlayerWins)
+    assertEquals("FAIR", cfg.motoRacingOutcomeMode)
+
+    repository.setAllNewGamesOutcomeMode("HOUSE_WIN")
+    val bulkCfg = repository.adminConfig.value
+    assertEquals("HOUSE_WIN", bulkCfg.dragonGemsOutcomeMode)
+    assertEquals("HOUSE_WIN", bulkCfg.vortexOutcomeMode)
+    assertEquals("HOUSE_WIN", bulkCfg.k3OutcomeMode)
+    assertEquals("HOUSE_WIN", bulkCfg.fiveDOutcomeMode)
+    assertEquals("HOUSE_WIN", bulkCfg.trxWinOutcomeMode)
+    assertEquals("HOUSE_WIN", bulkCfg.motoRacingOutcomeMode)
+
+    repository.setAviatorPlayerWins(true)
+    assertEquals(true, repository.adminConfig.value.aviatorPlayerWins)
+    assertEquals("PLAYER_WIN", repository.adminConfig.value.aviatorOutcomeMode)
+    repository.setAviatorPlayerWins(false)
+    assertEquals(false, repository.adminConfig.value.aviatorPlayerWins)
+    assertEquals("HOUSE_WIN", repository.adminConfig.value.aviatorOutcomeMode)
+
+    repository.forceCrashAviatorNow()
+
+    repository.setColorParityPlayerWins(true)
+    assertEquals(true, repository.adminConfig.value.colorParityPlayerWins)
+    repository.setColorParityPlayerWins(false)
+    assertEquals(false, repository.adminConfig.value.colorParityPlayerWins)
+
+    repository.setLudoPlayerWins(true)
+    assertEquals(true, repository.adminConfig.value.ludoPlayerWins)
+    repository.setLudoPlayerWins(false)
+    assertEquals(false, repository.adminConfig.value.ludoPlayerWins)
+
+    repository.updateSystemBroadcast("51CLUB VIP", "Mega Tournament Live", true)
+    assertEquals("51CLUB VIP", repository.adminConfig.value.broadcast.title)
+    assertEquals("Mega Tournament Live", repository.adminConfig.value.broadcast.message)
+    assertEquals(true, repository.adminConfig.value.broadcast.isEnabled)
+
+    assertEquals(false, repository.resetAdminPin("12a4"))
+    assertEquals(true, repository.resetAdminPin("9999"))
+    assertEquals(true, repository.verifyAdminPin("9999"))
+    assertEquals(false, repository.verifyAdminPin("8888"))
+    assertEquals(true, repository.resetAdminPin("8888"))
+    assertEquals(true, repository.verifyAdminPin("8888"))
+  }
+
+  @Test
+  fun `verify explicit color and bigSmall overrides beat playerWins and reset only on settled bet`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val repository = GameRepository.getInstance(context)
+    val mobile = "9876502233"
+    assert(repository.loginWithMobile(mobile, "Parity Tester").isSuccess)
+    repository.adminAdjustBalance(mobile, 5000.0, true, "DEPOSIT", "Seed")
+    repository.setAdminMonitorMode(false)
+
+    // 1. Even with colorParityPlayerWins = true, explicit number override wins
+    repository.setColorParityPlayerWins(true)
+    repository.setColorPredictionOverride(com.example.model.ParityColor.VIOLET, 5)
+    assert(repository.playColorBet(com.example.model.ParityColor.RED, null, 100.0))
+    repository.resolveParityRound()
+    assertEquals(5, repository.parityHistory.value.first().winningNumber)
+    // One-time override cleared after settling player's active bet
+    assertEquals(null, repository.adminConfig.value.colorPredictionOverride)
+    assertEquals(null, repository.adminConfig.value.colorPredictionNumberOverride)
+
+    // 2. Explicit BigSmall SMALL override beats bigSmallPlayerWins = true when player bet BIG
+    repository.setBigSmallPlayerWins(true)
+    repository.setBigSmallOverride(com.example.model.BigSmallChoice.SMALL, 2)
+    assert(repository.placeBigSmallBet("BIG", 100.0))
+    repository.resolveBigSmallRound()
+    assertEquals(2, repository.bigSmallHistory.value.first().winningNumber)
+    assertEquals(com.example.model.BigSmallChoice.SMALL, repository.bigSmallHistory.value.first().choice)
+    assertEquals(null, repository.adminConfig.value.bigSmallOverride)
+    assertEquals(null, repository.adminConfig.value.bigSmallNumberOverride)
+  }
+
+  @Test
+  fun `verify setAllGamesOutcomeMode updates all 46 games and autoKillPlayer`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val repository = GameRepository.getInstance(context)
+
+    repository.setAllGamesOutcomeMode("FAIR")
+    val fairCfg = repository.adminConfig.value
+    assertEquals(false, fairCfg.autoKillPlayer)
+    assertEquals("AUTO", fairCfg.aviatorOutcomeMode)
+    assertEquals(false, fairCfg.aviatorPlayerWins)
+    assertEquals("FAIR", fairCfg.colorParityOutcomeMode)
+    assertEquals("FAIR", fairCfg.spinOutcomeMode)
+    assertEquals("FAIR", fairCfg.teenPattiMode.name)
+    assertEquals("FAIR", fairCfg.dragonTigerOutcomeMode)
+    assertEquals("FAIR", fairCfg.carRacingOutcomeMode)
+    assertEquals("FAIR", fairCfg.cricketOutcomeMode)
+    assertEquals("FAIR", fairCfg.bigSmallOutcomeMode)
+    assertEquals("FAIR", fairCfg.ludoRigMode.name)
+    assertEquals("FAIR", fairCfg.fruitsOutcomeMode)
+    assertEquals("FAIR", fairCfg.eagleRigMode)
+    assertEquals("FAIR", fairCfg.chickenRoadOutcomeMode)
+    assertEquals("FAIR", fairCfg.minesRigMode)
+    assertEquals("FAIR", fairCfg.balloonOutcomeMode)
+    assertEquals("FAIR", fairCfg.fortuneCatchOutcomeMode)
+    assertEquals("FAIR", fairCfg.rollxSpinOutcomeMode)
+    assertEquals("FAIR", fairCfg.multiHot5Mode)
+    assertEquals("FAIR", fairCfg.mineIslandOutcomeMode)
+    assertEquals("FAIR", fairCfg.liveCasinoOutcomeMode)
+    assertEquals("FAIR", fairCfg.dragonGemsOutcomeMode)
+    assertEquals("FAIR", fairCfg.vortexOutcomeMode)
+    assertEquals("FAIR", fairCfg.k3OutcomeMode)
+    assertEquals("FAIR", fairCfg.fiveDOutcomeMode)
+    assertEquals("FAIR", fairCfg.trxWinOutcomeMode)
+    assertEquals("FAIR", fairCfg.motoRacingOutcomeMode)
+    assertEquals("FAIR", fairCfg.hotCricketOutcomeMode)
+    assertEquals("FAIR", fairCfg.surferSharkOutcomeMode)
+
+    repository.setAllGamesOutcomeMode("PLAYER_WIN")
+    val winCfg = repository.adminConfig.value
+    assertEquals(false, winCfg.autoKillPlayer)
+    assertEquals("PLAYER_WIN", winCfg.aviatorOutcomeMode)
+    assertEquals(true, winCfg.aviatorPlayerWins)
+    assertEquals("PLAYER_WIN", winCfg.colorParityOutcomeMode)
+    assertEquals(true, winCfg.colorParityPlayerWins)
+    assertEquals("PLAYER_WIN", winCfg.spinOutcomeMode)
+    assertEquals(true, winCfg.spinPlayerWins)
+    assertEquals("PLAYER_WIN", winCfg.chickenRoadOutcomeMode)
+    assertEquals(true, winCfg.chickenRoadPlayerWins)
+    assertEquals("PLAYER_WIN", winCfg.mineIslandOutcomeMode)
+    assertEquals(true, winCfg.mineIslandPlayerWins)
+    assertEquals("PLAYER_WIN", winCfg.k3OutcomeMode)
+    assertEquals("PLAYER_WIN", winCfg.motoRacingOutcomeMode)
+
+    repository.setAllGamesOutcomeMode("HOUSE_WIN")
+    val houseCfg = repository.adminConfig.value
+    assertEquals(true, houseCfg.autoKillPlayer)
+    assertEquals("HOUSE_WIN", houseCfg.aviatorOutcomeMode)
+    assertEquals(false, houseCfg.aviatorPlayerWins)
+    assertEquals("HOUSE_WIN", houseCfg.colorParityOutcomeMode)
+    assertEquals(false, houseCfg.colorParityPlayerWins)
+    assertEquals("HOUSE_WIN", houseCfg.dragonTigerOutcomeMode)
+    assertEquals("HOUSE_WIN", houseCfg.carRacingOutcomeMode)
+    assertEquals("HOUSE_WIN", houseCfg.cricketOutcomeMode)
+    assertEquals("HOUSE_WIN", houseCfg.fortuneCatchOutcomeMode)
+    assertEquals("HOUSE_WIN", houseCfg.rollxSpinOutcomeMode)
+    assertEquals("HOUSE_WIN", houseCfg.dragonGemsOutcomeMode)
+  }
+
+  @Test
+  fun `verify admin game controls persist in SharedPreferences and toggle aliases work`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val instanceField = GameRepository::class.java.getDeclaredField("instance")
+    instanceField.isAccessible = true
+    instanceField.set(null, null)
+
+    val repository = GameRepository.getInstance(context)
+
+    repository.setAllGamesOutcomeMode("FAIR")
+    repository.toggleNewGame("k3", false)
+    repository.toggleNewGame("cricketBetting", false)
+    repository.toggleNewGame("5d", false)
+    repository.toggleNewGame("trx", false)
+    repository.setColorParityOutcomeMode("PLAYER_WIN")
+    repository.setMineIslandOutcomeMode("PLAYER_WIN")
+
+    val prefs = context.getSharedPreferences("ganesh_games_pref", Context.MODE_PRIVATE)
+    val savedJson = prefs.getString("admin_game_controls_json", null)
+    assertNotNull(savedJson)
+
+    val json = org.json.JSONObject(savedJson!!)
+    assertEquals(false, json.getBoolean("autoKillPlayer"))
+    assertEquals("AUTO", json.getString("aviatorOutcomeMode"))
+    assertEquals("PLAYER_WIN", json.getString("colorParityOutcomeMode"))
+    assertEquals("PLAYER_WIN", json.getString("mineIslandOutcomeMode"))
+    assertEquals(false, json.getBoolean("isK3Enabled"))
+    assertEquals(false, json.getBoolean("isCricketBettingEnabled"))
+    assertEquals(false, json.getBoolean("is5DEnabled"))
+    assertEquals(false, json.getBoolean("isTrxWinEnabled"))
+
+    // Reset in-memory singleton field via reflection and re-instantiate to test cold start restore
+    instanceField.set(null, null)
+
+    val reloadedRepo = GameRepository.getInstance(context)
+    val restored = reloadedRepo.adminConfig.value
+    assertEquals(false, restored.autoKillPlayer)
+    assertEquals("AUTO", restored.aviatorOutcomeMode)
+    assertEquals("PLAYER_WIN", restored.colorParityOutcomeMode)
+    assertEquals("PLAYER_WIN", restored.mineIslandOutcomeMode)
+    assertEquals(false, restored.isK3Enabled)
+    assertEquals(false, restored.isCricketBettingEnabled)
+    assertEquals(false, restored.is5DEnabled)
+    assertEquals(false, restored.isTrxWinEnabled)
+
+    // Restore defaults cleanly
+    reloadedRepo.setAllGamesMaintenance(turnAllOff = false, message = "Live")
+  }
+
+  @Test
+  fun `verify 3-way outcome controls govern spin fortune rollx parity and bigSmall`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val repository = GameRepository.getInstance(context)
+    val mobile = "9876503344"
+    assert(repository.loginWithMobile(mobile, "Outcome Tester").isSuccess)
+    repository.adminAdjustBalance(mobile, 20000.0, true, "DEPOSIT", "Seed")
+    repository.setAdminMonitorMode(false)
+
+    // Spin Wheel PLAYER_WIN vs HOUSE_WIN
+    repository.setSpinOutcomeMode("PLAYER_WIN")
+    var spinWinPayout = -1.0
+    assert(repository.playSpinWheel(100.0) { _, payout -> spinWinPayout = payout })
+    assert(spinWinPayout > 0.0)
+
+    repository.setSpinOutcomeMode("HOUSE_WIN")
+    var spinLossPayout = -1.0
+    assert(repository.playSpinWheel(100.0) { _, payout -> spinLossPayout = payout })
+    assertEquals(0.0, spinLossPayout, 0.001)
+
+    // Fortune Catch PLAYER_WIN vs HOUSE_WIN
+    repository.setFortuneCatchOutcomeMode("PLAYER_WIN")
+    var fortuneWinPayout = -1.0
+    assert(repository.playFortuneCatch(100.0) { _, payout -> fortuneWinPayout = payout })
+    assert(fortuneWinPayout > 0.0)
+
+    repository.setFortuneCatchOutcomeMode("HOUSE_WIN")
+    var fortuneLossPayout = -1.0
+    assert(repository.playFortuneCatch(100.0) { _, payout -> fortuneLossPayout = payout })
+    assertEquals(0.0, fortuneLossPayout, 0.001)
+
+    // RollX Spin PLAYER_WIN vs HOUSE_WIN
+    repository.setRollxSpinOutcomeMode("PLAYER_WIN")
+    var rollxWinPayout = -1.0
+    assert(repository.playRollxSpin(100.0) { _, payout -> rollxWinPayout = payout })
+    assert(rollxWinPayout > 0.0)
+
+    repository.setRollxSpinOutcomeMode("HOUSE_WIN")
+    var rollxLossPayout = -1.0
+    assert(repository.playRollxSpin(100.0) { _, payout -> rollxLossPayout = payout })
+    assertEquals(0.0, rollxLossPayout, 0.001)
+
+    // Color Parity PLAYER_WIN honors bet, HOUSE_WIN defeats bet
+    repository.setColorParityOutcomeMode("PLAYER_WIN")
+    assert(repository.playColorBet(com.example.model.ParityColor.GREEN, null, 100.0))
+    repository.resolveParityRound()
+    val greenWinNum = repository.parityHistory.value.first().winningNumber
+    assert(greenWinNum in listOf(1, 3, 5, 7, 9))
+
+    repository.setColorParityOutcomeMode("HOUSE_WIN")
+    assert(repository.playColorBet(com.example.model.ParityColor.GREEN, null, 100.0))
+    repository.resolveParityRound()
+    val greenLossNum = repository.parityHistory.value.first().winningNumber
+    assert(greenLossNum !in listOf(1, 3, 5, 7, 9))
+
+    // BigSmall PLAYER_WIN vs HOUSE_WIN
+    repository.setBigSmallOutcomeMode("PLAYER_WIN")
+    assert(repository.placeBigSmallBet("BIG", 100.0))
+    repository.resolveBigSmallRound()
+    assertEquals(com.example.model.BigSmallChoice.BIG, repository.bigSmallHistory.value.first().choice)
+
+    repository.setBigSmallOutcomeMode("HOUSE_WIN")
+    assert(repository.placeBigSmallBet("BIG", 100.0))
+    repository.resolveBigSmallRound()
+    assertEquals(com.example.model.BigSmallChoice.SMALL, repository.bigSmallHistory.value.first().choice)
+  }
+}
+
+

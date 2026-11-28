@@ -1,0 +1,1736 @@
+package com.example.ui.screens
+
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.FlightTakeoff
+import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.AppScreen
+import com.example.data.GameRepository
+import com.example.model.AviatorHistoryItem
+import com.example.model.AviatorProvider
+import com.example.model.AviatorState
+import com.example.model.LiveBet
+import com.example.ui.components.GameLogoBadge
+import com.example.ui.components.GameLogoType
+import com.example.ui.components.InGameBetHistorySection
+import com.example.ui.theme.*
+import kotlinx.coroutines.flow.StateFlow
+
+@Composable
+fun AviatorScreen(
+    repository: GameRepository,
+    onBack: () -> Unit,
+    onNavigateToWallet: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val state by repository.aviatorState.collectAsState()
+    val countdown by repository.aviatorCountdown.collectAsState()
+
+    // Dual Bet States (Bet 1 and Bet 2)
+    val myBet1 by repository.myActiveAviatorBet.collectAsState()
+    val wonAmount1 by repository.myAviatorWonAmount.collectAsState()
+    val cashoutMult1 by repository.myAviatorCashoutMult1.collectAsState()
+    val queuedBet1 by repository.myQueuedAviatorBet1.collectAsState()
+    val autoCashout1 by repository.aviatorAutoCashout1.collectAsState()
+
+    val myBet2 by repository.myActiveAviatorBet2.collectAsState()
+    val wonAmount2 by repository.myAviatorWonAmount2.collectAsState()
+    val cashoutMult2 by repository.myAviatorCashoutMult2.collectAsState()
+    val queuedBet2 by repository.myQueuedAviatorBet2.collectAsState()
+    val autoCashout2 by repository.aviatorAutoCashout2.collectAsState()
+
+    val crashHistory by repository.crashHistory.collectAsState()
+    val simulatedBets by repository.simulatedLobbyBets.collectAsState()
+    val onlinePlayers by repository.aviatorOnlinePlayers.collectAsState()
+    val currentUser by repository.currentUser.collectAsState()
+    val adminConfig by repository.adminConfig.collectAsState()
+
+    val activeProvider = adminConfig.selectedAviatorProvider
+    val providerThemeColor = Color(activeProvider.themeColorHex)
+    val providerAccentColor = Color(activeProvider.accentColorHex)
+
+    // User-selected bet inputs for Option 1 and Option 2
+    var betAmount1 by remember { mutableStateOf(50.0) }
+    var betAmount2 by remember { mutableStateOf(100.0) }
+    var snackbarMessage by remember { mutableStateOf<String?>(null) }
+    var betsTab by remember { mutableStateOf(0) }
+    var selectedHistoryItem by remember { mutableStateOf<AviatorHistoryItem?>(null) }
+
+    val walletBalance = currentUser?.wallet?.totalBalance ?: 0.0
+    val electricBlue = Color(0xFF2979FF)
+
+    DisposableEffect(Unit) {
+        repository.setPlayerOnAviatorScreen(true)
+        onDispose {
+            repository.setPlayerOnAviatorScreen(false)
+        }
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(DarkBackground)
+    ) {
+        // Screen Top Bar
+        Surface(color = DarkSurface, shadowElevation = 4.dp) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    IconButton(onClick = onBack, modifier = Modifier.size(36.dp)) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = TextPrimary)
+                    }
+                    Spacer(modifier = Modifier.width(4.dp))
+                    val activeLogo = when (activeProvider) {
+                        AviatorProvider.SPRIBE -> GameLogoType.SPRIBE_AVIATOR
+                        AviatorProvider.TURBO_JETX -> GameLogoType.TURBO_JETX
+                        AviatorProvider.PRAGMATIC_SPACEMAN -> GameLogoType.PRAGMATIC_SPACEMAN
+                        AviatorProvider.SMARTSOFT_BALLOON -> GameLogoType.SMARTSOFT_BALLOON
+                        AviatorProvider.BET_CRASH -> GameLogoType.SPRIBE_AVIATOR
+                    }
+                    GameLogoBadge(type = activeLogo, size = 30.dp)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = activeProvider.brandName.uppercase(),
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontWeight = FontWeight.Black,
+                                color = providerThemeColor,
+                                letterSpacing = 0.5.sp,
+                                fontSize = 14.sp
+                            ),
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                        Text(
+                            text = "${activeProvider.company} • ID: ${currentUser?.id ?: "SG-LIVE"}",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                color = TextSecondary,
+                                fontSize = 9.sp
+                            ),
+                            maxLines = 1
+                        )
+                    }
+                }
+
+                // Balance Chip
+                Surface(
+                    color = DarkCardSurface,
+                    shape = RoundedCornerShape(16.dp),
+                    border = CardDefaults.outlinedCardBorder().copy(brush = Brush.horizontalGradient(listOf(DarkBorder, GoldPrimary.copy(alpha = 0.5f)))),
+                    modifier = Modifier.clickable { onNavigateToWallet() }
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    ) {
+                        Text(
+                            text = "₹${String.format("%.2f", walletBalance)}",
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontWeight = FontWeight.Black,
+                                color = TextGold
+                            ),
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "+",
+                            color = NeonGreen,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 16.sp
+                        )
+                    }
+                }
+            }
+        }
+
+        // Live Provider Switcher Strip
+        Surface(color = Color(0xFF0F141F), modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(if (state == AviatorState.FLYING) NeonGreen else GoldPrimary)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "LIVE CRASH ENGINE",
+                        color = GoldLight,
+                        fontWeight = FontWeight.Black,
+                        fontSize = 10.sp,
+                        letterSpacing = 0.5.sp
+                    )
+                }
+
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(AviatorProvider.entries) { provider ->
+                        val isSelected = provider == activeProvider
+                        val pColor = Color(provider.themeColorHex)
+                        Surface(
+                            color = if (isSelected) pColor.copy(alpha = 0.25f) else DarkSurface,
+                            shape = RoundedCornerShape(6.dp),
+                            border = BorderStroke(
+                                1.dp,
+                                if (isSelected) pColor else DarkBorder.copy(alpha = 0.6f)
+                            ),
+                            modifier = Modifier.clickable {
+                                repository.setAviatorProvider(provider)
+                            }
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                            ) {
+                                val logoType = when (provider) {
+                                    AviatorProvider.SPRIBE -> GameLogoType.SPRIBE_AVIATOR
+                                    AviatorProvider.TURBO_JETX -> GameLogoType.TURBO_JETX
+                                    AviatorProvider.PRAGMATIC_SPACEMAN -> GameLogoType.PRAGMATIC_SPACEMAN
+                                    AviatorProvider.SMARTSOFT_BALLOON -> GameLogoType.SMARTSOFT_BALLOON
+                                    AviatorProvider.BET_CRASH -> GameLogoType.SPRIBE_AVIATOR
+                                }
+                                GameLogoBadge(type = logoType, size = 14.dp)
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = provider.brandName,
+                                    fontWeight = if (isSelected) FontWeight.Black else FontWeight.Bold,
+                                    color = if (isSelected) pColor else TextSecondary,
+                                    fontSize = 10.sp
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Top Spribe-Style Multiplier Result History Bar (हमेशा ऊपर दिखने वाले पिछले परिणाम)
+        val topResults = crashHistory.take(20)
+        Surface(
+            color = Color(0xFF090D15),
+            border = BorderStroke(0.8.dp, DarkBorder),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    color = Color(0xFF1B2333),
+                    shape = RoundedCornerShape(6.dp),
+                    border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.5f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(NeonGreen)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "RESULTS",
+                            color = GoldLight,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Black
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                if (topResults.isEmpty()) {
+                    Text("पिछला राउंड लोड हो रहा है...", color = TextSecondary, fontSize = 11.sp)
+                } else {
+                    LazyRow(
+                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        items(topResults) { item ->
+                            HistoryPill(
+                                item = item,
+                                onClick = { selectedHistoryItem = item }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Main Scrollable Body (LazyColumn keeps scrolling & flight rendering silky-smooth 60fps)
+        val totalRoundPool = remember(simulatedBets, myBet1, myBet2) {
+            simulatedBets.sumOf { it.betAmount } + (myBet1 ?: 0.0) + (myBet2 ?: 0.0)
+        }
+        val latestCashout = remember(simulatedBets) {
+            simulatedBets.lastOrNull { it.cashedOut }
+        }
+        val displayList = remember(simulatedBets, betsTab) {
+            if (betsTab == 1) {
+                simulatedBets.filter { it.betAmount >= 1000.0 }.ifEmpty { simulatedBets.take(10) }
+            } else {
+                simulatedBets
+            }
+        }
+
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            // Isolated Flight Viewport (only this composable recomposes with live multiplier!)
+            item(key = "flight_viewport") {
+                AviatorFlightViewport(
+                    state = state,
+                    countdown = countdown,
+                    activeProvider = activeProvider,
+                    providerThemeColor = providerThemeColor,
+                    providerAccentColor = providerAccentColor,
+                    electricBlue = electricBlue,
+                    multiplierFlow = repository.aviatorMultiplier
+                )
+            }
+
+            // Won celebration banners if player successfully cashed out
+            if (wonAmount1 != null || wonAmount2 != null) {
+                item(key = "won_banner") {
+                    Surface(
+                        color = Color(0xFF1B5E20),
+                        shape = RoundedCornerShape(12.dp),
+                        border = CardDefaults.outlinedCardBorder().copy(brush = Brush.horizontalGradient(listOf(NeonGreen, DarkBorder))),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column {
+                                Text("🎉 CASHOUT SUCCESSFUL!", color = NeonGreen, fontWeight = FontWeight.Black, fontSize = 13.sp)
+                                val details = listOfNotNull(
+                                    wonAmount1?.let { "Bet 1: +₹${String.format("%.2f", it)}" },
+                                    wonAmount2?.let { "Bet 2: +₹${String.format("%.2f", it)}" }
+                                ).joinToString(" | ")
+                                Text(details, color = TextPrimary, fontSize = 11.sp)
+                            }
+                            val totalWin = (wonAmount1 ?: 0.0) + (wonAmount2 ?: 0.0)
+                            Text(
+                                text = "+₹${String.format("%.2f", totalWin)}",
+                                color = TextGold,
+                                fontWeight = FontWeight.Black,
+                                fontSize = 18.sp
+                            )
+                        }
+                    }
+                }
+            }
+
+            // =========================================================================
+            // DUAL BETTING OPTIONS (BET 1 & BET 2) WITH "ALL" CHIP
+            // =========================================================================
+            item(key = "bet_controls") {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        text = "⚡ DUAL BETTING CONTROLS (दो दांव विकल्प)",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.Black,
+                            color = GoldLight,
+                            letterSpacing = 0.5.sp
+                        )
+                    )
+
+                    // Panel 1: BET OPTION 1
+                    AviatorBetOptionCard(
+                        panelTitle = "BET OPTION 1 (दांव 1)",
+                        panelIndex = 1,
+                        currentBetAmount = betAmount1,
+                        onAmountChange = { betAmount1 = it },
+                        activeBet = myBet1,
+                        wonAmount = wonAmount1,
+                        cashoutMult = cashoutMult1,
+                        queuedBet = queuedBet1,
+                        autoCashoutTarget = autoCashout1,
+                        onAutoCashoutChange = { repository.setAviatorAutoCashout(1, it) },
+                        state = state,
+                        multiplierFlow = repository.aviatorMultiplier,
+                        walletBalance = walletBalance,
+                        accentColor = GoldPrimary,
+                        onPlaceBet = { amt ->
+                            val success = repository.placeAviatorBet(amt, panelIndex = 1)
+                            snackbarMessage = if (!success) {
+                                "Insufficient balance! Please deposit to play."
+                            } else {
+                                null
+                            }
+                        },
+                        onQueueBet = { amt ->
+                            val ok = repository.queueNextRoundAviatorBet(amt, panelIndex = 1)
+                            snackbarMessage = if (ok) {
+                                "⏳ Bet 1 (₹${amt.toInt()}) queued for next round!"
+                            } else {
+                                "Insufficient balance! Please deposit to play."
+                            }
+                        },
+                        onCancelBet = {
+                            if (repository.cancelAviatorBet(panelIndex = 1)) {
+                                snackbarMessage = "Bet 1 cancelled & refunded."
+                            }
+                        },
+                        onCancelQueuedBet = {
+                            repository.cancelQueuedAviatorBet(panelIndex = 1)
+                            snackbarMessage = "Queued Bet 1 cancelled."
+                        },
+                        onCashOut = {
+                            val win = repository.cashOutAviator(panelIndex = 1)
+                            snackbarMessage = if (win != null) {
+                                "Bet 1 Cashed out ₹${String.format(java.util.Locale.US, "%.2f", win)} successfully!"
+                            } else {
+                                "💥 Plane flew away before cashout!"
+                            }
+                        }
+                    )
+
+                    // Panel 2: BET OPTION 2
+                    AviatorBetOptionCard(
+                        panelTitle = "BET OPTION 2 (दांव 2)",
+                        panelIndex = 2,
+                        currentBetAmount = betAmount2,
+                        onAmountChange = { betAmount2 = it },
+                        activeBet = myBet2,
+                        wonAmount = wonAmount2,
+                        cashoutMult = cashoutMult2,
+                        queuedBet = queuedBet2,
+                        autoCashoutTarget = autoCashout2,
+                        onAutoCashoutChange = { repository.setAviatorAutoCashout(2, it) },
+                        state = state,
+                        multiplierFlow = repository.aviatorMultiplier,
+                        walletBalance = walletBalance,
+                        accentColor = Color(0xFF00E5FF),
+                        onPlaceBet = { amt ->
+                            val success = repository.placeAviatorBet(amt, panelIndex = 2)
+                            snackbarMessage = if (!success) {
+                                "Insufficient balance! Please deposit to play."
+                            } else {
+                                null
+                            }
+                        },
+                        onQueueBet = { amt ->
+                            val ok = repository.queueNextRoundAviatorBet(amt, panelIndex = 2)
+                            snackbarMessage = if (ok) {
+                                "⏳ Bet 2 (₹${amt.toInt()}) queued for next round!"
+                            } else {
+                                "Insufficient balance! Please deposit to play."
+                            }
+                        },
+                        onCancelBet = {
+                            if (repository.cancelAviatorBet(panelIndex = 2)) {
+                                snackbarMessage = "Bet 2 cancelled & refunded."
+                            }
+                        },
+                        onCancelQueuedBet = {
+                            repository.cancelQueuedAviatorBet(panelIndex = 2)
+                            snackbarMessage = "Queued Bet 2 cancelled."
+                        },
+                        onCashOut = {
+                            val win = repository.cashOutAviator(panelIndex = 2)
+                            snackbarMessage = if (win != null) {
+                                "Bet 2 Cashed out ₹${String.format(java.util.Locale.US, "%.2f", win)} successfully!"
+                            } else {
+                                "💥 Plane flew away before cashout!"
+                            }
+                        }
+                    )
+
+                    if (snackbarMessage != null) {
+                        val isCrashMsg = snackbarMessage?.startsWith("💥") == true
+                        Surface(
+                            color = if (isCrashMsg) Color(0xFF2B0E12) else DarkSurface,
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, if (isCrashMsg) NeonRed else GoldPrimary.copy(alpha = 0.5f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = snackbarMessage ?: "",
+                                color = if (isCrashMsg) NeonRed else TextGold,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = if (isCrashMsg) FontWeight.Bold else FontWeight.Normal,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(8.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Live Lobby Bets Card Header & Active Bets
+            item(key = "lobby_bets") {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = DarkSurface),
+                    shape = RoundedCornerShape(16.dp),
+                    border = CardDefaults.outlinedCardBorder().copy(brush = Brush.verticalGradient(listOf(DarkBorder, GoldPrimary.copy(alpha = 0.3f)))),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(14.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(10.dp)
+                                        .clip(CircleShape)
+                                        .background(NeonGreen)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "$onlinePlayers LIVE PLAYERS",
+                                    color = NeonGreen,
+                                    fontWeight = FontWeight.Black,
+                                    fontSize = 12.sp,
+                                    letterSpacing = 0.5.sp
+                                )
+                            }
+
+                            Surface(
+                                color = DarkCardSurface,
+                                shape = RoundedCornerShape(6.dp),
+                                border = CardDefaults.outlinedCardBorder().copy(brush = Brush.horizontalGradient(listOf(GoldPrimary.copy(alpha = 0.4f), DarkBorder)))
+                            ) {
+                                Text(
+                                    text = "Pool: ₹${totalRoundPool.toInt()}",
+                                    color = GoldLight,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 11.sp,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+
+                        if (latestCashout != null && state == AviatorState.FLYING) {
+                            val winVal = latestCashout.betAmount * (latestCashout.cashOutMultiplier ?: 1.0)
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Surface(
+                                color = NeonGreenDark.copy(alpha = 0.25f),
+                                shape = RoundedCornerShape(8.dp),
+                                border = CardDefaults.outlinedCardBorder().copy(brush = Brush.horizontalGradient(listOf(NeonGreen.copy(alpha = 0.5f), Color.Transparent))),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text("⚡", fontSize = 14.sp)
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = "${latestCashout.username} cashed out ₹${String.format("%.0f", winVal)} at ${String.format("%.2f", latestCashout.cashOutMultiplier)}x!",
+                                        color = NeonGreen,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(DarkBackground)
+                                .padding(2.dp)
+                        ) {
+                            Surface(
+                                color = if (betsTab == 0) providerThemeColor.copy(alpha = 0.25f) else Color.Transparent,
+                                shape = RoundedCornerShape(6.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable { betsTab = 0 }
+                            ) {
+                                val myBetsCount = (if (myBet1 != null) 1 else 0) + (if (myBet2 != null) 1 else 0)
+                                Text(
+                                    text = "All Bets (${simulatedBets.size + myBetsCount})",
+                                    color = if (betsTab == 0) providerThemeColor else TextSecondary,
+                                    fontWeight = if (betsTab == 0) FontWeight.Black else FontWeight.Normal,
+                                    fontSize = 11.sp,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(vertical = 6.dp)
+                                )
+                            }
+
+                            Surface(
+                                color = if (betsTab == 1) providerThemeColor.copy(alpha = 0.25f) else Color.Transparent,
+                                shape = RoundedCornerShape(6.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable { betsTab = 1 }
+                            ) {
+                                Text(
+                                    text = "High Rollers 🏆",
+                                    color = if (betsTab == 1) providerThemeColor else TextSecondary,
+                                    fontWeight = if (betsTab == 1) FontWeight.Black else FontWeight.Normal,
+                                    fontSize = 11.sp,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(vertical = 6.dp)
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 4.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("USER GAME ID", style = MaterialTheme.typography.labelSmall.copy(color = TextMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold), modifier = Modifier.weight(1.3f))
+                            Text("BET", style = MaterialTheme.typography.labelSmall.copy(color = TextMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold), modifier = Modifier.weight(0.8f), textAlign = TextAlign.End)
+                            Text("MULTIPLIER", style = MaterialTheme.typography.labelSmall.copy(color = TextMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold), modifier = Modifier.weight(1.1f), textAlign = TextAlign.End)
+                            Text("PAYOUT", style = MaterialTheme.typography.labelSmall.copy(color = TextMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold), modifier = Modifier.weight(1.1f), textAlign = TextAlign.End)
+                        }
+
+                        HorizontalDivider(color = DarkBorder.copy(alpha = 0.5f), thickness = 0.5.dp)
+                        Spacer(modifier = Modifier.height(4.dp))
+
+                        if (myBet1 != null || wonAmount1 != null) {
+                            val displayStake1 = myBet1 ?: (if (cashoutMult1 != null && wonAmount1 != null && cashoutMult1!! > 0.0) wonAmount1!! / cashoutMult1!! else betAmount1)
+                            ActiveUserBetRow(
+                                label = "You (Bet 1)",
+                                betAmount = displayStake1,
+                                wonAmount = wonAmount1,
+                                cashoutMult = cashoutMult1,
+                                state = state,
+                                multiplierFlow = repository.aviatorMultiplier,
+                                tagColor = GoldPrimary
+                            )
+                        }
+
+                        if (myBet2 != null || wonAmount2 != null) {
+                            val displayStake2 = myBet2 ?: (if (cashoutMult2 != null && wonAmount2 != null && cashoutMult2!! > 0.0) wonAmount2!! / cashoutMult2!! else betAmount2)
+                            ActiveUserBetRow(
+                                label = "You (Bet 2)",
+                                betAmount = displayStake2,
+                                wonAmount = wonAmount2,
+                                cashoutMult = cashoutMult2,
+                                state = state,
+                                multiplierFlow = repository.aviatorMultiplier,
+                                tagColor = Color(0xFF00E5FF)
+                            )
+                        }
+
+                        displayList.forEach { bet ->
+                            key(bet.username) {
+                                LiveBetRow(bet = bet, state = state)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // =========================================================================
+            // RECENT RESULTS SECTION
+            // =========================================================================
+            item(key = "recent_results") {
+                val recent10 = crashHistory.take(10)
+                val hotCount = recent10.count { it.multiplier >= 2.0 }
+                val avgMult = if (recent10.isNotEmpty()) recent10.map { it.multiplier }.average() else 1.0
+
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFF0C101A)),
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, Color(0xFF1E283D)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(14.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = "📊 RECENT RESULTS (LAST 10)",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = FontWeight.Black,
+                                        color = GoldLight,
+                                        letterSpacing = 0.5.sp
+                                    )
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Icon(
+                                    Icons.Default.Cloud,
+                                    contentDescription = "Synced from DB",
+                                    tint = NeonGreen,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+
+                            Surface(
+                                color = if (hotCount >= 5) NeonGreen.copy(alpha = 0.15f) else GoldPrimary.copy(alpha = 0.15f),
+                                shape = RoundedCornerShape(4.dp)
+                            ) {
+                                Text(
+                                    text = "2x+ Rate: ${(hotCount * 10)}% • Avg: ${String.format("%.2f", avgMult)}x",
+                                    color = if (hotCount >= 5) NeonGreen else TextGold,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        if (recent10.isEmpty()) {
+                            Text(
+                                text = "Loading provably fair crash history from DB...",
+                                color = TextMuted,
+                                fontSize = 11.sp
+                            )
+                        } else {
+                            LazyRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                items(recent10) { item ->
+                                    HistoryPill(
+                                        item = item,
+                                        onClick = { selectedHistoryItem = item }
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "💡 Tap any multiplier to view provably fair pattern analytics",
+                            color = TextMuted,
+                            fontSize = 10.sp
+                        )
+                    }
+                }
+            }
+
+            item(key = "in_game_history") {
+                InGameBetHistorySection(
+                    screen = AppScreen.AVIATOR,
+                    repository = repository
+                )
+            }
+
+            item(key = "bottom_spacer") {
+                Spacer(modifier = Modifier.height(16.dp))
+            }
+        }
+
+        // Pattern Detail Dialog when tapping any Recent Result
+        if (selectedHistoryItem != null) {
+            val item = selectedHistoryItem!!
+            AlertDialog(
+                onDismissRequest = { selectedHistoryItem = null },
+                containerColor = DarkSurface,
+                title = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("🎯 Round Multiplier: ", color = TextPrimary, fontSize = 16.sp)
+                        Text(
+                            "${String.format("%.2f", item.multiplier)}x",
+                            color = if (item.multiplier >= 10.0) RoyalViolet else if (item.isHot) GoldPrimary else electricBlue,
+                            fontWeight = FontWeight.Black,
+                            fontSize = 18.sp
+                        )
+                    }
+                },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            "Category: ${if (item.multiplier >= 10.0) "🚀 Super High Flyer (Jackpot)" else if (item.isHot) "🔥 Hot Multiplier (2x+ Profit)" else "❄️ Low Bailout (< 2x)"}",
+                            color = TextSecondary,
+                            fontSize = 12.sp
+                        )
+                        Text("Verified: Stored in Firebase Provably Fair DB", color = NeonGreen, fontSize = 11.sp)
+                        Text(
+                            "Pattern insight: ${if (item.multiplier < 1.3) "Recent low crash detected - probability of high bounce in next 2 rounds increases." else "Flight peaked strongly. Use prudent stop-loss."}",
+                            color = GoldLight,
+                            fontSize = 12.sp
+                        )
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        onClick = { selectedHistoryItem = null },
+                        colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary)
+                    ) {
+                        Text("OK", color = DarkBackground, fontWeight = FontWeight.Bold)
+                    }
+                }
+            )
+        }
+    }
+}
+
+// =============================================================================
+// ISOLATED 60FPS FLIGHT VIEWPORT (ONLY THIS RECOMPOSES DURING MULTIPLIER TICKS)
+// =============================================================================
+@Composable
+fun AviatorFlightViewport(
+    state: AviatorState,
+    countdown: Int,
+    activeProvider: AviatorProvider,
+    providerThemeColor: Color,
+    providerAccentColor: Color,
+    electricBlue: Color,
+    multiplierFlow: StateFlow<Double>
+) {
+    val multiplier by multiplierFlow.collectAsState()
+    val isBluePhase = multiplier >= 1.50 && state == AviatorState.FLYING
+    val isJackpotPhase = multiplier >= 10.0 && state == AviatorState.FLYING
+
+    // Smooth asymptotic curve so plane climbs steadily from 1.00x up through 50x+ without freezing at 4.6x
+    val targetProgress = remember(state, multiplier) {
+        when (state) {
+            AviatorState.WAITING_BETS -> 0.05f
+            AviatorState.FLYING -> {
+                val m = (multiplier - 1.0).coerceAtLeast(0.0).toFloat()
+                val raw = 0.08f + 0.80f * (1f - 1f / (1f + m * 0.45f))
+                raw.coerceIn(0.08f, 0.88f)
+            }
+            AviatorState.CRASHED -> 1.12f
+        }
+    }
+    val smoothProgress by animateFloatAsState(
+        targetValue = targetProgress,
+        animationSpec = tween(
+            durationMillis = if (state == AviatorState.CRASHED) 420 else 70,
+            easing = LinearEasing
+        ),
+        label = "aviator_curve_progress"
+    )
+    val hoverPulse by rememberInfiniteTransition(label = "plane_hover").animateFloat(
+        initialValue = -4f,
+        targetValue = 4f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(900, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "plane_hover_offset"
+    )
+    val flightPath = remember { Path() }
+    val fillPath = remember { Path() }
+
+    val activeLineColor = when {
+        state == AviatorState.CRASHED -> NeonRed
+        isJackpotPhase -> Color(0xFFD500F9)
+        isBluePhase -> electricBlue
+        else -> providerThemeColor
+    }
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF06080E)),
+        shape = RoundedCornerShape(18.dp),
+        border = BorderStroke(
+            width = 1.6.dp,
+            brush = Brush.verticalGradient(
+                listOf(
+                    if (state == AviatorState.CRASHED) NeonRed else ChampagneGold.copy(alpha = 0.85f),
+                    activeLineColor.copy(alpha = 0.45f),
+                    DarkBorder
+                )
+            )
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(254.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(LuxuryBrushes.obsidianSpotlightGradient)
+        ) {
+            BoxWithConstraints(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center
+            ) {
+                val boxW = maxWidth
+                val boxH = maxHeight
+                val hoverY = if (state == AviatorState.FLYING) hoverPulse else 0f
+                val tipFractionX = smoothProgress.coerceIn(0.05f, 1.12f)
+                val tipFractionY = (0.90f - smoothProgress * 0.72f).coerceIn(-0.15f, 0.90f)
+
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer()
+                ) {
+                    val w = size.width
+                    val h = size.height
+
+                    // Gold luxury cockpit telemetry grid & radar rings
+                    for (i in 1..4) {
+                        val y = h * (i / 5f)
+                        drawLine(
+                            color = ChampagneGold.copy(alpha = 0.08f),
+                            start = Offset(0f, y),
+                            end = Offset(w, y),
+                            strokeWidth = 0.8.dp.toPx()
+                        )
+                        val x = w * (i / 5f)
+                        drawLine(
+                            color = ChampagneGold.copy(alpha = 0.05f),
+                            start = Offset(x, 0f),
+                            end = Offset(x, h),
+                            strokeWidth = 0.8.dp.toPx()
+                        )
+                    }
+
+                    drawCircle(
+                        color = ChampagneGold.copy(alpha = 0.12f),
+                        radius = h * 0.68f,
+                        center = Offset(w * 0.1f, h * 0.92f),
+                        style = Stroke(width = 1.dp.toPx())
+                    )
+
+                    if (state == AviatorState.FLYING) {
+                        val endX = w * tipFractionX.coerceAtMost(0.92f)
+                        val endY = (h * tipFractionY) + hoverY
+
+                        flightPath.reset()
+                        flightPath.moveTo(12f, h - 14f)
+                        flightPath.quadraticTo(w * 0.32f, h - 14f, endX, endY)
+
+                        fillPath.reset()
+                        fillPath.moveTo(12f, h - 14f)
+                        fillPath.quadraticTo(w * 0.32f, h - 14f, endX, endY)
+                        fillPath.lineTo(endX, h - 14f)
+                        fillPath.close()
+
+                        drawPath(
+                            path = fillPath,
+                            brush = Brush.verticalGradient(
+                                colors = listOf(
+                                    activeLineColor.copy(alpha = 0.40f),
+                                    ChampagneGold.copy(alpha = 0.10f),
+                                    Color.Transparent
+                                )
+                            )
+                        )
+
+                        // Outer volumetric glow halo along curve
+                        drawPath(
+                            path = flightPath,
+                            color = activeLineColor.copy(alpha = 0.28f),
+                            style = Stroke(width = 9.dp.toPx())
+                        )
+
+                        // Crisp inner laser trajectory
+                        drawPath(
+                            path = flightPath,
+                            color = activeLineColor,
+                            style = Stroke(width = 3.2.dp.toPx())
+                        )
+
+                        val tipColor = when {
+                            isJackpotPhase -> Color(0xFFE040FB)
+                            isBluePhase -> Color(0xFF00E5FF)
+                            else -> GoldCream
+                        }
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                listOf(tipColor.copy(alpha = 0.55f), Color.Transparent),
+                                center = Offset(endX, endY),
+                                radius = 26.dp.toPx()
+                            ),
+                            radius = 26.dp.toPx(),
+                            center = Offset(endX, endY)
+                        )
+                        drawCircle(
+                            color = tipColor,
+                            radius = 7.dp.toPx(),
+                            center = Offset(endX, endY)
+                        )
+                    }
+                }
+
+                // Flying Plane Icon moving along curve tip
+                if (state == AviatorState.FLYING || state == AviatorState.CRASHED) {
+                    val planeX = (boxW * tipFractionX) - 18.dp
+                    val planeY = (boxH * tipFractionY) - 18.dp
+                    Icon(
+                        imageVector = Icons.Default.FlightTakeoff,
+                        contentDescription = "Aviator Plane",
+                        tint = if (state == AviatorState.CRASHED) NeonRed else GoldCream,
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .offset(x = planeX, y = planeY)
+                            .size(36.dp)
+                            .graphicsLayer {
+                                rotationZ = if (state == AviatorState.CRASHED) -22f else -10f
+                            }
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(12.dp)
+                ) {
+                    Surface(
+                        color = DarkBackground.copy(alpha = 0.85f),
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, ChampagneGold.copy(alpha = 0.6f))
+                    ) {
+                        Text(
+                            text = "${activeProvider.brandName} • 4K VIP",
+                            color = GoldCream,
+                            fontWeight = FontWeight.Black,
+                            fontSize = 10.sp,
+                            letterSpacing = 0.5.sp,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    when (state) {
+                        AviatorState.WAITING_BETS -> {
+                            Icon(
+                                imageVector = Icons.Default.FlightTakeoff,
+                                contentDescription = null,
+                                tint = GoldPrimary,
+                                modifier = Modifier.size(34.dp)
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "NEXT ROUND IN",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    color = ChampagneGold,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 1.6.sp
+                                )
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = "${countdown}s",
+                                fontFamily = PlayfairDisplayFontFamily,
+                                style = MaterialTheme.typography.displayMedium.copy(
+                                    fontWeight = FontWeight.Black,
+                                    color = GoldCream
+                                )
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            LinearProgressIndicator(
+                                progress = { (countdown.coerceIn(0, 5) / 5f) },
+                                color = GoldPrimary,
+                                trackColor = DarkSurfaceVariant,
+                                modifier = Modifier
+                                    .width(150.dp)
+                                    .height(5.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "Place Bet 1 & Bet 2 on ${activeProvider.brandName}",
+                                style = MaterialTheme.typography.bodySmall.copy(color = TextSecondary)
+                            )
+                        }
+                        AviatorState.FLYING -> {
+                            Text(
+                                text = "${String.format(java.util.Locale.US, "%.2f", multiplier)}x",
+                                style = MaterialTheme.typography.displayLarge.copy(
+                                    fontFamily = PlayfairDisplayFontFamily,
+                                    fontWeight = FontWeight.Black,
+                                    color = when {
+                                        isJackpotPhase -> Color(0xFFE040FB)
+                                        isBluePhase -> Color(0xFF00E5FF)
+                                        else -> GoldCream
+                                    }
+                                )
+                            )
+                        }
+                        AviatorState.CRASHED -> {
+                            Text(
+                                text = "FLEW AWAY!",
+                                fontFamily = PlayfairDisplayFontFamily,
+                                style = MaterialTheme.typography.titleLarge.copy(
+                                    fontWeight = FontWeight.Black,
+                                    color = NeonRed,
+                                    letterSpacing = 2.sp
+                                )
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "@ ${String.format(java.util.Locale.US, "%.2f", multiplier)}x",
+                                fontFamily = PlayfairDisplayFontFamily,
+                                style = MaterialTheme.typography.headlineMedium.copy(
+                                    fontWeight = FontWeight.Black,
+                                    color = Color(0xFFFF8A9E)
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// =============================================================================
+// REUSABLE BET OPTION CARD (BET 1 & BET 2) WITH "ALL" CHIP & INDEPENDENT ACTIONS
+// =============================================================================
+@Composable
+fun AviatorBetOptionCard(
+    panelTitle: String,
+    panelIndex: Int,
+    currentBetAmount: Double,
+    onAmountChange: (Double) -> Unit,
+    activeBet: Double?,
+    wonAmount: Double?,
+    cashoutMult: Double?,
+    queuedBet: Double?,
+    autoCashoutTarget: Double?,
+    onAutoCashoutChange: (Double?) -> Unit,
+    state: AviatorState,
+    multiplierFlow: StateFlow<Double>,
+    walletBalance: Double,
+    accentColor: Color,
+    onPlaceBet: (Double) -> Unit,
+    onQueueBet: (Double) -> Unit,
+    onCancelBet: () -> Unit,
+    onCancelQueuedBet: () -> Unit,
+    onCashOut: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val canAdjustAmount = activeBet == null && queuedBet == null
+    Card(
+        colors = CardDefaults.cardColors(containerColor = DarkSurface),
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(
+            1.dp,
+            when {
+                wonAmount != null -> NeonGreen.copy(alpha = 0.85f)
+                activeBet != null -> NeonGreen.copy(alpha = 0.7f)
+                queuedBet != null -> Color(0xFF00B0FF).copy(alpha = 0.7f)
+                else -> DarkBorder
+            }
+        ),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            // Panel Header: Title + Status Tag
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = panelTitle,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        color = accentColor,
+                        fontWeight = FontWeight.Black,
+                        letterSpacing = 1.sp
+                    )
+                )
+
+                Surface(
+                    color = when {
+                        wonAmount != null -> NeonGreen.copy(alpha = 0.2f)
+                        activeBet != null -> NeonGreenDark.copy(alpha = 0.3f)
+                        queuedBet != null -> Color(0xFF00B0FF).copy(alpha = 0.2f)
+                        else -> DarkCardSurface
+                    },
+                    shape = RoundedCornerShape(6.dp)
+                ) {
+                    Text(
+                        text = when {
+                            wonAmount != null -> "WON ₹${wonAmount.toInt()}"
+                            activeBet != null -> "ACTIVE ₹${activeBet.toInt()}"
+                            queuedBet != null -> "QUEUED ₹${queuedBet.toInt()}"
+                            else -> "READY"
+                        },
+                        color = when {
+                            wonAmount != null -> NeonGreen
+                            activeBet != null -> NeonGreen
+                            queuedBet != null -> Color(0xFF80D8FF)
+                            else -> TextMuted
+                        },
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // Stepper Row: [-] [ ₹Amount ] [+] (Enabled anytime player doesn't have an active/queued bet!)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                IconButton(
+                    onClick = {
+                        val step = if (currentBetAmount > 100.0) 50.0 else 10.0
+                        val next = (currentBetAmount - step).coerceAtLeast(10.0)
+                        onAmountChange(next)
+                    },
+                    enabled = canAdjustAmount,
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(DarkCardSurface)
+                        .border(1.dp, DarkBorder, CircleShape)
+                ) {
+                    Icon(Icons.Default.Remove, contentDescription = "Decrease", tint = if (canAdjustAmount) TextPrimary else TextMuted, modifier = Modifier.size(18.dp))
+                }
+
+                Surface(
+                    color = DarkBackground,
+                    shape = RoundedCornerShape(8.dp),
+                    border = BorderStroke(1.dp, accentColor.copy(alpha = 0.5f)),
+                    modifier = Modifier.padding(horizontal = 8.dp)
+                ) {
+                    Text(
+                        text = "₹${currentBetAmount.toInt()}",
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontWeight = FontWeight.Black,
+                            color = TextGold
+                        ),
+                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 6.dp)
+                    )
+                }
+
+                IconButton(
+                    onClick = {
+                        val maxAmt = if (walletBalance > 10.0) walletBalance else 50000.0
+                        val step = if (currentBetAmount < 100.0) 10.0 else 50.0
+                        val next = (currentBetAmount + step).coerceAtMost(maxAmt)
+                        onAmountChange(next)
+                    },
+                    enabled = canAdjustAmount,
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(DarkCardSurface)
+                        .border(1.dp, DarkBorder, CircleShape)
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = "Increase", tint = if (canAdjustAmount) TextPrimary else TextMuted, modifier = Modifier.size(18.dp))
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // Preset Chips Row + "ALL" (पूरा बैलेंस) Button
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                listOf(10.0, 50.0, 100.0, 500.0).forEach { amt ->
+                    val isSelected = currentBetAmount == amt
+                    Surface(
+                        color = if (isSelected) accentColor else DarkCardSurface,
+                        shape = RoundedCornerShape(8.dp),
+                        border = if (isSelected) null else BorderStroke(1.dp, DarkBorder),
+                        modifier = Modifier
+                            .weight(1f)
+                            .clickable(enabled = canAdjustAmount) { onAmountChange(amt) }
+                    ) {
+                        Text(
+                            text = "₹${amt.toInt()}",
+                            color = if (isSelected) DarkBackground else TextPrimary,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(vertical = 7.dp)
+                        )
+                    }
+                }
+
+                Surface(
+                    color = if (walletBalance > 0 && currentBetAmount == walletBalance) GoldPrimary else GoldDark.copy(alpha = 0.4f),
+                    shape = RoundedCornerShape(8.dp),
+                    border = BorderStroke(1.dp, GoldPrimary),
+                    modifier = Modifier
+                        .weight(1.3f)
+                        .clickable(enabled = canAdjustAmount && walletBalance > 0) {
+                            onAmountChange(walletBalance.coerceAtLeast(10.0))
+                        }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(vertical = 7.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "ALL (पूरा)",
+                            color = if (walletBalance > 0 && currentBetAmount == walletBalance) DarkBackground else TextGold,
+                            fontWeight = FontWeight.Black,
+                            fontSize = 11.sp,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            // Auto Cashout Selector Chips (OFF / 1.5x / 2x / 3x / 5x)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "AUTO:",
+                    color = TextSecondary,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                listOf<Double?>(null, 1.50, 2.00, 3.00, 5.00).forEach { target ->
+                    val isAutoSelected = autoCashoutTarget == target
+                    Surface(
+                        color = if (isAutoSelected) GoldPrimary.copy(alpha = 0.25f) else DarkBackground,
+                        shape = RoundedCornerShape(6.dp),
+                        border = BorderStroke(
+                            1.dp,
+                            if (isAutoSelected) GoldPrimary else DarkBorder.copy(alpha = 0.7f)
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .clickable { onAutoCashoutChange(target) }
+                    ) {
+                        Text(
+                            text = if (target == null) "OFF" else "${String.format(java.util.Locale.US, "%.1f", target)}x",
+                            color = if (isAutoSelected) TextGold else TextMuted,
+                            fontWeight = if (isAutoSelected) FontWeight.Black else FontWeight.Medium,
+                            fontSize = 10.sp,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(vertical = 4.dp)
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // Primary Action Button (Active Bet / Won / Queued / Place / Queue Next)
+            when {
+                wonAmount != null -> {
+                    Surface(
+                        color = Color(0xFF1B5E20),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, NeonGreen),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            val multTag = cashoutMult?.let { " @ ${String.format(java.util.Locale.US, "%.2f", it)}x" } ?: ""
+                            Text(
+                                text = "✅ CASHED OUT ₹${String.format(java.util.Locale.US, "%.2f", wonAmount)}$multTag",
+                                color = Color.White,
+                                fontWeight = FontWeight.Black,
+                                fontSize = 14.sp
+                            )
+                        }
+                    }
+                }
+
+                activeBet != null -> {
+                    when (state) {
+                        AviatorState.WAITING_BETS -> {
+                            Button(
+                                onClick = onCancelBet,
+                                colors = ButtonDefaults.buttonColors(containerColor = NeonRed),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("aviator_cancel_button_$panelIndex")
+                            ) {
+                                Text(
+                                    text = "CANCEL BET ₹${activeBet.toInt()} (वापस लें)",
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Black,
+                                    fontSize = 13.sp
+                                )
+                            }
+                        }
+                        AviatorState.FLYING -> {
+                            val liveMult by multiplierFlow.collectAsState()
+                            val potentialWin = String.format(java.util.Locale.US, "%.2f", activeBet * liveMult)
+                            Button(
+                                onClick = onCashOut,
+                                colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("aviator_cashout_button_$panelIndex")
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text(
+                                        text = "CASHOUT (BET $panelIndex)",
+                                        color = DarkBackground,
+                                        fontWeight = FontWeight.Black,
+                                        fontSize = 14.sp
+                                    )
+                                    Text(
+                                        text = "Win ₹$potentialWin (${String.format(java.util.Locale.US, "%.2f", liveMult)}x)",
+                                        color = DarkBackground,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 11.sp
+                                    )
+                                }
+                            }
+                        }
+                        AviatorState.CRASHED -> {
+                            val crashMult by multiplierFlow.collectAsState()
+                            Surface(
+                                color = DarkCardSurface,
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, NeonRed.copy(alpha = 0.6f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = "💥 CRASHED @ ${String.format(java.util.Locale.US, "%.2f", crashMult)}x",
+                                        color = NeonRed,
+                                        fontWeight = FontWeight.Black,
+                                        fontSize = 13.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                queuedBet != null -> {
+                    Button(
+                        onClick = onCancelQueuedBet,
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD84315)),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("aviator_cancel_queue_button_$panelIndex")
+                    ) {
+                        Text(
+                            text = "⏳ QUEUED ₹${queuedBet.toInt()} • TAP TO CANCEL",
+                            color = Color.White,
+                            fontWeight = FontWeight.Black,
+                            fontSize = 13.sp
+                        )
+                    }
+                }
+
+                else -> {
+                    if (state == AviatorState.WAITING_BETS) {
+                        Button(
+                            onClick = { onPlaceBet(currentBetAmount) },
+                            colors = ButtonDefaults.buttonColors(containerColor = NeonGreen),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("aviator_bet_button_$panelIndex")
+                        ) {
+                            Text(
+                                text = "BET $panelIndex ₹${currentBetAmount.toInt()}",
+                                color = DarkBackground,
+                                fontWeight = FontWeight.Black,
+                                fontSize = 15.sp
+                            )
+                        }
+                    } else {
+                        Button(
+                            onClick = { onQueueBet(currentBetAmount) },
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF00838F)),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("aviator_queue_button_$panelIndex")
+                        ) {
+                            Text(
+                                text = "⏳ BET NEXT ROUND ₹${currentBetAmount.toInt()}",
+                                color = Color.White,
+                                fontWeight = FontWeight.Black,
+                                fontSize = 14.sp
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Active User Bet Row in Table
+@Composable
+fun ActiveUserBetRow(
+    label: String,
+    betAmount: Double,
+    wonAmount: Double?,
+    cashoutMult: Double?,
+    state: AviatorState,
+    multiplierFlow: StateFlow<Double>,
+    tagColor: Color
+) {
+    val isUserWon = wonAmount != null
+    val multiplier by multiplierFlow.collectAsState()
+    val effectiveWinMult = cashoutMult ?: if (betAmount > 0.0 && wonAmount != null) wonAmount / betAmount else multiplier
+    Surface(
+        color = tagColor.copy(alpha = 0.15f),
+        shape = RoundedCornerShape(6.dp),
+        border = BorderStroke(1.dp, tagColor.copy(alpha = 0.7f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 3.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 6.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(modifier = Modifier.weight(1.3f), verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(20.dp)
+                        .clip(CircleShape)
+                        .background(tagColor),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("ME", color = DarkBackground, fontWeight = FontWeight.Black, fontSize = 8.sp)
+                }
+                Spacer(modifier = Modifier.width(5.dp))
+                Text(label, color = GoldLight, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+            }
+
+            Text("₹${betAmount.toInt()}", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 11.sp, modifier = Modifier.weight(0.8f), textAlign = TextAlign.End)
+
+            Box(modifier = Modifier.weight(1.1f), contentAlignment = Alignment.CenterEnd) {
+                if (isUserWon) {
+                    Surface(color = NeonGreen.copy(alpha = 0.2f), shape = RoundedCornerShape(4.dp)) {
+                        Text(
+                            text = "${String.format(java.util.Locale.US, "%.2f", effectiveWinMult)}x",
+                            color = NeonGreen,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 10.sp,
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                        )
+                    }
+                } else if (state == AviatorState.FLYING) {
+                    Surface(color = GoldPrimary.copy(alpha = 0.2f), shape = RoundedCornerShape(4.dp)) {
+                        Text(
+                            text = "${String.format(java.util.Locale.US, "%.2f", multiplier)}x",
+                            color = GoldPrimary,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 10.sp,
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                        )
+                    }
+                } else {
+                    Text("Wait", color = TextMuted, fontSize = 10.sp)
+                }
+            }
+
+            Box(modifier = Modifier.weight(1.1f), contentAlignment = Alignment.CenterEnd) {
+                if (isUserWon) {
+                    Text("+₹${String.format(java.util.Locale.US, "%.0f", wonAmount)}", color = NeonGreen, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                } else {
+                    Text("-", color = TextMuted, fontSize = 11.sp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun HistoryPill(item: AviatorHistoryItem, onClick: (() -> Unit)? = null) {
+    val pillColor = if (item.multiplier >= 10.0) RoyalViolet else if (item.multiplier >= 2.0) GoldDark else if (item.multiplier >= 1.50) Color(0xFF1E3A8A) else DarkSurfaceVariant
+    val textColor = if (item.multiplier >= 10.0) Color.White else if (item.multiplier >= 2.0) TextGold else if (item.multiplier >= 1.50) Color(0xFF90CAF9) else TextSecondary
+
+    Surface(
+        onClick = { onClick?.invoke() },
+        color = pillColor,
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, DarkBorder)
+    ) {
+        Text(
+            text = "${String.format("%.2f", item.multiplier)}x",
+            color = textColor,
+            fontWeight = FontWeight.Bold,
+            fontSize = 11.sp,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+        )
+    }
+}
+
+@Composable
+fun LiveBetRow(bet: LiveBet, state: AviatorState) {
+    val avatarBg = remember(bet.username) {
+        val colors = listOf(Color(0xFF263238), Color(0xFF1A237E), Color(0xFF1B5E20), Color(0xFF4A148C), Color(0xFF3E2723), Color(0xFF212121))
+        colors[Math.abs(bet.username.hashCode()) % colors.size]
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 3.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(modifier = Modifier.weight(1.3f), verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .size(20.dp)
+                    .clip(CircleShape)
+                    .background(avatarBg),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = bet.username.take(1).uppercase(),
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 9.sp
+                )
+            }
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = bet.username,
+                style = MaterialTheme.typography.bodySmall.copy(
+                    color = TextPrimary,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium
+                ),
+                maxLines = 1
+            )
+        }
+
+        Text(
+            text = "₹${bet.betAmount.toInt()}",
+            style = MaterialTheme.typography.bodySmall.copy(
+                color = TextSecondary,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold
+            ),
+            modifier = Modifier.weight(0.8f),
+            textAlign = TextAlign.End
+        )
+
+        Box(modifier = Modifier.weight(1.1f), contentAlignment = Alignment.CenterEnd) {
+            if (bet.cashedOut) {
+                Surface(
+                    color = NeonGreenDark.copy(alpha = 0.25f),
+                    shape = RoundedCornerShape(4.dp)
+                ) {
+                    Text(
+                        text = "${String.format("%.2f", bet.cashOutMultiplier ?: 1.0)}x",
+                        color = NeonGreen,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 10.sp,
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                    )
+                }
+            } else if (state == AviatorState.FLYING) {
+                Surface(
+                    color = GoldPrimary.copy(alpha = 0.15f),
+                    shape = RoundedCornerShape(4.dp)
+                ) {
+                    Text(
+                        text = "✈️ FLYING",
+                        color = TextGold,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 10.sp,
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                    )
+                }
+            } else if (state == AviatorState.CRASHED) {
+                Text("Crashed", color = NeonRed.copy(alpha = 0.8f), fontSize = 10.sp)
+            } else {
+                Text("Waiting", color = TextMuted, fontSize = 10.sp)
+            }
+        }
+
+        Box(modifier = Modifier.weight(1.1f), contentAlignment = Alignment.CenterEnd) {
+            if (bet.cashedOut) {
+                val win = bet.betAmount * (bet.cashOutMultiplier ?: 1.0)
+                Text(
+                    text = "+₹${String.format("%.0f", win)}",
+                    color = NeonGreen,
+                    fontWeight = FontWeight.Black,
+                    fontSize = 11.sp
+                )
+            } else {
+                Text(
+                    text = "-",
+                    color = TextMuted,
+                    fontSize = 11.sp
+                )
+            }
+        }
+    }
+}

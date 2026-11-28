@@ -14,6 +14,9 @@ jobs:
     name: Build APK & Release Bundle
     runs-on: ubuntu-latest
 
+    env:
+      JAVA_TOOL_OPTIONS: "-Djava.awt.headless=true"
+
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -23,6 +26,12 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+
+      - name: Accept Android SDK Licenses
+        run: |
+          if [ -n "$ANDROID_HOME" ] && [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          fi
 
       - name: Set up Gradle 9.3.1
         uses: gradle/actions/setup-gradle@v4
@@ -41,8 +50,18 @@ jobs:
 
       - name: Build Installable APK
         run: |
-          gradle :app:assembleDebug --no-daemon
+          set -o pipefail
+          if ! gradle :app:assembleDebug --no-daemon --no-configuration-cache --console=plain --stacktrace \
+            -Dorg.gradle.jvmargs="-Xmx2560m -XX:MaxMetaspaceSize=768m -Djava.awt.headless=true -Dfile.encoding=UTF-8" \
+            -Dorg.gradle.workers.max=2 2>&1 | tee gradle_debug.log; then
+            echo "### ❌ Build Installable APK Failed" >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            tail -n 60 gradle_debug.log >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
           cp app/build/outputs/apk/debug/app-debug.apk release-out/51CLUB-v3.5-installable.apk
+          echo "### ✅ 51CLUB v3.5 APK Ready!" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Build Signed Release APK & AAB for Indus Appstore (if secrets configured)
         env:
@@ -53,12 +72,22 @@ jobs:
           if [ -n "$UPLOAD_KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
             export KEYSTORE_PATH="${{ github.workspace }}/my-upload-key.jks"
             echo "$UPLOAD_KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_PATH"
-            gradle :app:assembleRelease :app:bundleRelease --no-daemon
+            if ! gradle :app:assembleRelease :app:bundleRelease --no-daemon --no-configuration-cache --console=plain --stacktrace \
+              -Dorg.gradle.jvmargs="-Xmx2560m -XX:MaxMetaspaceSize=768m -Djava.awt.headless=true -Dfile.encoding=UTF-8" \
+              -Dorg.gradle.workers.max=2 2>&1 | tee gradle_release.log; then
+              echo "### ❌ Signed Release Build Failed" >> "$GITHUB_STEP_SUMMARY"
+              echo '```' >> "$GITHUB_STEP_SUMMARY"
+              tail -n 60 gradle_release.log >> "$GITHUB_STEP_SUMMARY"
+              echo '```' >> "$GITHUB_STEP_SUMMARY"
+              rm -f "$KEYSTORE_PATH"
+              exit 1
+            fi
             cp app/build/outputs/apk/release/app-release.apk release-out/51CLUB-v3.5-release.apk
             cp app/build/outputs/bundle/release/app-release.aab release-out/51CLUB-v3.5-release.aab
             rm -f "$KEYSTORE_PATH"
+            echo "- Signed Release APK & AAB built for Indus Appstore." >> "$GITHUB_STEP_SUMMARY"
           else
-            echo "Skipping signed Release APK/AAB: set UPLOAD_KEYSTORE_BASE64, STORE_PASSWORD, and KEY_PASSWORD in GitHub Repo Secrets."
+            echo "- Release APK/AAB skipped (add UPLOAD_KEYSTORE_BASE64, STORE_PASSWORD, KEY_PASSWORD in Repo Secrets)." >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: Upload Build Artifacts
@@ -69,6 +98,7 @@ jobs:
           retention-days: 30
 
       - name: Publish Direct Download Release
+        continue-on-error: true
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v3.5-build-${{ github.run_number }}

@@ -1,4 +1,4 @@
-name: Build 51CLUB APK & AAB
+name: Build 51CLUB Release APK & AAB
 
 on:
   push:
@@ -10,8 +10,8 @@ permissions:
   contents: write
 
 jobs:
-  build-android:
-    name: Build APK & Release Bundle
+  build-release:
+    name: Build Release APK & AAB
     runs-on: ubuntu-latest
 
     steps:
@@ -35,45 +35,49 @@ jobs:
             yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
           fi
 
-      - name: Prepare keystores and environment
+      - name: Prepare environment
         run: |
-          if [ -f debug.keystore.base64 ] && [ ! -s debug.keystore ]; then
-            base64 -d debug.keystore.base64 > debug.keystore || true
-          fi
-          if [ ! -s debug.keystore ]; then
-            keytool -genkeypair -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
-          fi
           if [ ! -f .env ] && [ -f .env.example ]; then
             cp .env.example .env
           fi
           mkdir -p release-out
 
-      - name: Build Installable APK
-        run: |
-          gradle :app:assembleDebug --no-daemon --no-configuration-cache --stacktrace -Dorg.gradle.jvmargs="-Xmx2560m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8" -Dorg.gradle.workers.max=2
-          cp app/build/outputs/apk/debug/app-debug.apk release-out/51CLUB-v3.5-installable.apk
-
-      - name: Build Signed Release APK & AAB for Indus Appstore (if secrets configured)
+      - name: Build Signed Release APK & AAB (No Debug Mode)
         env:
           UPLOAD_KEYSTORE_BASE64: ${{ secrets.UPLOAD_KEYSTORE_BASE64 }}
-          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          SECRET_STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          SECRET_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          if [ -n "$UPLOAD_KEYSTORE_BASE64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
-            export KEYSTORE_PATH="${{ github.workspace }}/my-upload-key.jks"
+          export KEYSTORE_PATH="${{ github.workspace }}/my-upload-key.jks"
+          if [ -n "$UPLOAD_KEYSTORE_BASE64" ] && [ -n "$SECRET_STORE_PASSWORD" ] && [ -n "$SECRET_KEY_PASSWORD" ]; then
+            echo "Using repository signing keystore from GitHub Secrets..."
             echo "$UPLOAD_KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_PATH"
-            gradle :app:assembleRelease :app:bundleRelease --no-daemon --no-configuration-cache --stacktrace -Dorg.gradle.jvmargs="-Xmx2560m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8" -Dorg.gradle.workers.max=2
-            cp app/build/outputs/apk/release/app-release.apk release-out/51CLUB-v3.5-release.apk
-            cp app/build/outputs/bundle/release/app-release.aab release-out/51CLUB-v3.5-release.aab
-            rm -f "$KEYSTORE_PATH"
+            export STORE_PASSWORD="$SECRET_STORE_PASSWORD"
+            export KEY_PASSWORD="$SECRET_KEY_PASSWORD"
           else
-            echo "Skipping signed Release APK/AAB: set UPLOAD_KEYSTORE_BASE64, STORE_PASSWORD, and KEY_PASSWORD in GitHub Repo Secrets."
+            echo "No UPLOAD_KEYSTORE_BASE64 secret found; generating release signing keystore..."
+            export STORE_PASSWORD="Club51Release_${{ github.repository_id }}"
+            export KEY_PASSWORD="$STORE_PASSWORD"
+            keytool -genkeypair -noprompt \
+              -keystore "$KEYSTORE_PATH" \
+              -storepass "$STORE_PASSWORD" \
+              -keypass "$KEY_PASSWORD" \
+              -alias upload \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=51CLUB,OU=Mobile,O=51CLUB,C=IN"
           fi
+
+          gradle :app:assembleRelease :app:bundleRelease --no-daemon --no-configuration-cache --stacktrace -Dorg.gradle.jvmargs="-Xmx2560m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8" -Dorg.gradle.workers.max=2
+          cp app/build/outputs/apk/release/app-release.apk release-out/51CLUB-v3.5-release.apk
+          cp app/build/outputs/bundle/release/app-release.aab release-out/51CLUB-v3.5-release.aab
+          rm -f "$KEYSTORE_PATH"
 
       - name: Upload Build Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: 51CLUB-v3.5-builds
+          name: 51CLUB-v3.5-release
           path: release-out/*
           retention-days: 30
 
@@ -81,11 +85,12 @@ jobs:
         continue-on-error: true
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v3.5-build-${{ github.run_number }}
-          name: 51CLUB v3.5 (Build 35 - Run ${{ github.run_number }})
+          tag_name: v3.5-release-${{ github.run_number }}
+          name: 51CLUB v3.5 Release (Build 35 - Run ${{ github.run_number }})
           body: |
-            Direct APK/AAB downloads for 51CLUB v3.5 (Build 35).
-            - Install on phone: 51CLUB-v3.5-installable.apk (or 51CLUB-v3.5-release.apk if signing secrets are set)
-            - Upload to Indus Appstore: 51CLUB-v3.5-release.apk / 51CLUB-v3.5-release.aab (requires UPLOAD_KEYSTORE_BASE64, STORE_PASSWORD, KEY_PASSWORD in GitHub Secrets)
+            Release-mode builds (debuggable=false) for 51CLUB v3.5 (Build 35):
+            - `51CLUB-v3.5-release.apk` (Direct phone install & Indus Appstore)
+            - `51CLUB-v3.5-release.aab` (App Bundle for Indus Appstore / Play Console)
+            Note: For updating an existing live store listing with your original key, set `UPLOAD_KEYSTORE_BASE64`, `STORE_PASSWORD`, and `KEY_PASSWORD` in GitHub Repository Secrets.
           files: release-out/*
           make_latest: true

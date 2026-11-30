@@ -46,30 +46,31 @@ class GameRepository private constructor(private val context: Context) {
     private val prefs: SharedPreferences =
         context.getSharedPreferences("ganesh_games_pref", Context.MODE_PRIVATE)
 
+    @Volatile
+    private var firestoreInitError: String? = null
+
     // Firestore instance for cross-device cloud sync
     private val firestore: FirebaseFirestore? by lazy {
         try {
-            com.example.util.ensureFirebaseInitialized(context)
-            val app = com.google.firebase.FirebaseApp.getInstance()
-            val dbId = try { context.getString(R.string.firestore_database_id) } catch (_: Exception) { "" }
-            if (dbId.isNotBlank() && dbId != "(default)") {
-                try {
-                    FirebaseFirestore.getInstance(app, dbId)
-                } catch (e: Exception) {
-                    Log.w("GameRepo", "Named firestore instance failed, falling back to default: ${e.message}")
-                    FirebaseFirestore.getInstance(app)
-                }
-            } else {
-                FirebaseFirestore.getInstance(app)
+            val initialized = com.example.util.ensureFirebaseInitialized(context)
+            if (!initialized) {
+                firestoreInitError = "FirebaseApp initialize nahi ho paya"
+                Log.e("GameRepo", firestoreInitError!!)
+                return@lazy null
             }
-        } catch (e: Exception) {
-            Log.e("GameRepo", "Firestore init error: ${e.message}")
-            try {
-                FirebaseFirestore.getInstance()
-            } catch (e2: Exception) {
-                Log.e("GameRepo", "Default firestore fallback error: ${e2.message}")
+            val app = com.google.firebase.FirebaseApp.getInstance()
+            val dbId = try { context.getString(R.string.firestore_database_id).trim() } catch (_: Exception) { "" }
+            if (dbId.isNotBlank() && dbId != "(default)") {
+                FirebaseFirestore.getInstance(app, dbId)
+            } else {
+                firestoreInitError = "Firestore database ID missing hai"
+                Log.e("GameRepo", firestoreInitError!!)
                 null
             }
+        } catch (e: Exception) {
+            firestoreInitError = e.localizedMessage ?: "Firestore initialization failed"
+            Log.e("GameRepo", "Firestore init error: ${e.message}", e)
+            null
         }
     }
 
@@ -2003,7 +2004,12 @@ class GameRepository private constructor(private val context: Context) {
     }
 
     private fun initCloudSync() {
-        val fs = firestore ?: return
+        val fs = firestore
+        if (fs == null) {
+            _isCloudConnected.value = false
+            _cloudSyncError.value = firestoreInitError ?: "Firebase Firestore connect nahi ho paya"
+            return
+        }
 
         // Reconcile Player App local balance with Firestore after MasterAdminActivity has a chance to set monitor mode
         scope.launch {
@@ -2047,19 +2053,20 @@ class GameRepository private constructor(private val context: Context) {
                 }
                 if (snapshot == null) return@addSnapshotListener
 
-                _isCloudConnected.value = true
-                _cloudSyncError.value = null
-                _lastUsersSyncEpochMs.value = System.currentTimeMillis()
-
                 val parsedCloudUsers = snapshot.documents.mapNotNull { doc ->
                     parseFirestoreUserDoc(doc)
                 }
 
-                // Do not let an empty cache snapshot wipe local users before server responds
+                // Do not let an empty cache snapshot falsely mark cloud live or wipe local users before server responds
                 if (parsedCloudUsers.isEmpty() && snapshot.metadata.isFromCache) {
                     return@addSnapshotListener
                 }
 
+                _isCloudConnected.value = true
+                _cloudSyncError.value = null
+                _lastUsersSyncEpochMs.value = System.currentTimeMillis()
+
+                val dummyMobiles = setOf("9876543210", "9823001122", "9711883344")
                 val mergedMap = LinkedHashMap<String, User>()
                 val docsByMobile = snapshot.documents.associateBy { doc ->
                     (readFirestoreString(doc, "mobileNumber")?.trim()?.takeIf { it.isNotBlank() } ?: doc.id.trim())
@@ -2067,6 +2074,16 @@ class GameRepository private constructor(private val context: Context) {
                 for (cloudUser in parsedCloudUsers) {
                     val mobile = cloudUser.mobileNumber
                     val localUser = loadUserFromPrefs(mobile) ?: _allUsers.value.find { it.mobileNumber == mobile }
+                    val resolvedCloudUser = if (
+                        localUser != null &&
+                        isGenericPlaceholderUserName(cloudUser.name) &&
+                        !isGenericPlaceholderUserName(localUser.name)
+                    ) {
+                        cloudUser.copy(name = localUser.name)
+                    } else {
+                        cloudUser
+                    }
+
                     if (!isAdminMonitorOnly && localUser != null) {
                         val doc = docsByMobile[mobile]
                         val cloudAdminAt = doc?.let { readFirestoreLong(it, "adminAdjustedAt") } ?: 0L
@@ -2077,7 +2094,7 @@ class GameRepository private constructor(private val context: Context) {
 
                         val keepLocal = !hasUnappliedAdminAdjustment && (
                             (localUser.wallet.totalBalance > 0.0 &&
-                                cloudUser.wallet.totalBalance == 0.0 &&
+                                resolvedCloudUser.wallet.totalBalance == 0.0 &&
                                 cloudAdminAt == 0L) ||
                             (localUpdatedAt > cloudUpdatedAt &&
                                 snapshot.metadata.isFromCache)
@@ -2088,9 +2105,12 @@ class GameRepository private constructor(private val context: Context) {
                                 syncUserToCloud(localUser)
                             }
                         } else {
-                            mergedMap[mobile] = cloudUser
-                            if (hasUnappliedAdminAdjustment || cloudUpdatedAt > localUpdatedAt) {
-                                saveUserLocal(cloudUser)
+                            mergedMap[mobile] = resolvedCloudUser
+                            if (!snapshot.metadata.isFromCache && resolvedCloudUser.name != cloudUser.name) {
+                                syncUserToCloud(resolvedCloudUser)
+                            }
+                            if (hasUnappliedAdminAdjustment || cloudUpdatedAt > localUpdatedAt || resolvedCloudUser.name != localUser.name) {
+                                saveUserLocal(resolvedCloudUser)
                                 val ed = prefs.edit()
                                 if (cloudUpdatedAt > localUpdatedAt) {
                                     ed.putLong("u_${mobile}_updated_at", cloudUpdatedAt)
@@ -2102,8 +2122,8 @@ class GameRepository private constructor(private val context: Context) {
                             }
                         }
                     } else {
-                        mergedMap[mobile] = cloudUser
-                        saveUserLocal(cloudUser)
+                        mergedMap[mobile] = resolvedCloudUser
+                        saveUserLocal(resolvedCloudUser)
                     }
                 }
 
@@ -2116,12 +2136,12 @@ class GameRepository private constructor(private val context: Context) {
                     }
                 }
 
-                // In Player App, also upload any other local non-seed user with balance if missing from server snapshot
+                // In Player App, upload every real registered local user missing from Firestore (even if balance is ₹0)
                 if (!isAdminMonitorOnly && !snapshot.metadata.isFromCache) {
                     _allUsers.value.forEach { localU ->
                         if (localU.mobileNumber.isNotBlank() && !mergedMap.containsKey(localU.mobileNumber)) {
                             mergedMap[localU.mobileNumber] = localU
-                            if (localU.wallet.totalBalance > 0.0) {
+                            if (localU.mobileNumber !in dummyMobiles || localU.wallet.totalBalance > 0.0) {
                                 syncUserToCloud(localU)
                             }
                         }
@@ -2614,10 +2634,25 @@ class GameRepository private constructor(private val context: Context) {
         return trimmed
     }
 
-    private fun sanitizeUserName(raw: String?): String {
+    private fun isGenericPlaceholderUserName(raw: String?): Boolean {
+        val trimmed = raw?.trim().orEmpty()
+        return trimmed.isBlank() ||
+            trimmed.equals("null", ignoreCase = true) ||
+            trimmed.equals("undefined", ignoreCase = true) ||
+            trimmed.equals("51CLUB VIP Member", ignoreCase = true) ||
+            trimmed.equals("ANGPT VIP Investor", ignoreCase = true) ||
+            trimmed.equals("ANGPT Investor", ignoreCase = true) ||
+            trimmed.equals("Player", ignoreCase = true) ||
+            Regex("^(51CLUB )?Player \\d{4}$", RegexOption.IGNORE_CASE).matches(trimmed)
+    }
+
+    internal fun sanitizeUserName(raw: String?): String {
         val trimmed = raw?.trim().orEmpty()
         return when {
-            trimmed.isBlank() -> if (_isMiningOnlyMode.value) "ANGPT VIP Investor" else "51CLUB VIP Member"
+            trimmed.isBlank() ||
+                trimmed.equals("null", ignoreCase = true) ||
+                trimmed.equals("undefined", ignoreCase = true) ->
+                if (_isMiningOnlyMode.value) "ANGPT VIP Investor" else "51CLUB VIP Member"
             !_isMiningOnlyMode.value && (
                 trimmed.equals("ANGPT VIP Investor", ignoreCase = true) ||
                     trimmed.equals("ANGPT Investor", ignoreCase = true) ||
@@ -3248,19 +3283,28 @@ class GameRepository private constructor(private val context: Context) {
         return raw as? String ?: raw.toString()
     }
 
-    private fun parseFirestoreUserDoc(doc: DocumentSnapshot): User? {
+    internal fun parseFirestoreUserDoc(doc: DocumentSnapshot): User? {
         return try {
-            val mobile = readFirestoreString(doc, "mobileNumber")?.trim()?.takeIf { it.isNotBlank() }
+            val mobile = readFirestoreString(doc, "mobileNumber")?.trim()?.takeIf { it.isNotBlank() && !it.equals("null", true) }
                 ?: doc.id.trim()
             if (mobile.isBlank()) return null
 
             val local = loadUserFromPrefs(mobile) ?: _allUsers.value.find { it.mobileNumber == mobile }
-            val id = readFirestoreString(doc, "id")?.takeIf { it.isNotBlank() }
+            val id = readFirestoreString(doc, "id")?.trim()?.takeIf { it.isNotBlank() && !it.equals("null", true) }
                 ?: (local?.id ?: "51C-${mobile.takeLast(4)}")
-            val name = sanitizeUserName(
-                readFirestoreString(doc, "name")?.takeIf { it.isNotBlank() }
-                    ?: (local?.name ?: "51CLUB Player ${mobile.takeLast(4)}")
-            )
+            val candidateNames = listOfNotNull(
+                readFirestoreString(doc, "name"),
+                readFirestoreString(doc, "userName"),
+                readFirestoreString(doc, "fullName"),
+                readFirestoreString(doc, "displayName"),
+                readFirestoreString(doc, "kycFullName"),
+                readFirestoreString(doc, "bankHolderName"),
+                local?.name
+            ).map { it.trim() }.filter { it.isNotBlank() && !it.equals("null", true) && !it.equals("undefined", true) }
+            val bestRealName = candidateNames.firstOrNull { !isGenericPlaceholderUserName(it) }
+                ?: candidateNames.firstOrNull()
+                ?: "Player ${mobile.takeLast(4)}"
+            val name = sanitizeUserName(bestRealName)
             val pin = readFirestoreString(doc, "securityPin")?.takeIf { it.isNotBlank() }
                 ?: (local?.securityPin ?: "1234")
 
@@ -3398,12 +3442,37 @@ class GameRepository private constructor(private val context: Context) {
     fun forceSyncAllUsersFromCloud(onResult: (Boolean, String) -> Unit = { _, _ -> }) {
         val fs = firestore
         if (fs == null) {
-            onResult(false, "Firebase Firestore available nahi hai")
+            val errMsg = firestoreInitError ?: "Firebase Firestore available nahi hai"
+            _isCloudConnected.value = false
+            _cloudSyncError.value = errMsg
+            scope.launch(Dispatchers.Main) {
+                onResult(false, "❌ $errMsg")
+            }
             return
         }
 
-        fun handleSnapshot(docs: List<DocumentSnapshot>) {
+        if (allUsersListener == null || adminConfigListener == null || transactionsListener == null) {
+            initCloudSync()
+        }
+
+        val completed = java.util.concurrent.atomic.AtomicBoolean(false)
+
+        fun finishError(msg: String) {
+            if (!completed.compareAndSet(false, true)) return
+            _cloudSyncError.value = msg
+            scope.launch(Dispatchers.Main) {
+                onResult(false, "❌ Sync error: $msg")
+            }
+        }
+
+        fun handleSnapshot(docs: List<DocumentSnapshot>, isFromCacheOnly: Boolean = false) {
             val cloudUsers = docs.mapNotNull { parseFirestoreUserDoc(it) }
+            if (cloudUsers.isEmpty() && isFromCacheOnly) {
+                finishError("Server se connect nahi ho paya — Internet ya Firebase check karein")
+                return
+            }
+            if (!completed.compareAndSet(false, true)) return
+
             val merged = LinkedHashMap<String, User>()
             cloudUsers.forEach { u ->
                 merged[u.mobileNumber] = u
@@ -3432,6 +3501,14 @@ class GameRepository private constructor(private val context: Context) {
             }
         }
 
+        // Watchdog so UI never stays stuck on Syncing... if network or gRPC stalls
+        scope.launch {
+            delay(12_000L)
+            if (!completed.get() && !_isCloudConnected.value) {
+                finishError("Cloud server response timeout — Internet/Firebase check karein")
+            }
+        }
+
         // Refresh adminConfig from server and apply snapshot so two devices stay synchronized
         fs.collection("system").document("adminConfig").get(Source.SERVER)
             .addOnSuccessListener { snap ->
@@ -3451,16 +3528,21 @@ class GameRepository private constructor(private val context: Context) {
             }
 
         fs.collection("users").get(Source.SERVER)
-            .addOnSuccessListener { snapshot -> handleSnapshot(snapshot.documents) }
+            .addOnSuccessListener { snapshot -> handleSnapshot(snapshot.documents, isFromCacheOnly = false) }
             .addOnFailureListener { serverErr ->
                 fs.collection("users").get()
-                    .addOnSuccessListener { fallbackSnap -> handleSnapshot(fallbackSnap.documents) }
+                    .addOnSuccessListener { fallbackSnap ->
+                        val cacheEmpty = fallbackSnap.metadata.isFromCache && fallbackSnap.documents.isEmpty()
+                        if (cacheEmpty) {
+                            val msg = serverErr.localizedMessage ?: "Cloud server unreachable"
+                            finishError(msg)
+                        } else {
+                            handleSnapshot(fallbackSnap.documents, isFromCacheOnly = fallbackSnap.metadata.isFromCache)
+                        }
+                    }
                     .addOnFailureListener { err ->
                         val msg = err.localizedMessage ?: serverErr.localizedMessage ?: "Cloud fetch failed"
-                        _cloudSyncError.value = msg
-                        scope.launch(Dispatchers.Main) {
-                            onResult(false, "❌ Sync error: $msg")
-                        }
+                        finishError(msg)
                     }
             }
     }

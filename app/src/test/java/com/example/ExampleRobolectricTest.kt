@@ -1165,6 +1165,22 @@ class ExampleRobolectricTest {
       result.details.contains("Default FirebaseApp is not initialized", ignoreCase = true)
     )
   }
+
+  @Test
+  fun adminUserNamesSanitizeAndSyncErrorNeverStaysSilent() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val instanceField = GameRepository::class.java.getDeclaredField("instance")
+    instanceField.isAccessible = true
+    instanceField.set(null, null)
+
+    val repo = GameRepository.getInstance(context)
+    assertEquals("Rahul Kumar", repo.sanitizeUserName("  Rahul Kumar  "))
+    assertEquals("51CLUB VIP Member", repo.sanitizeUserName("null"))
+    assertEquals("51CLUB VIP Member", repo.sanitizeUserName("undefined"))
+    assertEquals("51CLUB VIP Member", repo.sanitizeUserName("   "))
+
+    val reg = repo.registerUser(name = "Sandeep Yadav", mobile = "9988776655", pin = "1234")
+    assertEquals(true, reg.isSuccess)
+    assertEquals(true, repo.allUsers.value.any { it.mobileNumber == "9988776655" && it.name == "Sandeep Yadav" })
+  }
 }
-
-

@@ -41,9 +41,14 @@
 -keep class com.google.firebase.ai.** { *; }
 -keep class com.google.firebase.appcheck.** { *; }
 -keep class com.google.firebase.firestore.** { *; }
+-keep class com.google.firestore.** { *; }
+-keep class com.google.protobuf.** { *; }
+-keep class io.grpc.** { *; }
+-keep class * extends io.grpc.ManagedChannelProvider { *; }
+-keep class * extends io.grpc.NameResolverProvider { *; }
+-keep class * extends io.grpc.LoadBalancerProvider { *; }
 -keep class com.google.firebase.auth.** { *; }
 -keepclassmembers class com.google.firebase.** { *; }
 -keep class androidx.credentials.** { *; }
 -keep class com.google.android.libraries.identity.googleid.** { *; }
 -keep class androidx.biometric.** { *; }
-

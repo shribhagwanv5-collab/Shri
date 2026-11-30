@@ -121,6 +121,12 @@ fun AdminPanelScreen(
         }
     }
 
+    LaunchedEffect(Unit) {
+        if (!isCloudConnected) {
+            repository.forceSyncAllUsersFromCloud()
+        }
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -319,7 +325,7 @@ fun AdminPanelScreen(
             AdminTab.LUDO -> LudoDedicatedControlTab(repository, adminConfig)
             AdminTab.BANNERS_BROADCAST -> BannersAndBroadcastTab(repository, adminConfig)
             AdminTab.BALANCE_CONTROL -> DepositLimitsControlTab(repository, adminConfig, users)
-            AdminTab.USERS -> UsersControlTab(repository, users)
+            AdminTab.USERS -> UsersControlTab(repository, users, isCloudConnected, cloudSyncError)
             AdminTab.APPROVALS -> ApprovalsTab(repository, visibleTransactions, users)
             AdminTab.BONUS_REWARDS -> BonusControlTab(repository, adminConfig, users)
             AdminTab.LIVE_CHATS -> LiveSupportChatsTab(repository, supportMessages)
@@ -2926,11 +2932,11 @@ fun DepositLimitsControlTab(
                             colors = ButtonDefaults.buttonColors(containerColor = NeonGreen),
                             shape = RoundedCornerShape(8.dp),
                             contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
-                            modifier = Modifier.weight(1f).height(40.dp)
+                            modifier = Modifier.weight(1f).height(42.dp)
                         ) {
-                            Icon(Icons.Default.Add, contentDescription = null, tint = DarkBackground, modifier = Modifier.size(15.dp))
+                            Icon(Icons.Default.Add, contentDescription = null, tint = DarkBackground, modifier = Modifier.size(14.dp))
                             Spacer(modifier = Modifier.width(2.dp))
-                            Text("ADD (+)", color = DarkBackground, fontWeight = FontWeight.Black, fontSize = 11.sp)
+                            Text("ADD (+)", color = DarkBackground, fontWeight = FontWeight.Black, fontSize = 11.sp, maxLines = 1, softWrap = false)
                         }
 
                         // DEDUCT BALANCE BUTTON
@@ -2945,11 +2951,11 @@ fun DepositLimitsControlTab(
                             colors = ButtonDefaults.buttonColors(containerColor = NeonRed),
                             shape = RoundedCornerShape(8.dp),
                             contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
-                            modifier = Modifier.weight(1f).height(40.dp)
+                            modifier = Modifier.weight(1f).height(42.dp)
                         ) {
-                            Icon(Icons.Default.Remove, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+                            Icon(Icons.Default.Remove, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
                             Spacer(modifier = Modifier.width(2.dp))
-                            Text("DEDUCT (-)", color = Color.White, fontWeight = FontWeight.Black, fontSize = 11.sp)
+                            Text("DEDUCT (-)", color = Color.White, fontWeight = FontWeight.Black, fontSize = 11.sp, maxLines = 1, softWrap = false)
                         }
 
                         // DEDUCT PROFIT / WITHDRAWABLE BUTTON
@@ -2963,71 +2969,59 @@ fun DepositLimitsControlTab(
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF9100)),
                             shape = RoundedCornerShape(8.dp),
-                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
-                            modifier = Modifier.weight(1.2f).height(40.dp)
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+                            modifier = Modifier.weight(1.1f).height(42.dp)
                         ) {
-                            Text("PROFIT CUT (-)", color = DarkBackground, fontWeight = FontWeight.Black, fontSize = 10.sp)
+                            Text("PROFIT CUT", color = DarkBackground, fontWeight = FontWeight.Black, fontSize = 10.sp, maxLines = 1, softWrap = false)
                         }
                     }
 
                     Spacer(modifier = Modifier.height(8.dp))
 
-                    // Quick 1-Tap Chips
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            listOf(100.0, 500.0).forEach { amt ->
-                                Surface(
-                                    color = NeonGreen.copy(alpha = 0.15f),
-                                    shape = RoundedCornerShape(6.dp),
-                                    modifier = Modifier
-                                        .clickable {
-                                            repository.adminAdjustBalance(user.mobileNumber, amt, true, "DEPOSIT", "Admin Quick +₹${amt.toInt()}")
-                                            Toast.makeText(context, "+₹${amt.toInt()} added to ${user.name}", Toast.LENGTH_SHORT).show()
-                                        }
-                                        .padding(1.dp)
-                                ) {
-                                    Text("+₹${amt.toInt()} Dep", color = NeonGreen, fontWeight = FontWeight.Bold, fontSize = 10.sp, modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp))
+                    // Quick 1-Tap Chips (FlowRow prevents horizontal squishing/clipping)
+                    @OptIn(ExperimentalLayoutApi::class)
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(100.0, 500.0).forEach { amt ->
+                            Surface(
+                                color = NeonGreen.copy(alpha = 0.15f),
+                                shape = RoundedCornerShape(6.dp),
+                                modifier = Modifier.clickable {
+                                    repository.adminAdjustBalance(user.mobileNumber, amt, true, "DEPOSIT", "Admin Quick +₹${amt.toInt()}")
+                                    Toast.makeText(context, "+₹${amt.toInt()} added to ${user.name}", Toast.LENGTH_SHORT).show()
                                 }
-                            }
-
-                            listOf(100.0, 500.0).forEach { amt ->
-                                Surface(
-                                    color = NeonRed.copy(alpha = 0.15f),
-                                    shape = RoundedCornerShape(6.dp),
-                                    modifier = Modifier
-                                        .clickable {
-                                            repository.adminAdjustBalance(user.mobileNumber, amt, false, "DEPOSIT", "Admin Quick -₹${amt.toInt()}")
-                                            Toast.makeText(context, "-₹${amt.toInt()} deducted from ${user.name}", Toast.LENGTH_SHORT).show()
-                                        }
-                                        .padding(1.dp)
-                                ) {
-                                    Text("-₹${amt.toInt()} Dep", color = NeonRed, fontWeight = FontWeight.Bold, fontSize = 10.sp, modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp))
-                                }
+                            ) {
+                                Text("+₹${amt.toInt()} Dep", color = NeonGreen, fontWeight = FontWeight.Bold, fontSize = 10.sp, maxLines = 1, softWrap = false, modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp))
                             }
                         }
 
-                        // Profit Deduction Quick Chips
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            listOf(50.0, 100.0, 500.0).forEach { amt ->
-                                Surface(
-                                    color = Color(0xFFFF9100).copy(alpha = 0.2f),
-                                    shape = RoundedCornerShape(6.dp),
-                                    border = BorderStroke(1.dp, Color(0xFFFF9100).copy(alpha = 0.4f)),
-                                    modifier = Modifier
-                                        .clickable {
-                                            repository.adminAdjustBalance(user.mobileNumber, amt, false, "WINNINGS", "Admin Quick -₹${amt.toInt()} Withdrawable Profit")
-                                            Toast.makeText(context, "-₹${amt.toInt()} प्रॉफिट बैलेंस कट गया (${user.name})", Toast.LENGTH_SHORT).show()
-                                        }
-                                        .padding(1.dp)
-                                ) {
-                                    Text("-₹${amt.toInt()} Profit ✂️", color = Color(0xFFFF9100), fontWeight = FontWeight.Black, fontSize = 10.sp, modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp))
+                        listOf(100.0, 500.0).forEach { amt ->
+                            Surface(
+                                color = NeonRed.copy(alpha = 0.15f),
+                                shape = RoundedCornerShape(6.dp),
+                                modifier = Modifier.clickable {
+                                    repository.adminAdjustBalance(user.mobileNumber, amt, false, "DEPOSIT", "Admin Quick -₹${amt.toInt()}")
+                                    Toast.makeText(context, "-₹${amt.toInt()} deducted from ${user.name}", Toast.LENGTH_SHORT).show()
                                 }
+                            ) {
+                                Text("-₹${amt.toInt()} Dep", color = NeonRed, fontWeight = FontWeight.Bold, fontSize = 10.sp, maxLines = 1, softWrap = false, modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp))
+                            }
+                        }
+
+                        listOf(50.0, 100.0, 500.0).forEach { amt ->
+                            Surface(
+                                color = Color(0xFFFF9100).copy(alpha = 0.2f),
+                                shape = RoundedCornerShape(6.dp),
+                                border = BorderStroke(1.dp, Color(0xFFFF9100).copy(alpha = 0.4f)),
+                                modifier = Modifier.clickable {
+                                    repository.adminAdjustBalance(user.mobileNumber, amt, false, "WINNINGS", "Admin Quick -₹${amt.toInt()} Withdrawable Profit")
+                                    Toast.makeText(context, "-₹${amt.toInt()} प्रॉफिट बैलेंस कट गया (${user.name})", Toast.LENGTH_SHORT).show()
+                                }
+                            ) {
+                                Text("-₹${amt.toInt()} Profit ✂️", color = Color(0xFFFF9100), fontWeight = FontWeight.Black, fontSize = 10.sp, maxLines = 1, softWrap = false, modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp))
                             }
                         }
                     }
@@ -6200,7 +6194,9 @@ fun ApprovalsTab(
 @Composable
 fun UsersControlTab(
     repository: GameRepository,
-    users: List<User>
+    users: List<User>,
+    isCloudConnected: Boolean = false,
+    cloudSyncError: String? = null
 ) {
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
@@ -6212,11 +6208,12 @@ fun UsersControlTab(
     var adjustWalletType by remember { mutableStateOf("DEPOSIT") }
     var showAdjustDialog by remember { mutableStateOf(false) }
 
+    val dummyMobiles = remember { setOf("9876543210", "9823001122", "9711883344") }
     val filteredUsers = remember(users, searchQuery) {
-        val dummyMobiles = setOf("9876543210", "9823001122", "9711883344")
         val matching = if (searchQuery.isBlank()) users
         else users.filter {
             it.name.contains(searchQuery, ignoreCase = true) ||
+                it.kycFullName.contains(searchQuery, ignoreCase = true) ||
                 it.mobileNumber.contains(searchQuery) ||
                 it.id.contains(searchQuery, ignoreCase = true)
         }
@@ -6227,6 +6224,7 @@ fun UsersControlTab(
                 .thenBy { it.name.lowercase() }
         )
     }
+    val realUserCount = remember(users) { users.count { it.mobileNumber !in dummyMobiles } }
 
     LazyColumn(
         modifier = Modifier
@@ -6234,7 +6232,7 @@ fun UsersControlTab(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Top Header Card with Search & Quick Explanation
+        // Top Header Card with Search & Cloud User Status
         item {
             Card(
                 colors = CardDefaults.cardColors(containerColor = Color(0xFF1B2433)),
@@ -6258,11 +6256,17 @@ fun UsersControlTab(
                                 )
                             )
                             Text(
-                                text = "किसी भी यूजर के खाते में सीधे मनचाहा पैसा जोड़ें (+) या काटें (-)",
-                                color = TextSecondary,
+                                text = when {
+                                    cloudSyncError != null -> "⚠️ $cloudSyncError"
+                                    !isCloudConnected -> "⏳ Firestore se live players load ho rahe hain..."
+                                    realUserCount == 0 -> "✅ Cloud Live • Naye player signup/login hote hi sabhi naam yahan dikhenge"
+                                    else -> "✅ Cloud Live • $realUserCount Registered Players synced"
+                                },
+                                color = if (cloudSyncError != null) NeonRed else TextSecondary,
                                 fontSize = 11.sp
                             )
                         }
+                        Spacer(modifier = Modifier.width(8.dp))
                         OutlinedButton(
                             enabled = !isRefreshingUsers,
                             onClick = {
@@ -6273,9 +6277,9 @@ fun UsersControlTab(
                                 }
                             },
                             border = BorderStroke(1.dp, NeonGreen.copy(alpha = 0.7f)),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                             shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier.height(34.dp)
+                            modifier = Modifier.height(36.dp)
                         ) {
                             Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = NeonGreen, modifier = Modifier.size(14.dp))
                             Spacer(modifier = Modifier.width(4.dp))
@@ -6283,7 +6287,9 @@ fun UsersControlTab(
                                 text = if (isRefreshingUsers) "SYNCING..." else "REFRESH LIVE",
                                 color = NeonGreen,
                                 fontSize = 10.sp,
-                                fontWeight = FontWeight.Black
+                                fontWeight = FontWeight.Black,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }
@@ -6326,21 +6332,36 @@ fun UsersControlTab(
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalAlignment = Alignment.Top
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(user.name, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                Text(
+                                    text = user.name.ifBlank { "Player ${user.mobileNumber.takeLast(4)}" },
+                                    color = TextPrimary,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 15.sp,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Surface(color = DarkCardSurface, shape = RoundedCornerShape(4.dp)) {
-                                    Text(user.id, color = GoldLight, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp))
+                                    Text(
+                                        text = user.id,
+                                        color = GoldLight,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                    )
                                 }
                             }
                             Text("+91 ${user.mobileNumber}", color = TextSecondary, fontSize = 12.sp)
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
+                            @OptIn(ExperimentalLayoutApi::class)
+                            FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                modifier = Modifier.padding(top = 4.dp)
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.padding(top = 6.dp)
                             ) {
                                 Surface(
                                     color = GoldPrimary.copy(alpha = 0.16f),
@@ -6351,6 +6372,8 @@ fun UsersControlTab(
                                         color = GoldLight,
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        softWrap = false,
                                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                     )
                                 }
@@ -6364,6 +6387,8 @@ fun UsersControlTab(
                                             color = NeonGreen,
                                             fontSize = 10.sp,
                                             fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            softWrap = false,
                                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                         )
                                     }
@@ -6378,15 +6403,19 @@ fun UsersControlTab(
                                         color = userKycColor,
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        softWrap = false,
                                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                     )
                                 }
                             }
                         }
 
+                        Spacer(modifier = Modifier.width(8.dp))
+
                         Column(horizontalAlignment = Alignment.End) {
-                            Text("Total: ₹${String.format("%.2f", user.wallet.totalBalance)}", color = TextGold, fontWeight = FontWeight.Black, fontSize = 15.sp)
-                            Text("Dep: ₹${user.wallet.depositBalance.toInt()} | Profit: ₹${user.wallet.winningsBalance.toInt()}", color = NeonGreen, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Text("Total: ₹${String.format("%.2f", user.wallet.totalBalance)}", color = TextGold, fontWeight = FontWeight.Black, fontSize = 15.sp, maxLines = 1, softWrap = false)
+                            Text("Dep: ₹${user.wallet.depositBalance.toInt()} | Profit: ₹${user.wallet.winningsBalance.toInt()}", color = NeonGreen, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                             if (user.isFrozen) {
                                 Surface(color = NeonRed.copy(alpha = 0.2f), shape = RoundedCornerShape(4.dp)) {
                                     Text("SUSPENDED", color = NeonRed, fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp))
@@ -6533,146 +6562,141 @@ fun UsersControlTab(
 
                     Spacer(modifier = Modifier.height(10.dp))
 
-                    // PRIMARY ACTION BUTTONS: ADD (+), DEDUCT (-), DEDUCT WINNINGS (-), FREEZE
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        // ADD BALANCE BUTTON
-                        Button(
-                            onClick = {
-                                adjustTargetUser = user
-                                adjustIsAdd = true
-                                adjustAmountText = "500"
-                                adjustWalletType = "DEPOSIT"
-                                showAdjustDialog = true
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = NeonGreen),
-                            shape = RoundedCornerShape(8.dp),
-                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
-                            modifier = Modifier.weight(1f).height(40.dp)
+                    // PRIMARY ACTION BUTTONS (2x2 clean grid prevents label wrapping/clipping)
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(Icons.Default.Add, contentDescription = null, tint = DarkBackground, modifier = Modifier.size(15.dp))
-                            Spacer(modifier = Modifier.width(2.dp))
-                            Text("पैसा जोड़ें (+)", color = DarkBackground, fontWeight = FontWeight.Black, fontSize = 11.sp)
-                        }
-
-                        // DEDUCT BALANCE BUTTON
-                        Button(
-                            onClick = {
-                                adjustTargetUser = user
-                                adjustIsAdd = false
-                                adjustAmountText = "500"
-                                adjustWalletType = "DEPOSIT"
-                                showAdjustDialog = true
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = NeonRed),
-                            shape = RoundedCornerShape(8.dp),
-                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
-                            modifier = Modifier.weight(1f).height(40.dp)
-                        ) {
-                            Icon(Icons.Default.Remove, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
-                            Spacer(modifier = Modifier.width(2.dp))
-                            Text("पैसा काटें (-)", color = Color.White, fontWeight = FontWeight.Black, fontSize = 11.sp)
-                        }
-
-                        // DEDUCT PROFIT / WITHDRAWABLE BUTTON
-                        Button(
-                            onClick = {
-                                adjustTargetUser = user
-                                adjustIsAdd = false
-                                adjustAmountText = "100"
-                                adjustWalletType = "WINNINGS"
-                                showAdjustDialog = true
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF9100)),
-                            shape = RoundedCornerShape(8.dp),
-                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
-                            modifier = Modifier.weight(0.9f).height(40.dp)
-                        ) {
-                            Text("Profit काटें", color = DarkBackground, fontWeight = FontWeight.Black, fontSize = 10.sp)
-                        }
-
-                        // FREEZE / UNFREEZE BUTTON
-                        if (user.isFrozen) {
-                            OutlinedButton(
-                                onClick = { repository.unfreezeUserAccount(user.mobileNumber) },
+                            // ADD BALANCE BUTTON
+                            Button(
+                                onClick = {
+                                    adjustTargetUser = user
+                                    adjustIsAdd = true
+                                    adjustAmountText = "500"
+                                    adjustWalletType = "DEPOSIT"
+                                    showAdjustDialog = true
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = NeonGreen),
                                 shape = RoundedCornerShape(8.dp),
-                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
-                                modifier = Modifier.weight(0.8f).height(40.dp)
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                                modifier = Modifier.weight(1f).heightIn(min = 42.dp)
                             ) {
-                                Text("Unfreeze", color = NeonGreen, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                Icon(Icons.Default.Add, contentDescription = null, tint = DarkBackground, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("पैसा जोड़ें (+)", color = DarkBackground, fontWeight = FontWeight.Black, fontSize = 12.sp, maxLines = 1, softWrap = false)
                             }
-                        } else {
-                            OutlinedButton(
-                                onClick = { repository.freezeUserAccount(user.mobileNumber, "Violation of platform rules") },
+
+                            // DEDUCT BALANCE BUTTON
+                            Button(
+                                onClick = {
+                                    adjustTargetUser = user
+                                    adjustIsAdd = false
+                                    adjustAmountText = "500"
+                                    adjustWalletType = "DEPOSIT"
+                                    showAdjustDialog = true
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = NeonRed),
                                 shape = RoundedCornerShape(8.dp),
-                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
-                                modifier = Modifier.weight(0.8f).height(40.dp)
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                                modifier = Modifier.weight(1f).heightIn(min = 42.dp)
                             ) {
-                                Text("Freeze", color = NeonRed, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                Icon(Icons.Default.Remove, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("पैसा काटें (-)", color = Color.White, fontWeight = FontWeight.Black, fontSize = 12.sp, maxLines = 1, softWrap = false)
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            // DEDUCT PROFIT / WITHDRAWABLE BUTTON
+                            Button(
+                                onClick = {
+                                    adjustTargetUser = user
+                                    adjustIsAdd = false
+                                    adjustAmountText = "100"
+                                    adjustWalletType = "WINNINGS"
+                                    showAdjustDialog = true
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF9100)),
+                                shape = RoundedCornerShape(8.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                                modifier = Modifier.weight(1f).heightIn(min = 42.dp)
+                            ) {
+                                Text("Profit काटें", color = DarkBackground, fontWeight = FontWeight.Black, fontSize = 12.sp, maxLines = 1, softWrap = false)
+                            }
+
+                            // FREEZE / UNFREEZE BUTTON
+                            if (user.isFrozen) {
+                                OutlinedButton(
+                                    onClick = { repository.unfreezeUserAccount(user.mobileNumber) },
+                                    shape = RoundedCornerShape(8.dp),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                                    modifier = Modifier.weight(1f).heightIn(min = 42.dp)
+                                ) {
+                                    Text("Unfreeze", color = NeonGreen, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                                }
+                            } else {
+                                OutlinedButton(
+                                    onClick = { repository.freezeUserAccount(user.mobileNumber, "Violation of platform rules") },
+                                    shape = RoundedCornerShape(8.dp),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                                    modifier = Modifier.weight(1f).heightIn(min = 42.dp)
+                                ) {
+                                    Text("Freeze", color = NeonRed, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                                }
                             }
                         }
                     }
 
                     Spacer(modifier = Modifier.height(8.dp))
 
-                    // Quick 1-Tap Chips
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            listOf(100.0, 500.0, 1000.0).forEach { amt ->
-                                Surface(
-                                    color = NeonGreen.copy(alpha = 0.15f),
-                                    shape = RoundedCornerShape(6.dp),
-                                    modifier = Modifier
-                                        .clickable {
-                                            repository.adminAdjustBalance(user.mobileNumber, amt, true, "DEPOSIT", "Admin Quick +₹${amt.toInt()}")
-                                            Toast.makeText(context, "+₹${amt.toInt()} added to ${user.name}", Toast.LENGTH_SHORT).show()
-                                        }
-                                        .padding(1.dp)
-                                ) {
-                                    Text("+₹${amt.toInt()} Dep", color = NeonGreen, fontWeight = FontWeight.Bold, fontSize = 10.sp, modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp))
+                    // Quick 1-Tap Chips (FlowRow prevents right-edge clipping)
+                    @OptIn(ExperimentalLayoutApi::class)
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(100.0, 500.0, 1000.0).forEach { amt ->
+                            Surface(
+                                color = NeonGreen.copy(alpha = 0.15f),
+                                shape = RoundedCornerShape(6.dp),
+                                modifier = Modifier.clickable {
+                                    repository.adminAdjustBalance(user.mobileNumber, amt, true, "DEPOSIT", "Admin Quick +₹${amt.toInt()}")
+                                    Toast.makeText(context, "+₹${amt.toInt()} added to ${user.name}", Toast.LENGTH_SHORT).show()
                                 }
-                            }
-
-                            listOf(100.0, 500.0).forEach { amt ->
-                                Surface(
-                                    color = NeonRed.copy(alpha = 0.15f),
-                                    shape = RoundedCornerShape(6.dp),
-                                    modifier = Modifier
-                                        .clickable {
-                                            repository.adminAdjustBalance(user.mobileNumber, amt, false, "DEPOSIT", "Admin Quick -₹${amt.toInt()}")
-                                            Toast.makeText(context, "-₹${amt.toInt()} deducted from ${user.name}", Toast.LENGTH_SHORT).show()
-                                        }
-                                        .padding(1.dp)
-                                ) {
-                                    Text("-₹${amt.toInt()} Dep", color = NeonRed, fontWeight = FontWeight.Bold, fontSize = 10.sp, modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp))
-                                }
+                            ) {
+                                Text("+₹${amt.toInt()} Dep", color = NeonGreen, fontWeight = FontWeight.Bold, fontSize = 10.sp, maxLines = 1, softWrap = false, modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp))
                             }
                         }
 
-                        // Profit Deduction Quick Chips
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            listOf(50.0, 100.0, 500.0).forEach { amt ->
-                                Surface(
-                                    color = Color(0xFFFF9100).copy(alpha = 0.2f),
-                                    shape = RoundedCornerShape(6.dp),
-                                    border = BorderStroke(1.dp, Color(0xFFFF9100).copy(alpha = 0.4f)),
-                                    modifier = Modifier
-                                        .clickable {
-                                            repository.adminAdjustBalance(user.mobileNumber, amt, false, "WINNINGS", "Admin Quick -₹${amt.toInt()} Withdrawable Profit")
-                                            Toast.makeText(context, "-₹${amt.toInt()} प्रॉफिट बैलेंस कट गया (${user.name})", Toast.LENGTH_SHORT).show()
-                                        }
-                                        .padding(1.dp)
-                                ) {
-                                    Text("-₹${amt.toInt()} Profit ✂️", color = Color(0xFFFF9100), fontWeight = FontWeight.Black, fontSize = 10.sp, modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp))
+                        listOf(100.0, 500.0).forEach { amt ->
+                            Surface(
+                                color = NeonRed.copy(alpha = 0.15f),
+                                shape = RoundedCornerShape(6.dp),
+                                modifier = Modifier.clickable {
+                                    repository.adminAdjustBalance(user.mobileNumber, amt, false, "DEPOSIT", "Admin Quick -₹${amt.toInt()}")
+                                    Toast.makeText(context, "-₹${amt.toInt()} deducted from ${user.name}", Toast.LENGTH_SHORT).show()
                                 }
+                            ) {
+                                Text("-₹${amt.toInt()} Dep", color = NeonRed, fontWeight = FontWeight.Bold, fontSize = 10.sp, maxLines = 1, softWrap = false, modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp))
+                            }
+                        }
+
+                        listOf(50.0, 100.0, 500.0).forEach { amt ->
+                            Surface(
+                                color = Color(0xFFFF9100).copy(alpha = 0.2f),
+                                shape = RoundedCornerShape(6.dp),
+                                border = BorderStroke(1.dp, Color(0xFFFF9100).copy(alpha = 0.4f)),
+                                modifier = Modifier.clickable {
+                                    repository.adminAdjustBalance(user.mobileNumber, amt, false, "WINNINGS", "Admin Quick -₹${amt.toInt()} Withdrawable Profit")
+                                    Toast.makeText(context, "-₹${amt.toInt()} प्रॉफिट बैलेंस कट गया (${user.name})", Toast.LENGTH_SHORT).show()
+                                }
+                            ) {
+                                Text("-₹${amt.toInt()} Profit ✂️", color = Color(0xFFFF9100), fontWeight = FontWeight.Black, fontSize = 10.sp, maxLines = 1, softWrap = false, modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp))
                             }
                         }
                     }

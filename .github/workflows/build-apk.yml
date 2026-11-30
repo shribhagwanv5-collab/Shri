@@ -19,7 +19,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Set up JDK 21 (Temurin)
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '21'
@@ -77,11 +77,25 @@ jobs:
           cp app/build/outputs/apk/release/app-release.apk release-out/51CLUB-Admin-v3.6-release.apk
           rm -f "$KEYSTORE_PATH"
 
-      - name: Upload Build Artifacts
+      - name: Upload 51CLUB Game APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: 51CLUB-v3.6-release
-          path: release-out/*
+          name: 51CLUB-Game-APK-v3.6
+          path: release-out/51CLUB-v3.6-release.apk
+          retention-days: 30
+
+      - name: Upload 51CLUB Admin APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: 51CLUB-Admin-APK-v3.6
+          path: release-out/51CLUB-Admin-v3.6-release.apk
+          retention-days: 30
+
+      - name: Upload 51CLUB AAB Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: 51CLUB-Game-AAB-v3.6
+          path: release-out/51CLUB-v3.6-release.aab
           retention-days: 30
 
       - name: Publish Direct Download Release

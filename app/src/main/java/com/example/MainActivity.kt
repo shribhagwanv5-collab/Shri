@@ -35,7 +35,9 @@ import com.example.ui.components.LocalOpenAllGameHistory
 import com.example.ui.components.TopHeaderBar
 import com.example.ui.screens.*
 import com.example.ui.theme.*
+import com.example.util.AppLocalizer
 import com.example.util.BiometricAuthHelper
+import com.example.util.LocalAppStrings
 import com.example.util.LuxuryImageLoader
 import com.example.util.configureAppCheck
 
@@ -51,9 +53,13 @@ class MainActivity : FragmentActivity() {
 
         setContent {
             val darkThemeKey by repository.darkThemeKey.collectAsState()
+            val appLanguage by repository.appLanguage.collectAsState()
             val themeStyle = DarkThemeStyle.fromKey(darkThemeKey)
-            MyApplicationTheme(darkTheme = true, themeStyle = themeStyle) {
-                MainAppRoot(repository = repository)
+            val appStrings = remember(appLanguage) { AppLocalizer.forCode(appLanguage) }
+            CompositionLocalProvider(LocalAppStrings provides appStrings) {
+                MyApplicationTheme(darkTheme = true, themeStyle = themeStyle) {
+                    MainAppRoot(repository = repository)
+                }
             }
         }
     }
@@ -64,6 +70,7 @@ fun MainAppRoot(repository: GameRepository) {
     val currentUser by repository.currentUser.collectAsState()
     val adminConfig by repository.adminConfig.collectAsState()
     val biometricAppLockEnabled by repository.biometricAppLockEnabled.collectAsState()
+    val strings = LocalAppStrings.current
     val lockContext = LocalContext.current
 
     var currentScreen by remember { mutableStateOf(AppScreen.HOME) }
@@ -140,8 +147,8 @@ fun MainAppRoot(repository: GameRepository) {
                     containerColor = GoldPrimary,
                     contentColor = DarkBackground,
                     shape = RoundedCornerShape(24.dp),
-                    icon = { Icon(Icons.Default.SupportAgent, contentDescription = "24x7 AI Support") },
-                    text = { Text("24x7 AI Help 💬", fontWeight = FontWeight.Black, fontSize = 12.sp) },
+                    icon = { Icon(Icons.Default.SupportAgent, contentDescription = strings.help24x7) },
+                    text = { Text(strings.help24x7, fontWeight = FontWeight.Black, fontSize = 12.sp) },
                     modifier = Modifier.testTag("floating_ai_support_button")
                 )
             }
@@ -855,6 +862,7 @@ fun GamerBottomBar(
     currentScreen: AppScreen,
     onSelect: (AppScreen) -> Unit
 ) {
+    val strings = LocalAppStrings.current
     Column(modifier = Modifier.fillMaxWidth()) {
         Box(
             modifier = Modifier
@@ -870,8 +878,8 @@ fun GamerBottomBar(
             NavigationBarItem(
                 selected = currentScreen == AppScreen.HOME,
                 onClick = { onSelect(AppScreen.HOME) },
-                icon = { Icon(Icons.Default.Home, contentDescription = "Home") },
-                label = { Text("Lobby", fontSize = 10.sp, fontWeight = FontWeight.Bold) },
+                icon = { Icon(Icons.Default.Home, contentDescription = strings.navLobby) },
+                label = { Text(strings.navLobby, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1) },
                 colors = NavigationBarItemDefaults.colors(
                     selectedIconColor = DarkBackground,
                     selectedTextColor = GoldCream,
@@ -885,8 +893,8 @@ fun GamerBottomBar(
             NavigationBarItem(
                 selected = currentScreen == AppScreen.AVIATOR,
                 onClick = { onSelect(AppScreen.AVIATOR) },
-                icon = { Icon(Icons.Default.FlightTakeoff, contentDescription = "Aviator") },
-                label = { Text("Aviator", fontSize = 10.sp, fontWeight = FontWeight.Bold) },
+                icon = { Icon(Icons.Default.FlightTakeoff, contentDescription = strings.navAviator) },
+                label = { Text(strings.navAviator, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1) },
                 colors = NavigationBarItemDefaults.colors(
                     selectedIconColor = DarkBackground,
                     selectedTextColor = GoldCream,
@@ -900,8 +908,8 @@ fun GamerBottomBar(
             NavigationBarItem(
                 selected = currentScreen == AppScreen.COLOR_PARITY,
                 onClick = { onSelect(AppScreen.COLOR_PARITY) },
-                icon = { Icon(Icons.Default.ColorLens, contentDescription = "Parity") },
-                label = { Text("Parity", fontSize = 10.sp, fontWeight = FontWeight.Bold) },
+                icon = { Icon(Icons.Default.ColorLens, contentDescription = strings.navParity) },
+                label = { Text(strings.navParity, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1) },
                 colors = NavigationBarItemDefaults.colors(
                     selectedIconColor = DarkBackground,
                     selectedTextColor = GoldCream,
@@ -915,8 +923,8 @@ fun GamerBottomBar(
             NavigationBarItem(
                 selected = currentScreen == AppScreen.WALLET_DEPOSIT || currentScreen == AppScreen.WALLET_WITHDRAW || currentScreen == AppScreen.WALLET_HISTORY,
                 onClick = { onSelect(AppScreen.WALLET_DEPOSIT) },
-                icon = { Icon(Icons.Default.AccountBalanceWallet, contentDescription = "Wallet") },
-                label = { Text("Wallet", fontSize = 10.sp, fontWeight = FontWeight.Bold) },
+                icon = { Icon(Icons.Default.AccountBalanceWallet, contentDescription = strings.navWallet) },
+                label = { Text(strings.navWallet, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1) },
                 colors = NavigationBarItemDefaults.colors(
                     selectedIconColor = DarkBackground,
                     selectedTextColor = GoldCream,
@@ -930,8 +938,8 @@ fun GamerBottomBar(
             NavigationBarItem(
                 selected = currentScreen in setOf(AppScreen.USER_STATS, AppScreen.CHANGE_AVATAR, AppScreen.TOP_UP_COUPONS, AppScreen.SETTINGS, AppScreen.LANGUAGE, AppScreen.VIP_LEVEL),
                 onClick = { onSelect(AppScreen.USER_STATS) },
-                icon = { Icon(Icons.Default.Person, contentDescription = "Profile") },
-                label = { Text("Account", fontSize = 10.sp, fontWeight = FontWeight.Bold) },
+                icon = { Icon(Icons.Default.Person, contentDescription = strings.navAccount) },
+                label = { Text(strings.navAccount, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1) },
                 colors = NavigationBarItemDefaults.colors(
                     selectedIconColor = DarkBackground,
                     selectedTextColor = GoldCream,

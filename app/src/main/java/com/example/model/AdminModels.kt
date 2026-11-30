@@ -470,17 +470,17 @@ data class AdminConfig(
     // Secure Backend OTP & Gmail Proxy URL (Zero secrets stored in APK or Firestore)
     val otpBackendProxyUrl: String = "",
 
-    // Gmail Deposit & Withdrawal Alert Settings
+    // Gmail Deposit & Withdrawal Alert & OTP Settings
     val isGmailAlertEnabled: Boolean = true,
-    val isGmailOtpEnabled: Boolean = false,
+    val isGmailOtpEnabled: Boolean = true,
     val requireGmailOtpOnLogin: Boolean = false,
     val adminAlertGmail: String = "techboy8416@gmail.com",
     val sendGmailToPlayer: Boolean = true,
     val sendGmailToAdmin: Boolean = true,
     val gmailWebhookUrl: String = "",
 
-    // WhatsApp OTP Settings (Disabled - Restored standard password auth)
-    val isWhatsAppOtpEnabled: Boolean = false,
+    // WhatsApp & SMS OTP Settings (Password + OTP dual login/reset enabled)
+    val isWhatsAppOtpEnabled: Boolean = true,
     val requireWhatsAppOtpOnLogin: Boolean = false,
     val requireWhatsAppOtpOnSignup: Boolean = false,
     val adminWhatsAppNumber: String = "",

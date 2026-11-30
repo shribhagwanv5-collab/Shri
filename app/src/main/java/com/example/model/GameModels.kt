@@ -120,5 +120,6 @@ data class TransactionRecord(
     val upiId: String = "",
     val receiptImageBase64: String = "",
     val gstCharge: Double = 0.0,
-    val netPayout: Double = 0.0
+    val netPayout: Double = 0.0,
+    val agentRemark: String = ""
 )

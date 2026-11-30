@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import android.util.Log
 import com.example.R
 import com.example.model.*
+import com.example.util.AppLanguage
 import com.example.util.CasinoSoundEffects
 import com.example.util.GmailAlertSender
 import com.example.util.ProvablyFairEngine
@@ -143,7 +144,7 @@ class GameRepository private constructor(private val context: Context) {
     }
 
     fun setAppLanguage(languageCode: String) {
-        val normalized = if (languageCode == "hi") "hi" else "en"
+        val normalized = AppLanguage.fromCode(languageCode).code
         _appLanguage.value = normalized
         prefs.edit().putString("app_language", normalized).apply()
     }
@@ -168,7 +169,7 @@ class GameRepository private constructor(private val context: Context) {
     private val _darkThemeKey = MutableStateFlow("LUXURY_DARK")
     val darkThemeKey: StateFlow<String> = _darkThemeKey.asStateFlow()
 
-    // App Language preference ("en" = English, "hi" = हिंदी)
+    // App Language preference ("en", "hi", "mr", "gu", "ta", "kn", "te")
     private val _appLanguage = MutableStateFlow("en")
     val appLanguage: StateFlow<String> = _appLanguage.asStateFlow()
 
@@ -871,7 +872,7 @@ class GameRepository private constructor(private val context: Context) {
             prefs.edit().putString("unique_device_id", "DEV_${System.currentTimeMillis()}_${(1000..9999).random()}").apply()
         }
         _darkThemeKey.value = prefs.getString("app_dark_theme_key", "LUXURY_DARK") ?: "LUXURY_DARK"
-        _appLanguage.value = prefs.getString("app_language", "en") ?: "en"
+        _appLanguage.value = AppLanguage.fromCode(prefs.getString("app_language", "en")).code
         val soundOn = prefs.getBoolean("app_sound_effects_enabled", true)
         _soundEffectsEnabled.value = soundOn
         CasinoSoundEffects.isSoundEnabled = soundOn
@@ -928,8 +929,8 @@ class GameRepository private constructor(private val context: Context) {
         )
         val otpProxyUrl = prefs.getString("otp_backend_proxy_url", "") ?: ""
         val gmailEnabled = prefs.getBoolean("gmail_alert_enabled", true)
-        val gmailOtpEnabled = false
-        val gmailOtpReqLogin = false
+        val gmailOtpEnabled = prefs.getBoolean("gmail_otp_enabled", true)
+        val gmailOtpReqLogin = prefs.getBoolean("gmail_otp_req_login", false)
         val rawAdminGmail = prefs.getString("admin_alert_gmail", "techboy8416@gmail.com") ?: "techboy8416@gmail.com"
         val adminGmail = if (!prefs.getBoolean("migrated_admin_gmail_techboy8416", false) &&
             (rawAdminGmail.isBlank() || rawAdminGmail.equals("shribhagwanv5@gmail.com", ignoreCase = true))
@@ -948,9 +949,9 @@ class GameRepository private constructor(private val context: Context) {
         val sendToPlayer = prefs.getBoolean("gmail_send_player", true)
         val sendToAdmin = prefs.getBoolean("gmail_send_admin", true)
         val gmailWebhook = prefs.getString("gmail_webhook_url", "") ?: ""
-        val waEnabled = false
-        val waReqLogin = false
-        val waReqSignup = false
+        val waEnabled = prefs.getBoolean("wa_otp_enabled", true)
+        val waReqLogin = prefs.getBoolean("wa_otp_req_login", false)
+        val waReqSignup = prefs.getBoolean("wa_otp_req_signup", false)
         val waAdminNum = prefs.getString("wa_admin_number", "") ?: ""
 
         val savedPromoCodes = deserializePromoCodes(prefs.getString("admin_promo_codes_json", null))
@@ -1711,6 +1712,7 @@ class GameRepository private constructor(private val context: Context) {
                 val receiptImg = doc.getString("receiptImageBase64") ?: ""
                 val gstChargeVal = (doc.get("gstCharge") as? Number)?.toDouble() ?: 0.0
                 val netPayoutVal = (doc.get("netPayout") as? Number)?.toDouble() ?: 0.0
+                val agentRemarkVal = doc.getString("agentRemark") ?: ""
 
                 TransactionRecord(
                     id = id,
@@ -1729,7 +1731,8 @@ class GameRepository private constructor(private val context: Context) {
                     upiId = upiId,
                     receiptImageBase64 = receiptImg,
                     gstCharge = gstChargeVal,
-                    netPayout = netPayoutVal
+                    netPayout = netPayoutVal,
+                    agentRemark = agentRemarkVal
                 )
             }
             if (cloudTxns.isNotEmpty()) {
@@ -2689,6 +2692,160 @@ class GameRepository private constructor(private val context: Context) {
             // Auto register if user does not exist yet
             return loginWithMobile(cleanMobile, "Player ${cleanMobile.takeLast(4)}")
         }
+    }
+
+    data class ForgotPasswordAccountInfo(
+        val mobileNumber: String,
+        val name: String,
+        val gameId: String,
+        val email: String,
+        val isFrozen: Boolean = false,
+        val freezeReason: String = ""
+    )
+
+    fun lookupAccountForPasswordReset(
+        mobile: String,
+        onResult: (Result<ForgotPasswordAccountInfo>) -> Unit
+    ) {
+        val cleanMobile = mobile.filter { it.isDigit() }.takeLast(10)
+        if (cleanMobile.length != 10) {
+            onResult(Result.failure(Exception("Please enter a valid 10-digit mobile number")))
+            return
+        }
+
+        val local = loadUserFromPrefs(cleanMobile) ?: _allUsers.value.find { it.mobileNumber == cleanMobile }
+        if (local != null) {
+            if (local.isFrozen) {
+                onResult(Result.failure(Exception("Account is suspended: ${local.freezeReason}")))
+                return
+            }
+            onResult(
+                Result.success(
+                    ForgotPasswordAccountInfo(
+                        mobileNumber = local.mobileNumber,
+                        name = local.name,
+                        gameId = local.id,
+                        email = local.email,
+                        isFrozen = local.isFrozen,
+                        freezeReason = local.freezeReason
+                    )
+                )
+            )
+            return
+        }
+
+        val fs = firestore
+        if (fs == null) {
+            onResult(Result.failure(Exception("No registered account found for +91 $cleanMobile. Please Sign Up first.")))
+            return
+        }
+
+        fs.collection("users").document(cleanMobile).get()
+            .addOnSuccessListener { doc ->
+                val parsed = if (doc.exists()) parseFirestoreUserDoc(doc) else null
+                if (parsed == null) {
+                    onResult(Result.failure(Exception("No registered account found for +91 $cleanMobile. Please Sign Up first.")))
+                } else {
+                    updateUserInList(parsed)
+                    saveUserLocal(parsed)
+                    if (parsed.isFrozen) {
+                        onResult(Result.failure(Exception("Account is suspended: ${parsed.freezeReason}")))
+                    } else {
+                        onResult(
+                            Result.success(
+                                ForgotPasswordAccountInfo(
+                                    mobileNumber = parsed.mobileNumber,
+                                    name = parsed.name,
+                                    gameId = parsed.id,
+                                    email = parsed.email,
+                                    isFrozen = parsed.isFrozen,
+                                    freezeReason = parsed.freezeReason
+                                )
+                            )
+                        )
+                    }
+                }
+            }
+            .addOnFailureListener { e ->
+                onResult(Result.failure(Exception(e.localizedMessage ?: "Failed to check account. Please check internet connection.")))
+            }
+    }
+
+    fun verifyAccountOwnershipForReset(
+        mobile: String,
+        verificationInput: String
+    ): Result<ForgotPasswordAccountInfo> {
+        val cleanMobile = mobile.filter { it.isDigit() }.takeLast(10)
+        val cleanInput = verificationInput.trim()
+        if (cleanMobile.length != 10) {
+            return Result.failure(Exception("Please enter a valid 10-digit mobile number"))
+        }
+        if (cleanInput.isBlank()) {
+            return Result.failure(Exception("Please enter your Registered Name, Gmail ID, or Game ID"))
+        }
+        val existing = loadUserFromPrefs(cleanMobile) ?: _allUsers.value.find { it.mobileNumber == cleanMobile }
+            ?: return Result.failure(Exception("Account not found for +91 $cleanMobile"))
+        if (existing.isFrozen) {
+            return Result.failure(Exception("Account is suspended: ${existing.freezeReason}"))
+        }
+
+        val matchesName = existing.name.trim().equals(cleanInput, ignoreCase = true)
+        val matchesGameId = existing.id.trim().equals(cleanInput, ignoreCase = true)
+        val matchesEmail = existing.email.isNotBlank() && existing.email.trim().equals(cleanInput, ignoreCase = true)
+        val matchesReferral = existing.referralCode.isNotBlank() && existing.referralCode.trim().equals(cleanInput, ignoreCase = true)
+
+        return if (matchesName || matchesGameId || matchesEmail || matchesReferral) {
+            Result.success(
+                ForgotPasswordAccountInfo(
+                    mobileNumber = existing.mobileNumber,
+                    name = existing.name,
+                    gameId = existing.id,
+                    email = existing.email
+                )
+            )
+        } else {
+            Result.failure(Exception("Details match nahi hui! Sahi Registered Name, Gmail ID, ya Game ID (${existing.id.take(3)}***) dalein."))
+        }
+    }
+
+    fun resetUserPassword(
+        mobile: String,
+        newPassword: String
+    ): Result<User> {
+        val cleanMobile = mobile.filter { it.isDigit() }.takeLast(10)
+        val cleanPin = newPassword.trim()
+        if (cleanMobile.length != 10) {
+            return Result.failure(Exception("Please enter a valid 10-digit mobile number"))
+        }
+        if (cleanPin.length < 4) {
+            return Result.failure(Exception("New Password/PIN must be at least 4 characters"))
+        }
+        val existing = loadUserFromPrefs(cleanMobile) ?: _allUsers.value.find { it.mobileNumber == cleanMobile }
+            ?: return Result.failure(Exception("No registered account found for +91 $cleanMobile"))
+        if (existing.isFrozen) {
+            return Result.failure(Exception("Account is suspended: ${existing.freezeReason}"))
+        }
+
+        val updated = existing.copy(securityPin = cleanPin)
+        updateUserInList(updated)
+        if (_currentUser.value?.mobileNumber == cleanMobile) {
+            _currentUser.value = updated
+        }
+        saveUserLocal(updated)
+        syncUserToCloud(updated)
+        logAudit("USER_PASSWORD_RESET", cleanMobile, "User reset account Password/PIN for Game ID: ${updated.id}")
+        return Result.success(updated)
+    }
+
+    fun changeLoggedInUserPassword(
+        currentPasswordOrPin: String,
+        newPassword: String
+    ): Result<User> {
+        val user = _currentUser.value ?: return Result.failure(Exception("Please login first"))
+        if (currentPasswordOrPin.trim() != user.securityPin) {
+            return Result.failure(Exception("Current Password/PIN galat hai!"))
+        }
+        return resetUserPassword(user.mobileNumber, newPassword)
     }
 
     fun loginWithMobile(mobile: String, name: String = "Player"): Result<User> {
@@ -4645,7 +4802,8 @@ class GameRepository private constructor(private val context: Context) {
         amount: Double,
         utrNumber: String,
         paymentMethod: String,
-        receiptImageBase64: String = ""
+        receiptImageBase64: String = "",
+        userRemark: String = ""
     ): Boolean {
         val user = _currentUser.value ?: return false
         val minDep = _adminConfig.value.minDepositAmount
@@ -4667,6 +4825,12 @@ class GameRepository private constructor(private val context: Context) {
         } else {
             ""
         }
+        val cleanRemark = userRemark.trim()
+        val combinedRemark = if (cleanRemark.isNotBlank()) {
+            "$cleanRemark (UTR: $utrNumber)$couponSuffix"
+        } else {
+            "Awaiting Admin approval for UTR: $utrNumber$couponSuffix"
+        }
 
         val txnId = "DEP-${Random.nextInt(10000, 99999)}"
         val txn = TransactionRecord(
@@ -4678,8 +4842,9 @@ class GameRepository private constructor(private val context: Context) {
             status = TransactionStatus.PENDING,
             paymentMethod = paymentMethod,
             utrNumber = utrNumber,
-            remarks = "Awaiting Admin approval for UTR: $utrNumber$couponSuffix",
-            receiptImageBase64 = receiptImageBase64
+            remarks = combinedRemark,
+            receiptImageBase64 = receiptImageBase64,
+            agentRemark = "Awaiting Admin Verification"
         )
         addTransaction(txn)
 
@@ -4700,11 +4865,196 @@ class GameRepository private constructor(private val context: Context) {
                 "utrNumber" to utrNumber,
                 "remarks" to txn.remarks,
                 "timestamp" to txn.timestamp,
-                "receiptImageBase64" to receiptImageBase64
+                "receiptImageBase64" to receiptImageBase64,
+                "agentRemark" to txn.agentRemark
             )
         )
         dispatchTransactionGmailAlert(txn, user, "REQUESTED")
         return true
+    }
+
+    /**
+     * Attaches or replaces a payment screenshot (and optional user remark) on an existing deposit record.
+     */
+    fun attachDepositScreenshot(
+        txnId: String,
+        receiptImageBase64: String,
+        userRemark: String? = null
+    ): Boolean {
+        if (txnId.isBlank() || receiptImageBase64.isBlank()) return false
+        val existing = _transactions.value.find { it.id == txnId } ?: return false
+        val updatedRemark = if (!userRemark.isNullOrBlank()) {
+            "${userRemark.trim()} (UTR: ${existing.utrNumber})"
+        } else {
+            existing.remarks
+        }
+        val updatedTxn = existing.copy(
+            receiptImageBase64 = receiptImageBase64,
+            remarks = updatedRemark
+        )
+        val updatedList = _transactions.value.map { if (it.id == txnId) updatedTxn else it }
+        _transactions.value = updatedList
+        saveTransactionsLocal(updatedList)
+
+        firestore?.collection("transactions")?.document(txnId)?.set(
+            hashMapOf(
+                "receiptImageBase64" to receiptImageBase64,
+                "remarks" to updatedRemark
+            ),
+            SetOptions.merge()
+        )?.addOnFailureListener { e ->
+            Log.e("GameRepo", "attachDepositScreenshot sync failed: ${e.message}")
+        }
+        return true
+    }
+
+    /**
+     * Instantly approves and credits a deposit verified as an original payment receipt by Gemini Vision AI.
+     * Prevents duplicate UTR reuse across existing APPROVED or PENDING deposits.
+     */
+    fun depositAndAutoApproveByAi(
+        amount: Double,
+        utrNumber: String,
+        paymentMethod: String,
+        receiptImageBase64: String,
+        userRemark: String = "",
+        aiAppName: String = "UPI",
+        aiConfidence: Int = 95,
+        aiReason: String = "Original payment verified by AI"
+    ): Result<TransactionRecord> {
+        val user = _currentUser.value ?: return Result.failure(Exception("Please login first"))
+        val minDep = _adminConfig.value.minDepositAmount
+        val maxDep = _adminConfig.value.maxDepositAmount
+        val cleanUtr = utrNumber.trim()
+        if (amount < minDep || amount > maxDep) {
+            return Result.failure(Exception("Deposit amount must be between ₹${minDep.toInt()} and ₹${maxDep.toInt()}"))
+        }
+        if (cleanUtr.length < 8) {
+            return Result.failure(Exception("Valid 12-digit UTR number required for AI auto-success"))
+        }
+        if (receiptImageBase64.isBlank()) {
+            return Result.failure(Exception("Payment screenshot required for AI verification"))
+        }
+        if (user.dailyDepositLimit > 0.0) {
+            val todayDeposited = getTodayDepositedAmount(user.mobileNumber)
+            if (todayDeposited + amount > user.dailyDepositLimit) {
+                return Result.failure(Exception("Daily deposit limit (₹${user.dailyDepositLimit.toInt()}) exceeded"))
+            }
+        }
+        val duplicate = _transactions.value.any {
+            it.type == TransactionType.DEPOSIT &&
+                it.status != TransactionStatus.REJECTED &&
+                it.utrNumber.equals(cleanUtr, ignoreCase = true)
+        }
+        if (duplicate) {
+            return Result.failure(Exception("Duplicate UTR: This UTR ($cleanUtr) was already submitted."))
+        }
+
+        val activeCoupon = _selectedTopUpCoupon.value
+        val couponBonus = if (activeCoupon != null) {
+            ((amount * activeCoupon.bonusPercent) / 100.0).coerceAtMost(activeCoupon.maxBonusAmount)
+        } else {
+            0.0
+        }
+        val couponSuffix = if (activeCoupon != null) {
+            " | Coupon ${activeCoupon.code} (+${activeCoupon.bonusPercent}% = ₹${String.format("%.0f", couponBonus)} extra)"
+        } else {
+            ""
+        }
+
+        val cleanUserRemark = userRemark.trim()
+        val combinedRemark = if (cleanUserRemark.isNotBlank()) {
+            "$cleanUserRemark (UTR: $cleanUtr)$couponSuffix"
+        } else {
+            "AI Verified Payment (UTR: $cleanUtr)$couponSuffix"
+        }
+        val agentRemarkText = "Success (AI Verified • $aiAppName • ${aiConfidence}% • ${aiReason.take(60)})"
+
+        val txnId = "DEP-${Random.nextInt(10000, 99999)}"
+        val txn = TransactionRecord(
+            id = txnId,
+            userName = user.name,
+            userMobile = user.mobileNumber,
+            type = TransactionType.DEPOSIT,
+            amount = amount,
+            status = TransactionStatus.APPROVED,
+            paymentMethod = "$paymentMethod (AI Verified)",
+            utrNumber = cleanUtr,
+            remarks = combinedRemark,
+            receiptImageBase64 = receiptImageBase64,
+            agentRemark = agentRemarkText
+        )
+        addTransaction(txn)
+
+        val updatedWallet = user.wallet.copy(
+            depositBalance = sanitizeMoney(user.wallet.depositBalance + amount),
+            bonusBalance = sanitizeMoney(user.wallet.bonusBalance + couponBonus)
+        )
+        val updatedUser = user.copy(wallet = updatedWallet)
+        _currentUser.value = updatedUser
+        updateUserInList(updatedUser)
+        saveUserLocal(updatedUser)
+        syncUserToCloud(updatedUser, isAdminAction = true)
+
+        if (activeCoupon != null) {
+            markTopUpCouponUsed(activeCoupon.code)
+        }
+
+        firestore?.collection("transactions")?.document(txnId)?.set(
+            hashMapOf(
+                "id" to txnId,
+                "userName" to user.name,
+                "userMobile" to user.mobileNumber,
+                "type" to TransactionType.DEPOSIT.name,
+                "amount" to amount,
+                "status" to TransactionStatus.APPROVED.name,
+                "paymentMethod" to txn.paymentMethod,
+                "utrNumber" to cleanUtr,
+                "remarks" to txn.remarks,
+                "timestamp" to txn.timestamp,
+                "receiptImageBase64" to receiptImageBase64,
+                "agentRemark" to agentRemarkText
+            )
+        )?.addOnFailureListener { e ->
+            _cloudSyncError.value = e.localizedMessage ?: "AI deposit sync failed"
+        }
+
+        logAudit("AI_AUTO_APPROVE_DEPOSIT", user.mobileNumber, "AI auto-approved ₹$amount (UTR: $cleanUtr, $aiAppName $aiConfidence%)")
+        dispatchTransactionGmailAlert(txn, updatedUser, "APPROVED")
+        return Result.success(txn)
+    }
+
+    /**
+     * Promotes an existing PENDING deposit to APPROVED ("Success") after attaching an AI-verified original screenshot.
+     */
+    fun aiVerifyAndAutoApproveExistingDeposit(
+        txnId: String,
+        receiptImageBase64: String,
+        aiAppName: String = "UPI",
+        aiConfidence: Int = 95
+    ): Result<TransactionRecord> {
+        val existing = _transactions.value.find { it.id == txnId }
+            ?: return Result.failure(Exception("Transaction not found"))
+        if (existing.type != TransactionType.DEPOSIT || existing.status != TransactionStatus.PENDING) {
+            return Result.failure(Exception("Deposit is already ${existing.status.label}"))
+        }
+        val duplicate = existing.utrNumber.isNotBlank() && _transactions.value.any {
+            it.id != txnId &&
+                it.type == TransactionType.DEPOSIT &&
+                it.status == TransactionStatus.APPROVED &&
+                it.utrNumber.equals(existing.utrNumber, ignoreCase = true)
+        }
+        if (duplicate) {
+            return Result.failure(Exception("Duplicate UTR (${existing.utrNumber}) already approved."))
+        }
+
+        attachDepositScreenshot(txnId, receiptImageBase64)
+        approveTransaction(
+            txnId = txnId,
+            agentRemark = "Success (AI Verified • $aiAppName • ${aiConfidence}%)"
+        )
+        val approved = _transactions.value.find { it.id == txnId } ?: existing.copy(status = TransactionStatus.APPROVED)
+        return Result.success(approved)
     }
 
     fun updateSavedBankAccount(
@@ -4847,21 +5197,26 @@ class GameRepository private constructor(private val context: Context) {
     // ADMIN ACTIONS (CALLABLE FROM PHONE B VIA MASTER ADMIN APP)
     // =========================================================================
 
-    fun approveTransaction(txnId: String) {
+    fun approveTransaction(txnId: String, agentRemark: String = "Success") {
         val txn = _transactions.value.find { it.id == txnId } ?: return
         if (txn.status != TransactionStatus.PENDING) return
 
+        val finalAgentRemark = agentRemark.trim().ifBlank { "Success" }
         val updatedTxn = txn.copy(
             status = TransactionStatus.APPROVED,
-            remarks = "Approved by Admin"
+            remarks = txn.remarks.ifBlank { "Approved by Admin" },
+            agentRemark = finalAgentRemark
         )
-        _transactions.value = _transactions.value.map { if (it.id == txnId) updatedTxn else it }
+        val updatedList = _transactions.value.map { if (it.id == txnId) updatedTxn else it }
+        _transactions.value = updatedList
+        saveTransactionsLocal(updatedList)
 
         // Update Firestore transaction status safely with merge
         firestore?.collection("transactions")?.document(txnId)?.set(
             hashMapOf(
                 "status" to TransactionStatus.APPROVED.name,
-                "remarks" to "Approved by Admin"
+                "remarks" to updatedTxn.remarks,
+                "agentRemark" to finalAgentRemark
             ),
             SetOptions.merge()
         )?.addOnFailureListener { e ->
@@ -4901,7 +5256,7 @@ class GameRepository private constructor(private val context: Context) {
                     }
             }
         }
-        logAudit("APPROVE_TXN", txn.userMobile, "Approved ₹${txn.amount} ${txn.type.name}")
+        logAudit("APPROVE_TXN", txn.userMobile, "Approved ₹${txn.amount} ${txn.type.name} ($finalAgentRemark)")
         dispatchTransactionGmailAlert(updatedTxn, affectedUser, "APPROVED")
     }
 
@@ -4909,16 +5264,21 @@ class GameRepository private constructor(private val context: Context) {
         val txn = _transactions.value.find { it.id == txnId } ?: return
         if (txn.status != TransactionStatus.PENDING) return
 
+        val finalReason = reason.trim().ifBlank { "Rejected by Admin" }
         val updatedTxn = txn.copy(
             status = TransactionStatus.REJECTED,
-            remarks = reason
+            remarks = finalReason,
+            agentRemark = finalReason
         )
-        _transactions.value = _transactions.value.map { if (it.id == txnId) updatedTxn else it }
+        val updatedList = _transactions.value.map { if (it.id == txnId) updatedTxn else it }
+        _transactions.value = updatedList
+        saveTransactionsLocal(updatedList)
 
         firestore?.collection("transactions")?.document(txnId)?.set(
             hashMapOf(
                 "status" to TransactionStatus.REJECTED.name,
-                "remarks" to reason
+                "remarks" to finalReason,
+                "agentRemark" to finalReason
             ),
             SetOptions.merge()
         )?.addOnFailureListener { e ->
@@ -7438,8 +7798,13 @@ class GameRepository private constructor(private val context: Context) {
     // SECURE BACKEND PROXY OTP SYSTEM (WHATSAPP & GMAIL - ZERO SECRETS IN APK)
     // =========================================================================
 
+    fun resolvedOtpProxyUrl(): String {
+        val cfg = _adminConfig.value
+        return cfg.otpBackendProxyUrl.trim().ifBlank { cfg.gmailWebhookUrl.trim() }
+    }
+
     fun isWhatsAppAutoApiConfigured(): Boolean {
-        return _adminConfig.value.otpBackendProxyUrl.trim().startsWith("http")
+        return resolvedOtpProxyUrl().startsWith("http")
     }
 
     fun updateWhatsAppOtpSettings(
@@ -7565,9 +7930,13 @@ class GameRepository private constructor(private val context: Context) {
             return
         }
 
+        val effectiveProxyUrl = resolvedOtpProxyUrl()
+        val effectiveCfg = if (cfg.otpBackendProxyUrl.isBlank() && effectiveProxyUrl.isNotBlank()) {
+            cfg.copy(otpBackendProxyUrl = effectiveProxyUrl)
+        } else cfg
         scope.launch {
             val dispatchRes = WhatsAppOtpSender.sendOtpViaApi(
-                config = cfg,
+                config = effectiveCfg,
                 recipientMobile = cleanMobile,
                 purpose = purpose,
                 playerName = playerName
@@ -7610,10 +7979,10 @@ class GameRepository private constructor(private val context: Context) {
             onResult(Result.failure(Exception("Kripya WhatsApp par aaya 4-digit OTP dalein")))
             return
         }
-        val cfg = _adminConfig.value
+        val effectiveProxyUrl = resolvedOtpProxyUrl()
         scope.launch {
             val res = SecureOtpProxyClient.verifyOtpViaProxy(
-                proxyBaseUrl = cfg.otpBackendProxyUrl,
+                proxyBaseUrl = effectiveProxyUrl,
                 channel = "WHATSAPP",
                 recipient = cleanMobile,
                 purpose = purpose,
@@ -7699,7 +8068,8 @@ class GameRepository private constructor(private val context: Context) {
             }
         }
 
-        val hasProxy = cfg.otpBackendProxyUrl.trim().startsWith("http")
+        val effectiveProxyUrl = resolvedOtpProxyUrl()
+        val hasProxy = effectiveProxyUrl.startsWith("http")
         val logId = "MAILOTP-${cleanEmail.take(6)}-${System.currentTimeMillis() % 100000}"
         val cleanMobile = mobileHint.filter { it.isDigit() }.takeLast(10)
         val initialEntry = WhatsAppOtpLog(
@@ -7727,7 +8097,7 @@ class GameRepository private constructor(private val context: Context) {
 
         scope.launch {
             val result = SecureOtpProxyClient.sendOtpViaProxy(
-                proxyBaseUrl = cfg.otpBackendProxyUrl,
+                proxyBaseUrl = effectiveProxyUrl,
                 channel = "GMAIL",
                 recipient = cleanEmail,
                 purpose = purpose,
@@ -7772,10 +8142,10 @@ class GameRepository private constructor(private val context: Context) {
             return
         }
 
-        val cfg = _adminConfig.value
+        val effectiveProxyUrl = resolvedOtpProxyUrl()
         scope.launch {
             val res = SecureOtpProxyClient.verifyOtpViaProxy(
-                proxyBaseUrl = cfg.otpBackendProxyUrl,
+                proxyBaseUrl = effectiveProxyUrl,
                 channel = "GMAIL",
                 recipient = cleanEmail,
                 purpose = purpose,
@@ -7920,6 +8290,34 @@ class GameRepository private constructor(private val context: Context) {
         }
     }
 
+    fun completeSmsOtpLogin(mobile: String): Result<User> {
+        val cleanMobile = mobile.filter { it.isDigit() }.takeLast(10)
+        if (cleanMobile.length != 10) {
+            return Result.failure(Exception("Please enter a valid 10-digit mobile number"))
+        }
+        val saved = loadUserFromPrefs(cleanMobile)
+        val existing = saved ?: _allUsers.value.find { it.mobileNumber == cleanMobile }
+        if (existing != null) {
+            if (existing.isFrozen) {
+                return Result.failure(Exception("Account is suspended: ${existing.freezeReason}"))
+            }
+            val loggedIn = saved ?: existing
+            updateUserInList(loggedIn)
+            _currentUser.value = loggedIn
+            prefs.edit()
+                .putString("active_session_mobile", loggedIn.mobileNumber)
+                .putString("last_biometric_mobile", loggedIn.mobileNumber)
+                .commit()
+            _lastBiometricMobile.value = loggedIn.mobileNumber
+            logAudit("USER_LOGIN_SMS_OTP", loggedIn.mobileNumber, "Firebase SMS OTP login. Game ID: ${loggedIn.id}")
+            syncUserToCloud(loggedIn)
+            setupUserDocListener(loggedIn.mobileNumber)
+            saveUserLocal(loggedIn)
+            return Result.success(loggedIn)
+        }
+        return loginWithMobile(cleanMobile, "Player ${cleanMobile.takeLast(4)}")
+    }
+
     fun sendTestWhatsAppOtp(mobile: String, onResult: (Boolean, String, String) -> Unit) {
         val cleanMobile = mobile.filter { it.isDigit() }.takeLast(10)
         if (!WhatsAppOtpSender.isValidIndianMobile(cleanMobile)) {
@@ -7927,8 +8325,12 @@ class GameRepository private constructor(private val context: Context) {
             return
         }
         val cfg = _adminConfig.value
+        val effectiveProxyUrl = resolvedOtpProxyUrl()
+        val effectiveCfg = if (cfg.otpBackendProxyUrl.isBlank() && effectiveProxyUrl.isNotBlank()) {
+            cfg.copy(otpBackendProxyUrl = effectiveProxyUrl)
+        } else cfg
         scope.launch {
-            val res = WhatsAppOtpSender.sendOtpViaApi(cfg, cleanMobile, "TEST", "Admin Test")
+            val res = WhatsAppOtpSender.sendOtpViaApi(effectiveCfg, cleanMobile, "TEST", "Admin Test")
             saveWhatsAppOtpLog(
                 WhatsAppOtpLog(
                     id = "WAOTP-TEST-${System.currentTimeMillis() % 100000}",
@@ -8482,7 +8884,8 @@ class GameRepository private constructor(private val context: Context) {
             "upiId" to txn.upiId,
             "receiptImageBase64" to txn.receiptImageBase64,
             "gstCharge" to txn.gstCharge,
-            "netPayout" to txn.netPayout
+            "netPayout" to txn.netPayout,
+            "agentRemark" to txn.agentRemark
         )
         fs.collection("transactions").document(txn.id).set(map, SetOptions.merge())
             .addOnSuccessListener { _isCloudConnected.value = true }
@@ -8493,6 +8896,7 @@ class GameRepository private constructor(private val context: Context) {
 
     private fun saveTransactionsLocal(list: List<TransactionRecord>) {
         val arr = JSONArray()
+        var savedReceiptCount = 0
         list.take(250).forEach { txn ->
             val obj = JSONObject().apply {
                 put("id", txn.id)
@@ -8511,6 +8915,11 @@ class GameRepository private constructor(private val context: Context) {
                 put("upiId", txn.upiId)
                 put("gstCharge", txn.gstCharge)
                 put("netPayout", txn.netPayout)
+                put("agentRemark", txn.agentRemark)
+                if (txn.receiptImageBase64.isNotBlank() && savedReceiptCount < 30) {
+                    put("receiptImageBase64", txn.receiptImageBase64)
+                    savedReceiptCount++
+                }
             }
             arr.put(obj)
         }
@@ -8552,8 +8961,10 @@ class GameRepository private constructor(private val context: Context) {
                         bankIfsc = obj.optString("bankIfsc", ""),
                         bankHolderName = obj.optString("bankHolderName", ""),
                         upiId = obj.optString("upiId", ""),
+                        receiptImageBase64 = obj.optString("receiptImageBase64", ""),
                         gstCharge = obj.optDouble("gstCharge", 0.0),
-                        netPayout = obj.optDouble("netPayout", 0.0)
+                        netPayout = obj.optDouble("netPayout", 0.0),
+                        agentRemark = obj.optString("agentRemark", "")
                     )
                 )
             }

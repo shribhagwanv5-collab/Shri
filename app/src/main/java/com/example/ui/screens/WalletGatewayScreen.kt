@@ -55,8 +55,14 @@ import com.example.model.TransactionType
 import com.example.model.User
 import com.example.util.BiometricAuthHelper
 import com.example.util.GmailAlertSender
+import com.example.util.LocalAppStrings
+import com.example.util.LocalizedStrings
+import com.example.util.PaymentVerificationProvider
+import com.example.util.PaymentVerificationRequest
+import com.example.util.PaymentVerificationResult
 import com.example.util.StatementExportResult
 import com.example.util.StatementExporter
+import com.example.util.VerificationStatus
 import com.example.ui.theme.*
 
 enum class WalletTab { DEPOSIT, WITHDRAW, PASSBOOK }
@@ -79,7 +85,9 @@ fun WalletGatewayScreen(
     onOpenAllGameHistory: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    var selectedTab by remember { mutableStateOf(initialTab) }
+    var selectedTab by remember(initialTab) { mutableStateOf(initialTab) }
+    var passbookFilter by remember(initialPassbookFilter) { mutableStateOf(initialPassbookFilter) }
+    val strings = LocalAppStrings.current
     val context = LocalContext.current
     val isMiningOnly by repository.isMiningOnlyMode.collectAsState()
     val currentUser by repository.currentUser.collectAsState()
@@ -106,11 +114,11 @@ fun WalletGatewayScreen(
                             onClick = onBack,
                             modifier = Modifier.size(36.dp)
                         ) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = TextPrimary)
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = strings.back, tint = TextPrimary)
                         }
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
-                            text = "PAYMENT & WALLET",
+                            text = strings.paymentAndWallet,
                             style = MaterialTheme.typography.titleMedium.copy(
                                 fontWeight = FontWeight.Black,
                                 color = GoldPrimary,
@@ -160,7 +168,7 @@ fun WalletGatewayScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "TOTAL BALANCE",
+                                text = strings.totalBalance,
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     color = TextSecondary,
                                     fontSize = 9.sp
@@ -179,7 +187,7 @@ fun WalletGatewayScreen(
                             )
                         }
 
-                        // Compact Refresh Button (रिफ्रेश बैलेंस)
+                        // Compact Refresh Button
                         Surface(
                             color = DarkSurfaceVariant,
                             shape = RoundedCornerShape(7.dp),
@@ -188,7 +196,7 @@ fun WalletGatewayScreen(
                                 .clickable {
                                     val res = repository.refreshUserBalance()
                                     res.onSuccess { u ->
-                                        Toast.makeText(context, "✅ Balance Refreshed: ₹${String.format("%.2f", u.wallet.totalBalance)}", Toast.LENGTH_SHORT).show()
+                                        Toast.makeText(context, "✅ ₹${String.format("%.2f", u.wallet.totalBalance)}", Toast.LENGTH_SHORT).show()
                                     }
                                 }
                                 .testTag("wallet_refresh_balance_chip")
@@ -197,9 +205,9 @@ fun WalletGatewayScreen(
                                 modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = GoldPrimary, modifier = Modifier.size(12.dp))
+                                Icon(Icons.Default.Refresh, contentDescription = strings.refresh, tint = GoldPrimary, modifier = Modifier.size(12.dp))
                                 Spacer(modifier = Modifier.width(3.dp))
-                                Text("REFRESH", color = GoldLight, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                                Text(strings.refresh, color = GoldLight, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                             }
                         }
 
@@ -208,7 +216,7 @@ fun WalletGatewayScreen(
                             horizontalAlignment = Alignment.End
                         ) {
                             Text(
-                                text = "WINNINGS",
+                                text = strings.winnings.uppercase(),
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     color = TextSecondary,
                                     fontSize = 9.sp
@@ -238,17 +246,17 @@ fun WalletGatewayScreen(
                     Tab(
                         selected = selectedTab == WalletTab.DEPOSIT,
                         onClick = { selectedTab = WalletTab.DEPOSIT },
-                        text = { Text("Deposit", fontWeight = FontWeight.Bold) }
+                        text = { Text(strings.tabDeposit, fontWeight = FontWeight.Bold) }
                     )
                     Tab(
                         selected = selectedTab == WalletTab.WITHDRAW,
                         onClick = { selectedTab = WalletTab.WITHDRAW },
-                        text = { Text("Withdraw", fontWeight = FontWeight.Bold) }
+                        text = { Text(strings.tabWithdraw, fontWeight = FontWeight.Bold) }
                     )
                     Tab(
                         selected = selectedTab == WalletTab.PASSBOOK,
                         onClick = { selectedTab = WalletTab.PASSBOOK },
-                        text = { Text("Passbook", fontWeight = FontWeight.Bold) }
+                        text = { Text(strings.tabPassbook, fontWeight = FontWeight.Bold) }
                     )
                 }
             }
@@ -311,14 +319,26 @@ fun WalletGatewayScreen(
         }
 
         when (selectedTab) {
-            WalletTab.DEPOSIT -> DepositTab(repository, adminConfig.merchantUpiId, adminConfig.minDepositAmount, adminConfig.maxDepositAmount, initialDepositAmount)
+            WalletTab.DEPOSIT -> DepositTab(
+                repository = repository,
+                merchantUpiId = adminConfig.merchantUpiId,
+                minDeposit = adminConfig.minDepositAmount,
+                maxDeposit = adminConfig.maxDepositAmount,
+                initialDepositAmount = initialDepositAmount,
+                onOpenDepositStatement = {
+                    passbookFilter = "DEPOSIT"
+                    selectedTab = WalletTab.PASSBOOK
+                }
+            )
             WalletTab.WITHDRAW -> WithdrawTab(repository, currentUser?.wallet?.winningsBalance ?: 0.0, adminConfig.minWithdrawalAmount)
             WalletTab.PASSBOOK -> PassbookTab(
                 transactions = transactions,
                 userMobile = currentUser?.mobileNumber ?: "",
                 userName = currentUser?.name ?: "Player",
                 userId = currentUser?.id ?: "",
-                initialFilter = initialPassbookFilter,
+                repository = repository,
+                selectedFilter = passbookFilter,
+                onFilterChange = { passbookFilter = it },
                 isMiningOnly = isMiningOnly,
                 onOpenAllGameHistory = onOpenAllGameHistory
             )
@@ -332,9 +352,11 @@ fun DepositTab(
     merchantUpiId: String,
     minDeposit: Double = 100.0,
     maxDeposit: Double = 50000.0,
-    initialDepositAmount: Double? = null
+    initialDepositAmount: Double? = null,
+    onOpenDepositStatement: () -> Unit = {}
 ) {
     val context = LocalContext.current
+    val strings = LocalAppStrings.current
     val clipboardManager = LocalClipboardManager.current
     val coroutineScope = rememberCoroutineScope()
     val currentUser by repository.currentUser.collectAsState()
@@ -348,6 +370,7 @@ fun DepositTab(
     var customAmountText by remember(startingAmount) { mutableStateOf(startingAmount.toInt().toString()) }
     var selectedMethod by remember { mutableStateOf(PaymentCategory.UPI_APPS) }
     var utrNumber by remember { mutableStateOf("") }
+    var paymentRemark by remember { mutableStateOf("") }
     var statusMessage by remember { mutableStateOf<String?>(null) }
     var showQrDialog by remember { mutableStateOf(false) }
     var autoOpenGmail by remember { mutableStateOf(repository.isAutoOpenGmailAppEnabled()) }
@@ -364,11 +387,15 @@ fun DepositTab(
         }
     }
 
-    // Payment Screenshot Upload & Automatic UTR Extraction State
+    // Payment Screenshot Upload & Automatic UTR / AI Receipt Verification State
     var uploadedReceiptUri by remember { mutableStateOf<Uri?>(null) }
     var uploadedReceiptBase64 by remember { mutableStateOf("") }
+    var uploadedReceiptBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
     var isOcrScanning by remember { mutableStateOf(false) }
     var ocrDetectedUtr by remember { mutableStateOf<String?>(null) }
+    var ocrFullText by remember { mutableStateOf("") }
+    var isAiVerifying by remember { mutableStateOf(false) }
+    var aiVerificationResult by remember { mutableStateOf<PaymentVerificationResult?>(null) }
 
     val receiptPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -376,8 +403,11 @@ fun DepositTab(
         if (uri != null) {
             uploadedReceiptUri = uri
             isOcrScanning = true
+            isAiVerifying = true
             ocrDetectedUtr = null
-            statusMessage = "🔍 स्क्रीनशॉट से UTR स्कैन हो रहा है..."
+            ocrFullText = ""
+            aiVerificationResult = null
+            statusMessage = "🔍 स्क्रीनशॉट से UTR स्कैन और AI द्वारा असली पेमेंट जांच हो रही है..."
 
             coroutineScope.launch {
                 val b64 = ImageUtils.uriToBase64(context, uri)
@@ -386,20 +416,93 @@ fun DepositTab(
                 }
 
                 val bmp = ImageUtils.uriToBitmap(context, uri)
+                uploadedReceiptBitmap = bmp
                 if (bmp != null) {
-                    ImageUtils.extractUtrFromBitmap(bmp) { foundUtr ->
+                    ImageUtils.extractReceiptOcrSnapshot(bmp) { foundUtr, scannedText ->
                         isOcrScanning = false
+                        ocrFullText = scannedText
                         if (!foundUtr.isNullOrBlank()) {
                             utrNumber = foundUtr.trim()
                             ocrDetectedUtr = foundUtr.trim()
-                            statusMessage = "✅ रसीद से UTR नंबर ($foundUtr) ऑटो-डिटेक्ट होकर भर गया है! नीचे सबमिट करें।"
-                            Toast.makeText(context, "✅ UTR नंबर भर गया: $foundUtr", Toast.LENGTH_LONG).show()
+                            statusMessage = "✅ रसीद से UTR ($foundUtr) मिल गया — AI पेमेंट वेरिफाई कर रहा है..."
                         } else {
-                            statusMessage = "📸 रसीद अपलोड हो गई। यदि UTR खाली है तो कृपया रसीद देखकर 12 अंक टाइप करें।"
+                            statusMessage = "🤖 AI द्वारा रसीद वेरिफाई हो रही है..."
+                        }
+                        coroutineScope.launch {
+                            try {
+                                val currentActiveUpi = repository.getNextRotatingUpiId(advance = false).first.ifBlank { merchantUpiId }
+                                val res = PaymentVerificationProvider.service.verifyPaymentReceipt(
+                                    PaymentVerificationRequest(
+                                        expectedAmount = depositAmount,
+                                        expectedUtr = utrNumber,
+                                        expectedUpiId = currentActiveUpi,
+                                        ocrText = scannedText,
+                                        hasScreenshotBitmap = true,
+                                        receiptBitmap = bmp
+                                    )
+                                )
+                                aiVerificationResult = res
+                                if (!res.detectedUtr.isNullOrBlank() && utrNumber.isBlank()) {
+                                    utrNumber = res.detectedUtr
+                                    ocrDetectedUtr = res.detectedUtr
+                                }
+                                val effectiveUtr = utrNumber.trim().ifBlank { res.detectedUtr.orEmpty().trim() }
+                                val receiptB64 = uploadedReceiptBase64
+                                if (res.status == VerificationStatus.AI_VERIFIED_AUTHENTIC &&
+                                    effectiveUtr.length >= 8 &&
+                                    receiptB64.isNotBlank()
+                                ) {
+                                    val autoRes = repository.depositAndAutoApproveByAi(
+                                        amount = depositAmount,
+                                        utrNumber = effectiveUtr,
+                                        paymentMethod = "UPI (${res.detectedAppName})",
+                                        receiptImageBase64 = receiptB64,
+                                        userRemark = paymentRemark,
+                                        aiAppName = res.detectedAppName,
+                                        aiConfidence = res.confidenceScore,
+                                        aiReason = res.details
+                                    )
+                                    autoRes.onSuccess { approvedTxn ->
+                                        triggerDepositGmailAlert()
+                                        statusMessage = "✅ AI Verified Original Payment! ₹${approvedTxn.amount.toInt()} Added • Status: Payment Success!"
+                                        utrNumber = ""
+                                        paymentRemark = ""
+                                        ocrDetectedUtr = null
+                                        ocrFullText = ""
+                                        uploadedReceiptUri = null
+                                        uploadedReceiptBase64 = ""
+                                        uploadedReceiptBitmap = null
+                                        aiVerificationResult = null
+                                        Toast.makeText(
+                                            context,
+                                            "✅ Payment Success! ₹${approvedTxn.amount.toInt()} Added",
+                                            Toast.LENGTH_LONG
+                                        ).show()
+                                    }.onFailure { err ->
+                                        statusMessage = "⚠️ ${err.message ?: "Auto-approval failed"}"
+                                    }
+                                } else if (res.status == VerificationStatus.ERROR) {
+                                    statusMessage = "⚠️ ${res.errorMessage ?: res.details}"
+                                } else if (res.status == VerificationStatus.FAKE_OR_MISMATCH) {
+                                    statusMessage = "❌ ${res.summaryHeadline}"
+                                }
+                            } catch (e: Exception) {
+                                aiVerificationResult = PaymentVerificationResult(
+                                    status = VerificationStatus.ERROR,
+                                    summaryHeadline = "⚠️ AI Verification Error",
+                                    details = e.localizedMessage ?: "Verification failed",
+                                    errorMessage = e.localizedMessage ?: "Verification failed"
+                                )
+                                statusMessage = "⚠️ ${e.localizedMessage ?: "Verification failed"}"
+                            } finally {
+                                isAiVerifying = false
+                            }
                         }
                     }
                 } else {
                     isOcrScanning = false
+                    isAiVerifying = false
+                    statusMessage = "⚠️ Screenshot image could not be decoded."
                 }
             }
         }
@@ -1004,10 +1107,19 @@ fun DepositTab(
                                     if (cardNumber.length >= 12 && cardCvv.length >= 3) {
                                         isProcessingCard = true
                                         val simulatedUtr = "CARD${System.currentTimeMillis() % 100000000}"
-                                        val ok = repository.depositViaGateway(depositAmount, simulatedUtr, "Card: *${cardNumber.takeLast(4)}")
+                                        val ok = repository.depositViaGateway(
+                                            amount = depositAmount,
+                                            utrNumber = simulatedUtr,
+                                            paymentMethod = "Card: *${cardNumber.takeLast(4)}",
+                                            receiptImageBase64 = uploadedReceiptBase64,
+                                            userRemark = paymentRemark
+                                        )
                                         if (ok) {
                                             triggerDepositGmailAlert()
                                             statusMessage = "✅ Card Payment Initiated (Ref: $simulatedUtr). Awaiting gateway settlement."
+                                            paymentRemark = ""
+                                            uploadedReceiptUri = null
+                                            uploadedReceiptBase64 = ""
                                         } else {
                                             statusMessage = "Failed to initiate card payment."
                                         }
@@ -1070,10 +1182,19 @@ fun DepositTab(
                             Button(
                                 onClick = {
                                     val netUtr = "NET${System.currentTimeMillis() % 100000000}"
-                                    val ok = repository.depositViaGateway(depositAmount, netUtr, "NetBanking: $selectedBank")
+                                    val ok = repository.depositViaGateway(
+                                        amount = depositAmount,
+                                        utrNumber = netUtr,
+                                        paymentMethod = "NetBanking: $selectedBank",
+                                        receiptImageBase64 = uploadedReceiptBase64,
+                                        userRemark = paymentRemark
+                                    )
                                     if (ok) {
                                         triggerDepositGmailAlert()
                                         statusMessage = "✅ Net Banking deposit order created ($selectedBank). Ref: $netUtr"
+                                        paymentRemark = ""
+                                        uploadedReceiptUri = null
+                                        uploadedReceiptBase64 = ""
                                     } else {
                                         statusMessage = "Failed to create net banking order."
                                     }
@@ -1125,10 +1246,19 @@ fun DepositTab(
                             Button(
                                 onClick = {
                                     val wUtr = "WLT${System.currentTimeMillis() % 100000000}"
-                                    val ok = repository.depositViaGateway(depositAmount, wUtr, "Wallet: $selectedWalletName")
+                                    val ok = repository.depositViaGateway(
+                                        amount = depositAmount,
+                                        utrNumber = wUtr,
+                                        paymentMethod = "Wallet: $selectedWalletName",
+                                        receiptImageBase64 = uploadedReceiptBase64,
+                                        userRemark = paymentRemark
+                                    )
                                     if (ok) {
                                         triggerDepositGmailAlert()
                                         statusMessage = "✅ Payment initiated with $selectedWalletName (Ref: $wUtr)."
+                                        paymentRemark = ""
+                                        uploadedReceiptUri = null
+                                        uploadedReceiptBase64 = ""
                                     } else {
                                         statusMessage = "Failed to initiate wallet payment."
                                     }
@@ -1145,7 +1275,7 @@ fun DepositTab(
             }
         }
 
-        // Step 4: UTR Submission Card (For UPI/BharatPe)
+        // Step 3/4: Screenshot Proof, Remark & UTR Submission Card (Screenshot & Remark available for ALL methods)
         item {
             Card(
                 colors = CardDefaults.cardColors(containerColor = DarkSurface),
@@ -1154,25 +1284,33 @@ fun DepositTab(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
-                    Text(
-                        text = "3. UPLOAD PAYMENT SCREENSHOT & SUBMIT UTR",
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold, color = GoldLight)
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = strings.uploadScreenshotTitle,
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold, color = GoldLight),
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "पेमेंट करने के बाद स्क्रीनशॉट अपलोड करें। हमारा AI सिस्टम रसीद से 12-अंक का UTR नंबर अपने आप निकालकर ऑटो-सबमिट कर देगा!",
+                        text = strings.uploadScreenshotDesc,
                         color = TextSecondary,
                         fontSize = 11.sp
                     )
                     Spacer(modifier = Modifier.height(12.dp))
 
-                    // 📸 Payment Screenshot Upload Button
+                    // 📸 Payment Screenshot Upload Button (Android Photo Picker - Zero Permission)
                     Surface(
                         color = if (uploadedReceiptUri != null) Color(0xFF0F2316) else DarkSurfaceVariant,
                         shape = RoundedCornerShape(12.dp),
                         border = BorderStroke(1.5.dp, if (uploadedReceiptUri != null) NeonGreen else GoldPrimary),
                         modifier = Modifier
                             .fillMaxWidth()
+                            .testTag("deposit_upload_screenshot_btn")
                             .clickable {
                                 receiptPickerLauncher.launch(
                                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
@@ -1189,13 +1327,13 @@ fun DepositTab(
                             ) {
                                 Icon(
                                     imageVector = if (uploadedReceiptUri != null) Icons.Default.CheckCircle else Icons.Default.CloudUpload,
-                                    contentDescription = null,
+                                    contentDescription = strings.screenshotLabel,
                                     tint = if (uploadedReceiptUri != null) NeonGreen else GoldPrimary,
                                     modifier = Modifier.size(24.dp)
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = if (uploadedReceiptUri != null) "📸 रसीद सेलेक्ट हो गई (बदलने के लिए टैप करें)" else "📸 पेमेंट स्क्रीनशॉट / रसीद अपलोड करें",
+                                    text = if (uploadedReceiptUri != null) strings.screenshotSelectedBtn else strings.uploadScreenshotBtn,
                                     color = if (uploadedReceiptUri != null) NeonGreen else GoldLight,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 13.sp
@@ -1206,7 +1344,7 @@ fun DepositTab(
                                 Spacer(modifier = Modifier.height(10.dp))
                                 AsyncImage(
                                     model = uploadedReceiptUri,
-                                    contentDescription = "Uploaded Receipt Preview",
+                                    contentDescription = strings.screenshotLabel,
                                     contentScale = ContentScale.Fit,
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -1214,12 +1352,30 @@ fun DepositTab(
                                         .clip(RoundedCornerShape(8.dp))
                                         .background(Color.Black)
                                 )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.End
+                                ) {
+                                    TextButton(
+                                        onClick = {
+                                            uploadedReceiptUri = null
+                                            uploadedReceiptBase64 = ""
+                                            uploadedReceiptBitmap = null
+                                            ocrDetectedUtr = null
+                                            ocrFullText = ""
+                                            aiVerificationResult = null
+                                        }
+                                    ) {
+                                        Text(strings.cancel, color = NeonRed, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
                             }
                         }
                     }
 
-                    // OCR Scanning Progress Indicator
-                    if (isOcrScanning) {
+                    // OCR / AI Scanning Progress Indicator
+                    if (isOcrScanning || isAiVerifying) {
                         Spacer(modifier = Modifier.height(10.dp))
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -1231,9 +1387,223 @@ fun DepositTab(
                         ) {
                             CircularProgressIndicator(modifier = Modifier.size(20.dp), color = GoldPrimary, strokeWidth = 2.dp)
                             Spacer(modifier = Modifier.width(10.dp))
-                            Text("🔍 AI स्कैनर रसीद से 12-अंक का UTR नंबर निकाल रहा है...", color = GoldLight, fontSize = 12.sp)
+                            Text(
+                                text = if (isOcrScanning) "🔍 Scanning screenshot for UTR..." else "🤖 Gemini AI verifying original payment...",
+                                color = GoldLight,
+                                fontSize = 12.sp
+                            )
                         }
                     }
+
+                    // Re-check Receipt with Gemini AI Button (when screenshot is attached)
+                    if (uploadedReceiptUri != null && !isOcrScanning && !isAiVerifying) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = {
+                                isAiVerifying = true
+                                coroutineScope.launch {
+                                    try {
+                                        val bmp = uploadedReceiptBitmap
+                                            ?: uploadedReceiptUri?.let { ImageUtils.uriToBitmap(context, it) }
+                                        val res = PaymentVerificationProvider.service.verifyPaymentReceipt(
+                                            PaymentVerificationRequest(
+                                                expectedAmount = depositAmount,
+                                                expectedUtr = utrNumber,
+                                                expectedUpiId = activeUpiId,
+                                                ocrText = ocrFullText,
+                                                hasScreenshotBitmap = bmp != null,
+                                                receiptBitmap = bmp
+                                            )
+                                        )
+                                        aiVerificationResult = res
+                                        if (!res.detectedUtr.isNullOrBlank() && utrNumber.isBlank()) {
+                                            utrNumber = res.detectedUtr
+                                            ocrDetectedUtr = res.detectedUtr
+                                        }
+                                        val effectiveUtr = utrNumber.trim().ifBlank { res.detectedUtr.orEmpty().trim() }
+                                        if (res.status == VerificationStatus.AI_VERIFIED_AUTHENTIC &&
+                                            effectiveUtr.length >= 8 &&
+                                            uploadedReceiptBase64.isNotBlank()
+                                        ) {
+                                            repository.depositAndAutoApproveByAi(
+                                                amount = depositAmount,
+                                                utrNumber = effectiveUtr,
+                                                paymentMethod = "UPI (${res.detectedAppName})",
+                                                receiptImageBase64 = uploadedReceiptBase64,
+                                                userRemark = paymentRemark,
+                                                aiAppName = res.detectedAppName,
+                                                aiConfidence = res.confidenceScore,
+                                                aiReason = res.details
+                                            ).onSuccess { approvedTxn ->
+                                                triggerDepositGmailAlert()
+                                                statusMessage = "✅ AI Verified Original Payment! ₹${approvedTxn.amount.toInt()} Added • Status: Payment Success!"
+                                                utrNumber = ""
+                                                paymentRemark = ""
+                                                ocrDetectedUtr = null
+                                                ocrFullText = ""
+                                                uploadedReceiptUri = null
+                                                uploadedReceiptBase64 = ""
+                                                uploadedReceiptBitmap = null
+                                                aiVerificationResult = null
+                                                Toast.makeText(
+                                                    context,
+                                                    "✅ Payment Success! ₹${approvedTxn.amount.toInt()} Added",
+                                                    Toast.LENGTH_LONG
+                                                ).show()
+                                            }.onFailure { err ->
+                                                statusMessage = "⚠️ ${err.message ?: "Auto-approval failed"}"
+                                            }
+                                        }
+                                    } finally {
+                                        isAiVerifying = false
+                                    }
+                                }
+                            },
+                            border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.7f)),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("verify_payment_ai_btn")
+                        ) {
+                            Icon(Icons.Default.Verified, contentDescription = null, tint = GoldPrimary, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("🤖 AI VERIFY & PAYMENT SUCCESS", color = GoldLight, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        }
+                    }
+
+                    // Live Firebase AI Logic Verification Result Card
+                    val verRes = aiVerificationResult
+                    if (verRes != null && !isAiVerifying) {
+                        val verColor = when (verRes.status) {
+                            VerificationStatus.AI_VERIFIED_AUTHENTIC -> NeonGreen
+                            VerificationStatus.FAKE_OR_MISMATCH -> NeonRed
+                            VerificationStatus.NEEDS_ADMIN_REVIEW -> WarningOrange
+                            VerificationStatus.ERROR -> NeonRed
+                        }
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Surface(
+                            color = verColor.copy(alpha = 0.10f),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, verColor.copy(alpha = 0.65f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("ai_payment_verification_card")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = verRes.summaryHeadline,
+                                        color = verColor,
+                                        fontWeight = FontWeight.Black,
+                                        fontSize = 12.sp,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Surface(
+                                        color = DarkCardSurface,
+                                        shape = RoundedCornerShape(4.dp)
+                                    ) {
+                                        Text(
+                                            text = if (verRes.status == VerificationStatus.ERROR) "AI ERROR" else "GEMINI AI • ${verRes.confidenceScore}%",
+                                            color = GoldLight,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 9.sp,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = verRes.details,
+                                    color = TextPrimary,
+                                    fontSize = 11.sp
+                                )
+                                if (!verRes.errorMessage.isNullOrBlank()) {
+                                    Surface(
+                                        color = DarkBackground,
+                                        shape = RoundedCornerShape(8.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = "⚠️ ${verRes.errorMessage}",
+                                            color = NeonRed,
+                                            fontSize = 10.sp,
+                                            modifier = Modifier.padding(8.dp)
+                                        )
+                                    }
+                                }
+                                if (verRes.status == VerificationStatus.AI_VERIFIED_AUTHENTIC) {
+                                    val completeUtr = utrNumber.trim().ifBlank { verRes.detectedUtr.orEmpty().trim() }
+                                    Button(
+                                        onClick = {
+                                            if (completeUtr.length >= 8 && uploadedReceiptBase64.isNotBlank()) {
+                                                repository.depositAndAutoApproveByAi(
+                                                    amount = depositAmount,
+                                                    utrNumber = completeUtr,
+                                                    paymentMethod = "UPI (${verRes.detectedAppName})",
+                                                    receiptImageBase64 = uploadedReceiptBase64,
+                                                    userRemark = paymentRemark,
+                                                    aiAppName = verRes.detectedAppName,
+                                                    aiConfidence = verRes.confidenceScore,
+                                                    aiReason = verRes.details
+                                                ).onSuccess { approvedTxn ->
+                                                    triggerDepositGmailAlert()
+                                                    statusMessage = "✅ AI Verified Original Payment! ₹${approvedTxn.amount.toInt()} Added • Status: Payment Success!"
+                                                    utrNumber = ""
+                                                    paymentRemark = ""
+                                                    ocrDetectedUtr = null
+                                                    ocrFullText = ""
+                                                    uploadedReceiptUri = null
+                                                    uploadedReceiptBase64 = ""
+                                                    uploadedReceiptBitmap = null
+                                                    aiVerificationResult = null
+                                                    Toast.makeText(context, "✅ Payment Success!", Toast.LENGTH_LONG).show()
+                                                }.onFailure { err ->
+                                                    statusMessage = "⚠️ ${err.message ?: "Failed"}"
+                                                }
+                                            } else {
+                                                statusMessage = "Please ensure valid 12-digit UTR and screenshot are attached."
+                                            }
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = NeonGreen),
+                                        shape = RoundedCornerShape(8.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(48.dp)
+                                            .testTag("ai_complete_payment_success_btn")
+                                    ) {
+                                        Icon(Icons.Default.FlashOn, contentDescription = null, tint = DarkBackground, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("⚡ COMPLETE PAYMENT SUCCESS (₹${depositAmount.toInt()})", color = DarkBackground, fontWeight = FontWeight.Black, fontSize = 12.sp)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Optional User Remark Field (shown in Deposit Statement & Admin Panel)
+                    Spacer(modifier = Modifier.height(12.dp))
+                    OutlinedTextField(
+                        value = paymentRemark,
+                        onValueChange = { paymentRemark = it },
+                        label = { Text(strings.remarkLabel) },
+                        placeholder = { Text(strings.remarkPlaceholder, fontSize = 12.sp) },
+                        leadingIcon = { Icon(Icons.Default.EditNote, contentDescription = strings.remarkLabel, tint = GoldPrimary) },
+                        singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = GoldPrimary,
+                            focusedLabelColor = GoldPrimary
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("deposit_remark_input")
+                    )
 
                     // ⚡ Automatic UTR Detected Card & Quick 1-Click Auto Submit
                     if (ocrDetectedUtr != null && !isOcrScanning) {
@@ -1253,21 +1623,31 @@ fun DepositTab(
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = NeonGreen, modifier = Modifier.size(20.dp))
                                         Spacer(modifier = Modifier.width(6.dp))
-                                        Text("ऑटो-डिटेक्टेड UTR: $ocrDetectedUtr", color = NeonGreen, fontWeight = FontWeight.Black, fontSize = 13.sp)
+                                        Text("UTR: $ocrDetectedUtr", color = NeonGreen, fontWeight = FontWeight.Black, fontSize = 13.sp)
                                     }
                                 }
                                 Spacer(modifier = Modifier.height(8.dp))
                                 Button(
                                     onClick = {
-                                        val success = repository.depositViaGateway(depositAmount, utrNumber, "UPI (Auto OCR Verified)", uploadedReceiptBase64)
+                                        val success = repository.depositViaGateway(
+                                            amount = depositAmount,
+                                            utrNumber = utrNumber,
+                                            paymentMethod = "UPI (Auto OCR Verified)",
+                                            receiptImageBase64 = uploadedReceiptBase64,
+                                            userRemark = paymentRemark
+                                        )
                                         if (success) {
                                             triggerDepositGmailAlert()
-                                            statusMessage = "✅ UTR $utrNumber और स्क्रीनशॉट सबमिट हो गया! एडमिन अप्रूव करते ही ₹${depositAmount.toInt()} वॉलेट में जुड़ जाएंगे।"
+                                            statusMessage = "✅ UTR $utrNumber + Screenshot submitted for Admin approval!"
                                             utrNumber = ""
+                                            paymentRemark = ""
                                             ocrDetectedUtr = null
+                                            ocrFullText = ""
+                                            aiVerificationResult = null
                                             uploadedReceiptUri = null
                                             uploadedReceiptBase64 = ""
-                                            Toast.makeText(context, "✅ UTR ऑटो-सबमिट हो गया!", Toast.LENGTH_LONG).show()
+                                            uploadedReceiptBitmap = null
+                                            Toast.makeText(context, "✅ Submitted!", Toast.LENGTH_LONG).show()
                                         } else {
                                             statusMessage = "Failed to submit. Please check details."
                                         }
@@ -1280,85 +1660,112 @@ fun DepositTab(
                                 ) {
                                     Icon(Icons.Default.FlashOn, contentDescription = null, tint = DarkBackground, modifier = Modifier.size(18.dp))
                                     Spacer(modifier = Modifier.width(6.dp))
-                                    Text("⚡ ऑटो-सबमिट करें (CONFIRM ₹${depositAmount.toInt()})", color = DarkBackground, fontWeight = FontWeight.Black, fontSize = 14.sp)
+                                    Text("${strings.confirmDeposit} (₹${depositAmount.toInt()})", color = DarkBackground, fontWeight = FontWeight.Black, fontSize = 13.sp)
                                 }
                             }
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(12.dp))
+                    if (selectedMethod == PaymentCategory.UPI_APPS) {
+                        Spacer(modifier = Modifier.height(12.dp))
 
-                    // Manual UTR Input Field (With Paste from Clipboard & Auto-Detected Highlight)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        OutlinedTextField(
-                            value = utrNumber,
-                            onValueChange = { utrNumber = it },
-                            label = { Text(if (ocrDetectedUtr != null && utrNumber == ocrDetectedUtr) "✅ UTR नंबर (फोटो से ऑटो भरा गया)" else "12-Digit UTR / Transaction Ref No.") },
-                            leadingIcon = { Icon(Icons.Default.ReceiptLong, contentDescription = null, tint = if (utrNumber.isNotBlank()) NeonGreen else GoldPrimary) },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            singleLine = true,
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = if (ocrDetectedUtr != null && utrNumber == ocrDetectedUtr) NeonGreen else GoldPrimary,
-                                focusedLabelColor = if (ocrDetectedUtr != null && utrNumber == ocrDetectedUtr) NeonGreen else GoldPrimary,
-                                unfocusedBorderColor = if (ocrDetectedUtr != null && utrNumber == ocrDetectedUtr) NeonGreen.copy(alpha = 0.8f) else DarkBorder
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("utr_number_input")
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
+                        // Manual UTR Input Field (With Paste from Clipboard & Auto-Detected Highlight)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedTextField(
+                                value = utrNumber,
+                                onValueChange = { utrNumber = it },
+                                label = { Text(if (ocrDetectedUtr != null && utrNumber == ocrDetectedUtr) "✅ UTR (Auto)" else strings.utrHint) },
+                                leadingIcon = { Icon(Icons.Default.ReceiptLong, contentDescription = null, tint = if (utrNumber.isNotBlank()) NeonGreen else GoldPrimary) },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                singleLine = true,
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = if (ocrDetectedUtr != null && utrNumber == ocrDetectedUtr) NeonGreen else GoldPrimary,
+                                    focusedLabelColor = if (ocrDetectedUtr != null && utrNumber == ocrDetectedUtr) NeonGreen else GoldPrimary,
+                                    unfocusedBorderColor = if (ocrDetectedUtr != null && utrNumber == ocrDetectedUtr) NeonGreen.copy(alpha = 0.8f) else DarkBorder
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("utr_number_input")
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Button(
+                                onClick = {
+                                    val clip = clipboardManager.getText()?.text.orEmpty()
+                                    val digitsOnly = clip.filter { it.isDigit() }
+                                    if (digitsOnly.length >= 12) {
+                                        utrNumber = digitsOnly.take(12)
+                                        Toast.makeText(context, "UTR Pasted: $utrNumber", Toast.LENGTH_SHORT).show()
+                                    } else if (clip.isNotBlank()) {
+                                        utrNumber = clip.trim()
+                                        Toast.makeText(context, "Pasted: $utrNumber", Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = DarkSurfaceVariant),
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.5f)),
+                                modifier = Modifier.height(54.dp)
+                            ) {
+                                Text("PASTE", color = GoldLight, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(14.dp))
+
                         Button(
                             onClick = {
-                                val clip = clipboardManager.getText()?.text.orEmpty()
-                                val digitsOnly = clip.filter { it.isDigit() }
-                                if (digitsOnly.length >= 12) {
-                                    utrNumber = digitsOnly.take(12)
-                                    Toast.makeText(context, "UTR Pasted: $utrNumber", Toast.LENGTH_SHORT).show()
-                                } else if (clip.isNotBlank()) {
-                                    utrNumber = clip.trim()
-                                    Toast.makeText(context, "Pasted: $utrNumber", Toast.LENGTH_SHORT).show()
+                                if (utrNumber.length >= 8) {
+                                    val success = repository.depositViaGateway(
+                                        amount = depositAmount,
+                                        utrNumber = utrNumber,
+                                        paymentMethod = "UPI (BharatPe Gateway)",
+                                        receiptImageBase64 = uploadedReceiptBase64,
+                                        userRemark = paymentRemark
+                                    )
+                                    if (success) {
+                                        triggerDepositGmailAlert()
+                                        statusMessage = "✅ UTR $utrNumber + Screenshot submitted for Admin verification."
+                                        utrNumber = ""
+                                        paymentRemark = ""
+                                        ocrDetectedUtr = null
+                                        ocrFullText = ""
+                                        aiVerificationResult = null
+                                        uploadedReceiptUri = null
+                                        uploadedReceiptBase64 = ""
+                                        uploadedReceiptBitmap = null
+                                    } else {
+                                        statusMessage = "Failed to submit. Please check details."
+                                    }
+                                } else {
+                                    statusMessage = "Please enter valid 12-digit UTR number"
                                 }
                             },
-                            colors = ButtonDefaults.buttonColors(containerColor = DarkSurfaceVariant),
-                            shape = RoundedCornerShape(8.dp),
-                            border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.5f)),
-                            modifier = Modifier.height(54.dp)
+                            colors = ButtonDefaults.buttonColors(containerColor = NeonGreen),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth().height(50.dp).testTag("submit_deposit_button")
                         ) {
-                            Text("PASTE", color = GoldLight, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Text("${strings.confirmDeposit} (₹${depositAmount.toInt()})", color = DarkBackground, fontWeight = FontWeight.Black)
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(14.dp))
-
-                    Button(
-                        onClick = {
-                            if (utrNumber.length >= 8) {
-                                val success = repository.depositViaGateway(depositAmount, utrNumber, "UPI (BharatPe Gateway)", uploadedReceiptBase64)
-                                if (success) {
-                                    triggerDepositGmailAlert()
-                                    statusMessage = "✅ UTR $utrNumber और स्क्रीनशॉट सबमिट हो गया! एडमिन अप्रूवल के लिए भेजा गया।"
-                                    utrNumber = ""
-                                    ocrDetectedUtr = null
-                                    uploadedReceiptUri = null
-                                    uploadedReceiptBase64 = ""
-                                } else {
-                                    statusMessage = "Failed to submit. Please check details."
-                                }
-                            } else {
-                                statusMessage = "Please enter valid 12-digit UTR number"
-                            }
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = NeonGreen),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth().height(50.dp).testTag("submit_deposit_button")
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedButton(
+                        onClick = onOpenDepositStatement,
+                        border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.6f)),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(44.dp)
+                            .testTag("deposit_open_statement_btn")
                     ) {
-                        Text("CONFIRM DEPOSIT (₹${depositAmount.toInt()})", color = DarkBackground, fontWeight = FontWeight.Black)
+                        Icon(Icons.Default.ReceiptLong, contentDescription = strings.depositStatement, tint = GoldPrimary, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(strings.viewDepositStatementsChip, color = GoldLight, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                     }
 
-                    if (statusMessage != null) {
+                    if (statusMessage != null && selectedMethod == PaymentCategory.UPI_APPS) {
                         Spacer(modifier = Modifier.height(10.dp))
                         Text(
                             text = statusMessage ?: "",
@@ -1369,7 +1776,7 @@ fun DepositTab(
                         )
                     }
 
-                    if (lastGmailPayload != null) {
+                    if (lastGmailPayload != null && selectedMethod == PaymentCategory.UPI_APPS) {
                         Spacer(modifier = Modifier.height(8.dp))
                         OutlinedButton(
                             onClick = {
@@ -2327,16 +2734,102 @@ fun PassbookTab(
     userMobile: String,
     userName: String = "Player",
     userId: String = "",
-    initialFilter: String = "DEP_WITHDRAW",
+    repository: GameRepository? = null,
+    selectedFilter: String = "DEP_WITHDRAW",
+    onFilterChange: (String) -> Unit = {},
     isMiningOnly: Boolean = false,
     onOpenAllGameHistory: () -> Unit = {}
 ) {
     val context = LocalContext.current
-    var selectedFilter by remember(initialFilter) { mutableStateOf(initialFilter) }
+    val strings = LocalAppStrings.current
+    val coroutineScope = rememberCoroutineScope()
     var lastExportResult by remember { mutableStateOf<StatementExportResult?>(null) }
+    var searchQuery by remember { mutableStateOf("") }
+    var previewReceiptBase64 by remember { mutableStateOf<String?>(null) }
+    var uploadTargetTxnId by remember { mutableStateOf<String?>(null) }
+
+    val statementScreenshotLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri: Uri? ->
+        val targetId = uploadTargetTxnId
+        uploadTargetTxnId = null
+        if (uri != null && targetId != null) {
+            coroutineScope.launch {
+                val b64 = ImageUtils.uriToBase64(context, uri)
+                val bmp = ImageUtils.uriToBitmap(context, uri)
+                val targetTxn = transactions.firstOrNull { it.id == targetId }
+                if (!b64.isNullOrBlank()) {
+                    if (targetTxn != null &&
+                        targetTxn.type == TransactionType.DEPOSIT &&
+                        targetTxn.status == TransactionStatus.PENDING &&
+                        bmp != null &&
+                        repository != null
+                    ) {
+                        Toast.makeText(context, "🤖 AI Verifying payment receipt...", Toast.LENGTH_SHORT).show()
+                        try {
+                            val verRes = PaymentVerificationProvider.service.verifyPaymentReceipt(
+                                PaymentVerificationRequest(
+                                    expectedAmount = targetTxn.amount,
+                                    expectedUtr = targetTxn.utrNumber,
+                                    expectedUpiId = repository.adminConfig.value.merchantUpiId,
+                                    ocrText = "",
+                                    hasScreenshotBitmap = true,
+                                    receiptBitmap = bmp
+                                )
+                            )
+                            if (verRes.status == VerificationStatus.AI_VERIFIED_AUTHENTIC) {
+                                repository.aiVerifyAndAutoApproveExistingDeposit(
+                                    txnId = targetId,
+                                    receiptImageBase64 = b64,
+                                    aiAppName = verRes.detectedAppName,
+                                    aiConfidence = verRes.confidenceScore
+                                ).onSuccess {
+                                    Toast.makeText(
+                                        context,
+                                        "✅ AI Verified! Payment Success — ₹${targetTxn.amount.toInt()} Added!",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                }.onFailure { err ->
+                                    repository.attachDepositScreenshot(targetId, b64)
+                                    Toast.makeText(
+                                        context,
+                                        "📸 Screenshot saved (${err.message ?: "Admin review"})",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                }
+                            } else {
+                                repository.attachDepositScreenshot(targetId, b64)
+                                Toast.makeText(
+                                    context,
+                                    "📸 Screenshot saved • ${verRes.summaryHeadline}",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }
+                        } catch (e: Exception) {
+                            repository.attachDepositScreenshot(targetId, b64)
+                            Toast.makeText(
+                                context,
+                                "📸 Screenshot saved (AI check error: ${e.localizedMessage ?: "retry"})",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                    } else {
+                        val saved = repository?.attachDepositScreenshot(targetId, b64) == true
+                        Toast.makeText(
+                            context,
+                            if (saved) "✅ ${strings.screenshotLabel} ${strings.save}" else "Failed to attach screenshot",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                } else {
+                    Toast.makeText(context, "Unable to read image", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
 
     val myAllTransactions = transactions.filter { it.userMobile == userMobile || it.userMobile.isEmpty() }
-    val filteredTransactions = when (selectedFilter) {
+    val filteredByType = when (selectedFilter) {
         "DEP_WITHDRAW" -> myAllTransactions.filter { it.type == TransactionType.DEPOSIT || it.type == TransactionType.WITHDRAWAL }
         "DEPOSIT" -> myAllTransactions.filter { it.type == TransactionType.DEPOSIT }
         "WITHDRAWAL" -> myAllTransactions.filter { it.type == TransactionType.WITHDRAWAL }
@@ -2348,6 +2841,20 @@ fun PassbookTab(
         "GAMES" -> myAllTransactions.filter { it.type == TransactionType.GAME_BET || it.type == TransactionType.GAME_WIN }
         "WINS" -> myAllTransactions.filter { it.type == TransactionType.GAME_WIN }
         else -> myAllTransactions
+    }
+    val filteredTransactions = remember(filteredByType, searchQuery) {
+        val q = searchQuery.trim()
+        if (q.isBlank()) {
+            filteredByType
+        } else {
+            filteredByType.filter { txn ->
+                txn.utrNumber.contains(q, ignoreCase = true) ||
+                    txn.remarks.contains(q, ignoreCase = true) ||
+                    txn.agentRemark.contains(q, ignoreCase = true) ||
+                    txn.paymentMethod.contains(q, ignoreCase = true) ||
+                    txn.amount.toInt().toString().contains(q)
+            }
+        }
     }
 
     val totalDeposited = myAllTransactions.filter { it.type == TransactionType.DEPOSIT && it.status == TransactionStatus.APPROVED }.sumOf { it.amount }
@@ -2374,18 +2881,46 @@ fun PassbookTab(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "DEPOSIT & WITHDRAWAL STATEMENT",
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Black, color = GoldLight)
+                            text = if (selectedFilter == "DEPOSIT") strings.depositStatement.uppercase()
+                            else if (selectedFilter == "WITHDRAWAL") strings.withdrawStatement.uppercase()
+                            else strings.depositAndWithdrawStatement,
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Black, color = GoldLight),
+                            modifier = Modifier.weight(1f)
                         )
                         Surface(color = DarkCardSurface, shape = RoundedCornerShape(6.dp)) {
                             Text(
-                                text = "${filteredTransactions.size} Records",
+                                text = "${filteredTransactions.size}",
                                 color = TextSecondary,
                                 fontSize = 11.sp,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                             )
                         }
                     }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    // Search Statement input
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = { Text(strings.searchStatementHint, fontSize = 12.sp) },
+                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = GoldPrimary, modifier = Modifier.size(18.dp)) },
+                        trailingIcon = {
+                            if (searchQuery.isNotBlank()) {
+                                IconButton(onClick = { searchQuery = "" }) {
+                                    Icon(Icons.Default.Close, contentDescription = strings.close, tint = TextSecondary, modifier = Modifier.size(16.dp))
+                                }
+                            }
+                        },
+                        singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = GoldPrimary,
+                            unfocusedBorderColor = DarkBorder
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("statement_search_input")
+                    )
 
                     Spacer(modifier = Modifier.height(10.dp))
 
@@ -2399,11 +2934,11 @@ fun PassbookTab(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Column {
-                            Text("TOTAL DEPOSITS (जमा)", color = TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            Text(strings.totalDeposits, color = TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                             Text("₹${String.format("%.2f", totalDeposited)}", color = NeonGreen, fontWeight = FontWeight.Black, fontSize = 14.sp)
                         }
                         Column(horizontalAlignment = Alignment.End) {
-                            Text("TOTAL WITHDRAWALS (निकासी)", color = TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            Text(strings.totalWithdrawals, color = TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                             Text("₹${String.format("%.2f", totalWithdrawn)}", color = TextGold, fontWeight = FontWeight.Black, fontSize = 14.sp)
                         }
                     }
@@ -2415,7 +2950,6 @@ fun PassbookTab(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        // CSV (.CSV) Download Button
                         Button(
                             onClick = {
                                 val res = StatementExporter.generateAndSaveCsvStatement(
@@ -2428,7 +2962,7 @@ fun PassbookTab(
                                 )
                                 lastExportResult = res
                                 if (res.success) {
-                                    Toast.makeText(context, "✅ CSV Downloaded: ${res.savedLocationLabel}", Toast.LENGTH_LONG).show()
+                                    Toast.makeText(context, "✅ CSV: ${res.savedLocationLabel}", Toast.LENGTH_LONG).show()
                                 } else {
                                     Toast.makeText(context, "❌ CSV Failed: ${res.errorMessage}", Toast.LENGTH_SHORT).show()
                                 }
@@ -2440,10 +2974,9 @@ fun PassbookTab(
                         ) {
                             Icon(Icons.Default.TableView, contentDescription = null, tint = DarkBackground, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("DOWNLOAD CSV", color = DarkBackground, fontWeight = FontWeight.Black, fontSize = 11.sp)
+                            Text(strings.downloadCsv, color = DarkBackground, fontWeight = FontWeight.Black, fontSize = 11.sp, maxLines = 1)
                         }
 
-                        // Real Binary PDF Statement Download Button
                         Button(
                             onClick = {
                                 val res = StatementExporter.generateAndSavePdfStatement(
@@ -2456,7 +2989,7 @@ fun PassbookTab(
                                 )
                                 lastExportResult = res
                                 if (res.success) {
-                                    Toast.makeText(context, "✅ PDF Downloaded: ${res.savedLocationLabel}", Toast.LENGTH_LONG).show()
+                                    Toast.makeText(context, "✅ PDF: ${res.savedLocationLabel}", Toast.LENGTH_LONG).show()
                                 } else {
                                     Toast.makeText(context, "❌ PDF Failed: ${res.errorMessage}", Toast.LENGTH_SHORT).show()
                                 }
@@ -2468,7 +3001,7 @@ fun PassbookTab(
                         ) {
                             Icon(Icons.Default.PictureAsPdf, contentDescription = null, tint = DarkBackground, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("DOWNLOAD PDF", color = DarkBackground, fontWeight = FontWeight.Black, fontSize = 11.sp)
+                            Text(strings.downloadPdf, color = DarkBackground, fontWeight = FontWeight.Black, fontSize = 11.sp, maxLines = 1)
                         }
                     }
 
@@ -2486,15 +3019,15 @@ fun PassbookTab(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text("✅ Statement Ready: ${lastExportResult!!.fileName}", color = NeonGreen, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                                    Text("✅ ${lastExportResult!!.fileName}", color = NeonGreen, fontWeight = FontWeight.Bold, fontSize = 11.sp)
                                     Text(lastExportResult!!.savedLocationLabel, color = TextSecondary, fontSize = 10.sp)
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                     TextButton(onClick = { StatementExporter.openExportedFile(context, lastExportResult!!) }) {
-                                        Text("OPEN", color = GoldLight, fontWeight = FontWeight.Black, fontSize = 11.sp)
+                                        Text(strings.open, color = GoldLight, fontWeight = FontWeight.Black, fontSize = 11.sp)
                                     }
                                     TextButton(onClick = { StatementExporter.shareExportedFile(context, lastExportResult!!) }) {
-                                        Text("SHARE", color = NeonGreen, fontWeight = FontWeight.Black, fontSize = 11.sp)
+                                        Text(strings.share, color = NeonGreen, fontWeight = FontWeight.Black, fontSize = 11.sp)
                                     }
                                 }
                             }
@@ -2511,7 +3044,7 @@ fun PassbookTab(
                         ) {
                             Icon(Icons.Default.History, contentDescription = null, tint = Color(0xFF42A5F5), modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("OPEN ALL GAME BETTING HISTORY PAGE", color = Color(0xFF42A5F5), fontWeight = FontWeight.Black, fontSize = 11.sp)
+                            Text(strings.openAllGameHistory, color = Color(0xFF42A5F5), fontWeight = FontWeight.Black, fontSize = 11.sp)
                         }
                     }
                 }
@@ -2526,20 +3059,20 @@ fun PassbookTab(
             ) {
                 val filterList = if (isMiningOnly) {
                     listOf(
-                        "DEP_WITHDRAW" to "💳 बैंक स्टेटमेंट (DEP + WD)",
-                        "PROFIT" to "⏱️ प्रॉफिट हिस्ट्री (PROFIT)",
-                        "DEPOSIT" to "⬇️ डिपॉजिट (DEPOSITS)",
-                        "WITHDRAWAL" to "⬆️ विथड्रॉल (WITHDRAWALS)",
-                        "ALL" to "📋 सभी (ALL)"
+                        "DEP_WITHDRAW" to strings.filterDepWithdraw,
+                        "PROFIT" to strings.filterProfit,
+                        "DEPOSIT" to strings.filterDeposit,
+                        "WITHDRAWAL" to strings.filterWithdrawal,
+                        "ALL" to strings.filterAll
                     )
                 } else {
                     listOf(
-                        "DEP_WITHDRAW" to "💳 बैंक स्टेटमेंट (DEP + WD)",
-                        "DEPOSIT" to "⬇️ डिपॉजिट (DEPOSITS)",
-                        "WITHDRAWAL" to "⬆️ विथड्रॉल (WITHDRAWALS)",
-                        "ALL" to "📋 सभी (ALL)",
-                        "GAMES" to "🎮 गेम हिस्ट्री (GAMES)",
-                        "WINS" to "🏆 जीती राशि (WINS)"
+                        "DEP_WITHDRAW" to strings.filterDepWithdraw,
+                        "DEPOSIT" to strings.filterDeposit,
+                        "WITHDRAWAL" to strings.filterWithdrawal,
+                        "ALL" to strings.filterAll,
+                        "GAMES" to strings.filterGames,
+                        "WINS" to strings.filterWins
                     )
                 }
                 items(filterList) { (key, label) ->
@@ -2554,8 +3087,9 @@ fun PassbookTab(
                             )
                         ),
                         modifier = Modifier
-                            .clickable { selectedFilter = key }
+                            .clickable { onFilterChange(key) }
                             .padding(1.dp)
+                            .testTag("statement_filter_${key.lowercase()}")
                     ) {
                         Text(
                             text = label,
@@ -2577,85 +3111,305 @@ fun PassbookTab(
                         .padding(32.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("No transactions found for $selectedFilter filter.", color = TextSecondary, textAlign = TextAlign.Center)
+                    Text(strings.noTransactionsFound, color = TextSecondary, textAlign = TextAlign.Center)
                 }
             }
         } else {
-            items(filteredTransactions) { txn ->
-                PassbookCard(txn)
+            items(filteredTransactions, key = { it.id }) { txn ->
+                PassbookCard(
+                    txn = txn,
+                    strings = strings,
+                    canUploadScreenshot = repository != null && txn.type == TransactionType.DEPOSIT,
+                    onViewScreenshot = { b64 -> previewReceiptBase64 = b64 },
+                    onUploadScreenshot = { txnId ->
+                        uploadTargetTxnId = txnId
+                        statementScreenshotLauncher.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    }
+                )
             }
         }
+    }
+
+    // Full-screen zoom modal for viewing deposit receipt screenshot
+    if (previewReceiptBase64 != null) {
+        val zoomBmp = remember(previewReceiptBase64) {
+            ImageUtils.base64ToBitmap(previewReceiptBase64 ?: "")
+        }
+        AlertDialog(
+            onDismissRequest = { previewReceiptBase64 = null },
+            containerColor = DarkSurface,
+            title = {
+                Text(strings.receiptProofTitle, color = GoldPrimary, fontWeight = FontWeight.Black, fontSize = 14.sp)
+            },
+            text = {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(380.dp)
+                        .background(Color.Black, RoundedCornerShape(10.dp))
+                        .padding(6.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (zoomBmp != null) {
+                        Image(
+                            bitmap = zoomBmp.asImageBitmap(),
+                            contentDescription = strings.screenshotLabel,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Text(strings.noScreenshot, color = TextSecondary)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = { previewReceiptBase64 = null },
+                    colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary)
+                ) {
+                    Text(strings.close, color = DarkBackground, fontWeight = FontWeight.Bold)
+                }
+            }
+        )
     }
 }
 
 @Composable
-fun PassbookCard(txn: TransactionRecord) {
+fun PassbookCard(
+    txn: TransactionRecord,
+    strings: LocalizedStrings = LocalAppStrings.current,
+    canUploadScreenshot: Boolean = false,
+    onViewScreenshot: (String) -> Unit = {},
+    onUploadScreenshot: (String) -> Unit = {}
+) {
     val statusColor = when (txn.status) {
         TransactionStatus.APPROVED -> NeonGreen
         TransactionStatus.PENDING -> WarningOrange
         TransactionStatus.REJECTED -> NeonRed
     }
+    val statusText = when (txn.status) {
+        TransactionStatus.APPROVED -> strings.statusApproved
+        TransactionStatus.PENDING -> strings.statusPending
+        TransactionStatus.REJECTED -> strings.statusRejected
+    }
+    val passbookDateStr = remember(txn.timestamp) {
+        java.text.SimpleDateFormat("dd/MM/yyyy hh:mm:ss a", java.util.Locale.getDefault())
+            .format(java.util.Date(txn.timestamp))
+    }
+    val isCredit = txn.type == TransactionType.DEPOSIT ||
+        txn.type == TransactionType.GAME_WIN ||
+        txn.type == TransactionType.ADMIN_CREDIT ||
+        txn.type == TransactionType.BONUS_CREDIT
+    val prefix = if (isCredit) "+" else "-"
+    val amountColor = if (isCredit) NeonGreen else TextPrimary
+
+    val effectiveAgentRemark = when {
+        txn.agentRemark.isNotBlank() -> txn.agentRemark
+        txn.status == TransactionStatus.APPROVED -> strings.statusApproved
+        txn.status == TransactionStatus.PENDING -> "Awaiting Admin Verification"
+        else -> strings.statusRejected
+    }
 
     Card(
         colors = CardDefaults.cardColors(containerColor = DarkSurface),
         shape = RoundedCornerShape(12.dp),
-        border = CardDefaults.outlinedCardBorder().copy(brush = Brush.horizontalGradient(listOf(DarkBorder, DarkBorder))),
-        modifier = Modifier.fillMaxWidth()
+        border = CardDefaults.outlinedCardBorder().copy(brush = Brush.horizontalGradient(listOf(DarkBorder, GoldPrimary.copy(alpha = 0.25f)))),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("passbook_card_${txn.id}")
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(14.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            val passbookDateStr = remember(txn.timestamp) {
-                java.text.SimpleDateFormat("dd MMM yyyy, hh:mm a", java.util.Locale.getDefault())
-                    .format(java.util.Date(txn.timestamp))
-            }
-            Column(modifier = Modifier.weight(1f)) {
+            // Card Header: Title + Status Pill
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Text(
-                    text = if (txn.paymentMethod.contains("Hourly", ignoreCase = true)) "Hourly Profit Credit" else txn.type.title,
-                    color = TextPrimary,
+                    text = if (txn.paymentMethod.contains("Hourly", ignoreCase = true)) "Hourly Profit Credit" else "${txn.type.title} (${txn.paymentMethod})",
+                    color = GoldLight,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 14.sp
+                    fontSize = 12.sp,
+                    modifier = Modifier.weight(1f)
                 )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(txn.remarks.ifEmpty { txn.paymentMethod }, color = TextSecondary, fontSize = 11.sp, maxLines = 2)
-                Text(passbookDateStr, color = TextMuted, fontSize = 9.5.sp)
-                if (txn.utrNumber.isNotBlank()) {
-                    Text("UTR: ${txn.utrNumber}", color = TextMuted, fontSize = 10.sp)
-                }
-            }
-
-            Column(horizontalAlignment = Alignment.End) {
-                val isCredit = txn.type == TransactionType.DEPOSIT ||
-                    txn.type == TransactionType.GAME_WIN ||
-                    txn.type == TransactionType.ADMIN_CREDIT ||
-                    txn.type == TransactionType.BONUS_CREDIT
-                val prefix = if (isCredit) "+" else "-"
-                val amountColor = if (isCredit) NeonGreen else TextPrimary
-
-                Text(
-                    text = "$prefix₹${String.format("%.2f", txn.amount)}",
-                    color = amountColor,
-                    fontWeight = FontWeight.Black,
-                    fontSize = 15.sp
-                )
-                Spacer(modifier = Modifier.height(4.dp))
                 Surface(
-                    color = statusColor.copy(alpha = 0.2f),
-                    shape = RoundedCornerShape(4.dp)
+                    color = statusColor.copy(alpha = 0.18f),
+                    shape = RoundedCornerShape(6.dp)
                 ) {
                     Text(
-                        text = txn.status.label,
+                        text = statusText,
                         color = statusColor,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 9.sp,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        fontWeight = FontWeight.Black,
+                        fontSize = 10.sp,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                     )
                 }
             }
+
+            HorizontalDivider(color = DarkBorder.copy(alpha = 0.6f))
+
+            // Amount Row
+            StatementFieldRow(
+                label = strings.amountLabel,
+                value = "$prefix₹${String.format("%.2f", txn.amount)}",
+                valueColor = amountColor,
+                valueBold = true
+            )
+
+            // Date Row
+            StatementFieldRow(
+                label = strings.dateLabel,
+                value = passbookDateStr,
+                valueColor = TextPrimary
+            )
+
+            // Screenshot Row (Deposits show View/Upload thumbnail + action; other types show "—")
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = strings.screenshotLabel,
+                    color = TextSecondary,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.width(105.dp)
+                )
+                if (txn.type == TransactionType.DEPOSIT) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (txn.receiptImageBase64.isNotBlank()) {
+                            val thumbBmp = remember(txn.receiptImageBase64) {
+                                ImageUtils.base64ToBitmap(txn.receiptImageBase64)
+                            }
+                            if (thumbBmp != null) {
+                                Image(
+                                    bitmap = thumbBmp.asImageBitmap(),
+                                    contentDescription = strings.screenshotLabel,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .border(1.dp, GoldPrimary, RoundedCornerShape(6.dp))
+                                        .clickable { onViewScreenshot(txn.receiptImageBase64) }
+                                )
+                            }
+                            Surface(
+                                color = DarkCardSurface,
+                                shape = RoundedCornerShape(6.dp),
+                                border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.55f)),
+                                modifier = Modifier
+                                    .clickable { onViewScreenshot(txn.receiptImageBase64) }
+                                    .testTag("view_screenshot_${txn.id}")
+                            ) {
+                                Text(
+                                    text = strings.viewScreenshotBtn,
+                                    color = GoldLight,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        } else {
+                            Text(
+                                text = strings.noScreenshot,
+                                color = TextMuted,
+                                fontSize = 11.sp
+                            )
+                        }
+
+                        if (canUploadScreenshot) {
+                            Surface(
+                                color = NeonGreen.copy(alpha = 0.14f),
+                                shape = RoundedCornerShape(6.dp),
+                                border = BorderStroke(1.dp, NeonGreen.copy(alpha = 0.5f)),
+                                modifier = Modifier
+                                    .clickable { onUploadScreenshot(txn.id) }
+                                    .testTag("upload_screenshot_${txn.id}")
+                            ) {
+                                Text(
+                                    text = if (txn.receiptImageBase64.isNotBlank()) strings.changeScreenshotBtn else strings.attachScreenshotBtn,
+                                    color = NeonGreen,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    Text(
+                        text = "—",
+                        color = TextMuted,
+                        fontSize = 11.sp,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+
+            // Status Row
+            StatementFieldRow(
+                label = strings.statusLabel,
+                value = statusText,
+                valueColor = statusColor,
+                valueBold = true
+            )
+
+            // Remark Row (UTR + User Remark)
+            val remarkDisplay = listOfNotNull(
+                txn.remarks.takeIf { it.isNotBlank() },
+                txn.utrNumber.takeIf { it.isNotBlank() }?.let { "UTR: $it" }
+            ).joinToString(" • ").ifBlank { txn.paymentMethod }
+            StatementFieldRow(
+                label = strings.remarkLabel,
+                value = remarkDisplay,
+                valueColor = TextSecondary
+            )
+
+            // Agent Remark Row
+            StatementFieldRow(
+                label = strings.agentRemarkLabel,
+                value = effectiveAgentRemark,
+                valueColor = if (txn.status == TransactionStatus.REJECTED) NeonRed else TextPrimary
+            )
         }
+    }
+}
+
+@Composable
+private fun StatementFieldRow(
+    label: String,
+    value: String,
+    valueColor: Color = TextPrimary,
+    valueBold: Boolean = false
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.Top
+    ) {
+        Text(
+            text = label,
+            color = TextSecondary,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.width(105.dp)
+        )
+        Text(
+            text = value,
+            color = valueColor,
+            fontSize = 11.5.sp,
+            fontWeight = if (valueBold) FontWeight.Black else FontWeight.SemiBold,
+            modifier = Modifier.weight(1f)
+        )
     }
 }

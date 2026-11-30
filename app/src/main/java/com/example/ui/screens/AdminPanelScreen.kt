@@ -5807,6 +5807,12 @@ fun ApprovalsTab(
                     if (txn.utrNumber.isNotBlank()) {
                         Text("UTR: ${txn.utrNumber}", color = TextGold, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                     }
+                    if (txn.remarks.isNotBlank()) {
+                        Text("Remark: ${txn.remarks}", color = TextPrimary, fontSize = 12.sp)
+                    }
+                    if (txn.agentRemark.isNotBlank()) {
+                        Text("Agent Remark: ${txn.agentRemark}", color = GoldLight, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                    }
 
                     // 📸 DEPOSIT PAYMENT SCREENSHOT (Available in both Pending & Approved views!)
                     if (txn.receiptImageBase64.isNotBlank()) {
@@ -5974,9 +5980,52 @@ fun ApprovalsTab(
 
                     Spacer(modifier = Modifier.height(10.dp))
                     if (txn.status == TransactionStatus.PENDING) {
+                        var agentRemarkDraft by remember(txn.id) { mutableStateOf("") }
+                        OutlinedTextField(
+                            value = agentRemarkDraft,
+                            onValueChange = { agentRemarkDraft = it },
+                            label = { Text("Agent Remark (Optional)") },
+                            placeholder = { Text("Success / Please contact Support Number", fontSize = 11.sp) },
+                            singleLine = true,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = GoldPrimary,
+                                unfocusedBorderColor = DarkBorder
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(
+                                listOf(
+                                    "Success",
+                                    "Please contact Support Number",
+                                    "Invalid UTR or payment not received"
+                                )
+                            ) { preset ->
+                                Surface(
+                                    color = DarkCardSurface,
+                                    shape = RoundedCornerShape(6.dp),
+                                    border = BorderStroke(1.dp, DarkBorder),
+                                    modifier = Modifier.clickable { agentRemarkDraft = preset }
+                                ) {
+                                    Text(
+                                        text = preset,
+                                        color = TextSecondary,
+                                        fontSize = 10.sp,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             Button(
-                                onClick = { repository.approveTransaction(txn.id) },
+                                onClick = {
+                                    repository.approveTransaction(
+                                        txn.id,
+                                        agentRemark = agentRemarkDraft.trim().ifBlank { "Success" }
+                                    )
+                                },
                                 colors = ButtonDefaults.buttonColors(containerColor = NeonGreen),
                                 shape = RoundedCornerShape(8.dp),
                                 modifier = Modifier.weight(1f)
@@ -5985,7 +6034,12 @@ fun ApprovalsTab(
                             }
 
                             OutlinedButton(
-                                onClick = { repository.rejectTransaction(txn.id, "Invalid UTR or payment not received") },
+                                onClick = {
+                                    repository.rejectTransaction(
+                                        txn.id,
+                                        reason = agentRemarkDraft.trim().ifBlank { "Invalid UTR or payment not received" }
+                                    )
+                                },
                                 shape = RoundedCornerShape(8.dp),
                                 modifier = Modifier.weight(1f)
                             ) {
@@ -6017,7 +6071,7 @@ fun ApprovalsTab(
                             }
                         }
                     } else {
-                        Text("❌ REJECTED: ${txn.remarks}", color = NeonRed, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Text("❌ REJECTED: ${txn.agentRemark.ifBlank { txn.remarks }}", color = NeonRed, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     }
 
                     Spacer(modifier = Modifier.height(8.dp))
@@ -7020,8 +7074,8 @@ fun SystemSettingsTab(
                                     sendToPlayer = sendToPlayer,
                                     sendToAdmin = sendToAdmin,
                                     webhookUrl = webhookUrlInput,
-                                    isGmailOtpEnabled = false,
-                                    requireGmailOtpOnLogin = false
+                                    isGmailOtpEnabled = config.isGmailOtpEnabled,
+                                    requireGmailOtpOnLogin = config.requireGmailOtpOnLogin
                                 ) { _, msg ->
                                     gmailStatusMessage = msg
                                 }
@@ -7068,6 +7122,159 @@ fun SystemSettingsTab(
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
                             text = gmailStatusMessage ?: "",
+                            color = GoldLight,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+        }
+
+        // 🔐 OTP Authentication Settings (SMS Firebase / WhatsApp / Gmail)
+        item {
+            var otpProxyInput by remember(config.otpBackendProxyUrl) { mutableStateOf(config.otpBackendProxyUrl) }
+            var waOtpSwitch by remember(config.isWhatsAppOtpEnabled) { mutableStateOf(config.isWhatsAppOtpEnabled) }
+            var gmailOtpSwitch by remember(config.isGmailOtpEnabled) { mutableStateOf(config.isGmailOtpEnabled) }
+            var testOtpMobile by remember { mutableStateOf("") }
+            var otpConfigStatus by remember { mutableStateOf<String?>(null) }
+            var isSendingTestOtp by remember { mutableStateOf(false) }
+
+            Card(
+                colors = CardDefaults.cardColors(containerColor = DarkSurface),
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, NeonGreen.copy(alpha = 0.55f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("admin_otp_settings_card")
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Sms, contentDescription = null, tint = NeonGreen, modifier = Modifier.size(22.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "🔐 OTP AUTHENTICATION SETTINGS (SMS / WA / GMAIL)",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Black, color = NeonGreen)
+                            )
+                            Text(
+                                text = "Firebase SMS OTP built-in hai; WhatsApp & Gmail OTP ke liye Backend URL set karein",
+                                color = TextSecondary,
+                                fontSize = 11.sp
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("WhatsApp OTP Enable karein", color = TextPrimary, fontSize = 12.sp)
+                        Switch(checked = waOtpSwitch, onCheckedChange = { waOtpSwitch = it })
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Gmail OTP Enable karein", color = TextPrimary, fontSize = 12.sp)
+                        Switch(checked = gmailOtpSwitch, onCheckedChange = { gmailOtpSwitch = it })
+                    }
+
+                    OutlinedTextField(
+                        value = otpProxyInput,
+                        onValueChange = { otpProxyInput = it.trim() },
+                        label = { Text("Secure OTP Backend URL (Apps Script / Server)") },
+                        placeholder = { Text("https://script.google.com/macros/s/.../exec") },
+                        singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = NeonGreen),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("admin_otp_proxy_url_input")
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                repository.updateOtpBackendProxyUrl(otpProxyInput) { _, msg ->
+                                    repository.updateWhatsAppOtpSettings(
+                                        isEnabled = waOtpSwitch,
+                                        requireOnLogin = config.requireWhatsAppOtpOnLogin,
+                                        requireOnSignup = config.requireWhatsAppOtpOnSignup,
+                                        adminWhatsAppNumber = config.adminWhatsAppNumber
+                                    )
+                                    repository.updateGmailAlertSettings(
+                                        isEnabled = config.isGmailAlertEnabled,
+                                        adminGmail = config.adminAlertGmail,
+                                        sendToPlayer = config.sendGmailToPlayer,
+                                        sendToAdmin = config.sendGmailToAdmin,
+                                        webhookUrl = config.gmailWebhookUrl,
+                                        isGmailOtpEnabled = gmailOtpSwitch,
+                                        requireGmailOtpOnLogin = config.requireGmailOtpOnLogin
+                                    )
+                                    otpConfigStatus = msg
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = NeonGreen),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.weight(1f).height(48.dp)
+                        ) {
+                            Text("SAVE OTP SETTINGS", color = DarkBackground, fontWeight = FontWeight.Black, fontSize = 11.sp)
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                clipboardManager.setText(AnnotatedString(GmailAlertSender.GOOGLE_APPS_SCRIPT_TEMPLATE))
+                                Toast.makeText(context, "✅ OTP & Gmail Apps Script Code Copied!", Toast.LENGTH_LONG).show()
+                            },
+                            border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.6f)),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.height(48.dp)
+                        ) {
+                            Icon(Icons.Default.ContentCopy, contentDescription = null, tint = GoldLight, modifier = Modifier.size(15.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("SCRIPT", color = GoldLight, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = testOtpMobile,
+                            onValueChange = { if (it.length <= 10) testOtpMobile = it.filter { c -> c.isDigit() } },
+                            label = { Text("Test Mobile (10-digit)") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedButton(
+                            enabled = !isSendingTestOtp && testOtpMobile.length == 10,
+                            onClick = {
+                                isSendingTestOtp = true
+                                otpConfigStatus = "⏳ Sending Test WhatsApp OTP..."
+                                repository.sendTestWhatsAppOtp(testOtpMobile) { _, msg, _ ->
+                                    isSendingTestOtp = false
+                                    otpConfigStatus = msg
+                                }
+                            },
+                            border = BorderStroke(1.dp, GoldPrimary),
+                            modifier = Modifier.height(52.dp)
+                        ) {
+                            Text("TEST OTP", color = GoldLight, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                        }
+                    }
+
+                    if (otpConfigStatus != null) {
+                        Text(
+                            text = otpConfigStatus ?: "",
                             color = GoldLight,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold

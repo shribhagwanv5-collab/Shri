@@ -57,8 +57,10 @@ import com.example.model.CryptoHubSection
 import com.example.model.CryptoRoiCalculator
 import com.example.model.KycStatus
 import com.example.ui.theme.*
+import com.example.util.AppLanguage
 import com.example.util.GmailAlertSender
 import com.example.util.ImageUtils
+import com.example.util.LocalAppStrings
 import kotlinx.coroutines.launch
 import java.util.Locale
 
@@ -74,6 +76,7 @@ fun UserStatsScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val strings = LocalAppStrings.current
     val clipboardManager = LocalClipboardManager.current
     val adminConfig by (repository?.adminConfig?.collectAsState() ?: remember { mutableStateOf(null) })
 
@@ -177,7 +180,7 @@ fun UserStatsScreen(
                     }
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
-                        text = "ACCOUNT / MY PROFILE",
+                        text = strings.accountProfileTitle,
                         style = MaterialTheme.typography.titleMedium.copy(
                             fontWeight = FontWeight.Black,
                             color = GoldPrimary,
@@ -523,21 +526,21 @@ fun UserStatsScreen(
                         onClick = { showARWalletDialog = true }
                     )
                     ProfileTopActionItem(
-                        title = "Deposit",
+                        title = strings.deposit,
                         icon = Icons.Default.AddCircle,
                         iconBg = Color(0xFFFF9800).copy(alpha = 0.2f),
                         iconTint = Color(0xFFFF9800),
                         onClick = { onNavigate(AppScreen.WALLET_DEPOSIT) }
                     )
                     ProfileTopActionItem(
-                        title = "Withdraw",
+                        title = strings.withdraw,
                         icon = Icons.Default.CreditCard,
                         iconBg = Color(0xFF29B6F6).copy(alpha = 0.2f),
                         iconTint = Color(0xFF29B6F6),
                         onClick = { onNavigate(AppScreen.WALLET_WITHDRAW) }
                     )
                     ProfileTopActionItem(
-                        title = "VIP",
+                        title = strings.vip,
                         icon = Icons.Default.Diamond,
                         iconBg = Color(0xFF26A69A).copy(alpha = 0.2f),
                         iconTint = Color(0xFF26A69A),
@@ -646,8 +649,8 @@ fun UserStatsScreen(
                     )
                 } else {
                     ProfileHistoryCard(
-                        title = "All Game History",
-                        subtitle = "Sab game betting record",
+                        title = strings.allGameHistory,
+                        subtitle = strings.allGameHistorySub,
                         icon = Icons.Default.ReceiptLong,
                         iconTint = Color(0xFF42A5F5),
                         modifier = Modifier.weight(1f),
@@ -655,8 +658,8 @@ fun UserStatsScreen(
                     )
                 }
                 ProfileHistoryCard(
-                    title = "Transaction",
-                    subtitle = "PDF & CSV Statement",
+                    title = strings.accountStatement,
+                    subtitle = strings.accountStatementSub,
                     icon = Icons.Default.SwapHoriz,
                     iconTint = Color(0xFF26A69A),
                     modifier = Modifier.weight(1f),
@@ -669,16 +672,16 @@ fun UserStatsScreen(
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 ProfileHistoryCard(
-                    title = "Deposit",
-                    subtitle = "My deposit history",
+                    title = strings.depositStatement,
+                    subtitle = strings.depositStatementSub,
                     icon = Icons.Default.BookmarkBorder,
                     iconTint = Color(0xFFEF5350),
                     modifier = Modifier.weight(1f),
                     onClick = { onNavigate(AppScreen.WALLET_DEPOSIT_HISTORY) }
                 )
                 ProfileHistoryCard(
-                    title = "Withdraw",
-                    subtitle = "My withdraw history",
+                    title = strings.withdrawStatement,
+                    subtitle = strings.withdrawStatementSub,
                     icon = Icons.Default.ShoppingBag,
                     iconTint = Color(0xFFFFA726),
                     modifier = Modifier.weight(1f),
@@ -741,7 +744,7 @@ fun UserStatsScreen(
                     ProfileMenuRow(
                         icon = Icons.Default.AccountCircle,
                         iconTint = GoldLight,
-                        title = "Change Avatar / Photo",
+                        title = strings.changeAvatarPhoto,
                         badge = "NEW",
                         rightText = avatarRightLabel,
                         onClick = { onNavigate(AppScreen.CHANGE_AVATAR) },
@@ -753,7 +756,7 @@ fun UserStatsScreen(
                     ProfileMenuRow(
                         icon = Icons.Default.CalendarMonth,
                         iconTint = GoldPrimary,
-                        title = "7-Day Check-In Streak",
+                        title = strings.checkInStreak,
                         badge = if (canClaimCheckIn) "CLAIM ₹$checkInAmt" else null,
                         rightText = "Day ${user?.dailyCheckInStreak ?: 0}/7",
                         onClick = { showDailyCheckInDialog = true },
@@ -764,7 +767,7 @@ fun UserStatsScreen(
                     ProfileMenuRow(
                         icon = Icons.Default.MailOutline,
                         iconTint = Color(0xFFEF5350),
-                        title = "Notification",
+                        title = strings.notification,
                         badge = liveNotifications.size.coerceAtLeast(1).toString(),
                         onClick = { showNotificationDialog = true },
                         modifier = Modifier.testTag("account_notification_row")
@@ -774,7 +777,7 @@ fun UserStatsScreen(
                     ProfileMenuRow(
                         icon = Icons.Default.CardGiftcard,
                         iconTint = Color(0xFFFF7043),
-                        title = "Gifts",
+                        title = strings.gifts,
                         badge = "PROMO",
                         onClick = { showGiftsDialog = true },
                         modifier = Modifier.testTag("account_gifts_row")
@@ -784,7 +787,7 @@ fun UserStatsScreen(
                     ProfileMenuRow(
                         icon = Icons.Default.ConfirmationNumber,
                         iconTint = Color(0xFFE91E63),
-                        title = "My Top-Up Coupons",
+                        title = strings.myTopUpCoupons,
                         badge = "3",
                         onClick = { onNavigate(AppScreen.TOP_UP_COUPONS) },
                         modifier = Modifier.testTag("account_topup_coupons_row")
@@ -981,7 +984,7 @@ fun UserStatsScreen(
                         ProfileMenuRow(
                             icon = Icons.Default.BarChart,
                             iconTint = Color(0xFFE53935),
-                            title = "Game statistics",
+                            title = strings.gameStatistics,
                             onClick = { showGameStatsDialog = true }
                         )
                         HorizontalDivider(color = DarkBorder, thickness = 0.5.dp)
@@ -989,7 +992,7 @@ fun UserStatsScreen(
                         ProfileMenuRow(
                             icon = Icons.Default.CardMembership,
                             iconTint = WarningOrange,
-                            title = "First Deposit Bonus",
+                            title = strings.firstDepositBonus,
                             badge = "POPUP",
                             rightText = "Up to ₹5,888",
                             onClick = onOpenFirstDepositPopup,
@@ -1002,7 +1005,7 @@ fun UserStatsScreen(
                     ProfileMenuRow(
                         icon = Icons.Default.Badge,
                         iconTint = Color(kycSt.colorHex),
-                        title = "KYC Verification",
+                        title = strings.kycVerification,
                         badge = when (kycSt) {
                             KycStatus.VERIFIED -> "VERIFIED"
                             KycStatus.PENDING_VERIFICATION -> "PENDING"
@@ -1018,8 +1021,8 @@ fun UserStatsScreen(
                     ProfileMenuRow(
                         icon = Icons.Default.Language,
                         iconTint = Color(0xFFEF5350),
-                        title = "Language",
-                        rightText = if (appLanguage == "hi") "हिंदी" else "English",
+                        title = strings.languageLabel,
+                        rightText = AppLanguage.fromCode(appLanguage).nativeName,
                         onClick = { onNavigate(AppScreen.LANGUAGE) },
                         modifier = Modifier.testTag("account_language_row")
                     )
@@ -1028,7 +1031,7 @@ fun UserStatsScreen(
                     ProfileMenuRow(
                         icon = Icons.Default.Settings,
                         iconTint = GoldPrimary,
-                        title = "Settings",
+                        title = strings.settingsLabel,
                         rightText = "Theme • About • 18+",
                         onClick = { onNavigate(AppScreen.SETTINGS) },
                         modifier = Modifier.testTag("account_settings_row")
@@ -1038,7 +1041,7 @@ fun UserStatsScreen(
                     ProfileMenuRow(
                         icon = Icons.Default.DarkMode,
                         iconTint = GoldLight,
-                        title = "Theme Dark",
+                        title = strings.themeDark,
                         badge = "DARK",
                         rightText = currentThemeStyle.label.substringBefore(" "),
                         onClick = { onNavigate(AppScreen.SETTINGS) },
@@ -1049,7 +1052,7 @@ fun UserStatsScreen(
                     ProfileMenuRow(
                         icon = Icons.Default.VerifiedUser,
                         iconTint = WarningOrange,
-                        title = "18+ Notice (All)",
+                        title = strings.notice18Plus,
                         badge = "18+",
                         onClick = { show18PlusDialog = true },
                         modifier = Modifier.testTag("account_18plus_notice_row")
@@ -1059,7 +1062,7 @@ fun UserStatsScreen(
                     ProfileMenuRow(
                         icon = Icons.Default.Info,
                         iconTint = NeonGreen,
-                        title = "About",
+                        title = strings.aboutLabel,
                         rightText = if (isMiningOnly) "ANGPT MINING" else "51CLUB",
                         onClick = { showAboutDialog = true },
                         modifier = Modifier.testTag("account_about_row")
@@ -1069,7 +1072,7 @@ fun UserStatsScreen(
                     ProfileMenuRow(
                         icon = Icons.Default.NewReleases,
                         iconTint = RoyalBlue,
-                        title = "Version",
+                        title = strings.versionLabel,
                         rightText = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
                         onClick = { showVersionDialog = true },
                         modifier = Modifier.testTag("account_version_row")
@@ -1500,7 +1503,7 @@ fun UserStatsScreen(
             ) {
                 Icon(Icons.AutoMirrored.Filled.ExitToApp, contentDescription = null, tint = NeonRed)
                 Spacer(modifier = Modifier.width(8.dp))
-                Text(if (isMiningOnly) "LOGOUT OF MINING APP" else "LOGOUT OF GAME APP", color = NeonRed, fontWeight = FontWeight.Bold)
+                Text(strings.logout.uppercase(), color = NeonRed, fontWeight = FontWeight.Bold)
             }
 
             Text(

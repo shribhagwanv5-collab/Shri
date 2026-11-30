@@ -57,6 +57,7 @@ import com.example.ui.components.AdaptivePromoBannerCard
 import com.example.ui.components.LiveCricketScoreHomeSection
 import com.example.ui.components.ProvablyFairModal
 import com.example.ui.theme.*
+import com.example.util.LocalAppStrings
 
 data class LiveGameHeroData(
     val name: String,
@@ -95,6 +96,7 @@ fun HomeScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val strings = LocalAppStrings.current
     val clipboardManager = LocalClipboardManager.current
     val haptic = LocalHapticFeedback.current
     val refCode = user?.referralCode ?: "51C78210"
@@ -313,7 +315,7 @@ fun HomeScreen(
                             }
                             Spacer(modifier = Modifier.height(5.dp))
                             Text(
-                                text = "TOTAL WALLET BALANCE",
+                                text = strings.totalWalletBalance,
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     color = TextSecondary,
                                     fontSize = 9.sp,
@@ -347,7 +349,7 @@ fun HomeScreen(
                             ) {
                                 Icon(Icons.Default.Add, contentDescription = null, tint = DarkBackground, modifier = Modifier.size(14.dp))
                                 Spacer(modifier = Modifier.width(3.dp))
-                                Text("Deposit", color = DarkBackground, fontWeight = FontWeight.Black, fontSize = 12.sp, maxLines = 1, softWrap = false)
+                                Text(strings.deposit, color = DarkBackground, fontWeight = FontWeight.Black, fontSize = 12.sp, maxLines = 1, softWrap = false)
                             }
 
                             OutlinedButton(
@@ -359,7 +361,7 @@ fun HomeScreen(
                                     .height(40.dp)
                                     .testTag("home_withdraw_btn")
                             ) {
-                                Text("Withdraw", color = GoldCream, fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1, softWrap = false)
+                                Text(strings.withdraw, color = GoldCream, fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1, softWrap = false)
                             }
                         }
                     }
@@ -373,15 +375,15 @@ fun HomeScreen(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = "Deposit: ₹${String.format("%.2f", user?.wallet?.depositBalance ?: 0.0)}",
+                            text = "${strings.deposit}: ₹${String.format("%.2f", user?.wallet?.depositBalance ?: 0.0)}",
                             style = MaterialTheme.typography.bodySmall.copy(color = TextSecondary, fontSize = 11.sp)
                         )
                         Text(
-                            text = "Winnings: ₹${String.format("%.2f", user?.wallet?.winningsBalance ?: 0.0)}",
+                            text = "${strings.winnings}: ₹${String.format("%.2f", user?.wallet?.winningsBalance ?: 0.0)}",
                             style = MaterialTheme.typography.bodySmall.copy(color = NeonGreen, fontSize = 11.sp)
                         )
                         Text(
-                            text = "Bonus: ₹${String.format("%.2f", user?.wallet?.bonusBalance ?: 0.0)}",
+                            text = "${strings.bonus}: ₹${String.format("%.2f", user?.wallet?.bonusBalance ?: 0.0)}",
                             style = MaterialTheme.typography.bodySmall.copy(color = GoldLight, fontSize = 11.sp)
                         )
                     }
@@ -412,7 +414,7 @@ fun HomeScreen(
                                 Icon(Icons.Default.History, contentDescription = null, tint = Color(0xFF42A5F5), modifier = Modifier.size(14.dp))
                                 Spacer(modifier = Modifier.width(5.dp))
                                 Text(
-                                    text = "All Game History",
+                                    text = strings.allGameHistory,
                                     color = TextPrimary,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 11.sp,
@@ -440,7 +442,7 @@ fun HomeScreen(
                                 Icon(Icons.Default.PictureAsPdf, contentDescription = null, tint = GoldLight, modifier = Modifier.size(14.dp))
                                 Spacer(modifier = Modifier.width(5.dp))
                                 Text(
-                                    text = "PDF / CSV Statement",
+                                    text = strings.pdfCsvStatement,
                                     color = GoldLight,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 11.sp,
@@ -474,7 +476,7 @@ fun HomeScreen(
                                 Icon(Icons.Default.CardGiftcard, contentDescription = null, tint = WarningOrange, modifier = Modifier.size(14.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text(
-                                    text = "1st Bonus",
+                                    text = strings.firstBonus,
                                     color = WarningOrange,
                                     fontWeight = FontWeight.Black,
                                     fontSize = 10.5.sp,
@@ -500,7 +502,7 @@ fun HomeScreen(
                                 Icon(Icons.Default.ConfirmationNumber, contentDescription = null, tint = Color(0xFFFF7A77), modifier = Modifier.size(14.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text(
-                                    text = "Coupons",
+                                    text = strings.coupons,
                                     color = Color(0xFFFF9A97),
                                     fontWeight = FontWeight.Black,
                                     fontSize = 10.5.sp,
@@ -785,7 +787,7 @@ fun HomeScreen(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "🔴 LIVE ROYAL LOUNGE (लाइव गेम्स)",
+                            text = strings.liveRoyalLounge,
                             style = MaterialTheme.typography.titleMedium.copy(
                                 fontFamily = PlayfairDisplayFontFamily,
                                 fontWeight = FontWeight.Black,
@@ -934,7 +936,7 @@ fun HomeScreen(
                                         .background(LuxuryBrushes.goldButtonGradient),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Text("PLAY NOW", color = DarkBackground, fontWeight = FontWeight.Black, fontSize = 10.sp, letterSpacing = 0.4.sp)
+                                    Text(strings.playNow, color = DarkBackground, fontWeight = FontWeight.Black, fontSize = 10.sp, letterSpacing = 0.4.sp)
                                 }
                             }
                         }
@@ -952,7 +954,7 @@ fun HomeScreen(
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    placeholder = { Text("Search 41+ games (e.g. Aviator, Rummy, Carrom...)", fontSize = 12.sp, color = TextSecondary) },
+                    placeholder = { Text(strings.searchGamesPlaceholder, fontSize = 12.sp, color = TextSecondary) },
                     leadingIcon = {
                         Icon(Icons.Default.Search, contentDescription = "Search Games", tint = GoldPrimary)
                     },
@@ -978,13 +980,13 @@ fun HomeScreen(
                         .testTag("home_game_search_input")
                 )
 
-                val categories = remember(favoriteRoutes.size) {
+                val categories = remember(favoriteRoutes.size, strings) {
                     listOf(
-                        "ALL" to "All Games",
-                        "FAV" to "⭐ Favorites (${favoriteRoutes.size})",
-                        "CRASH" to "⚡ Crash & Fast",
-                        "CASINO" to "🃏 Casino & Cards",
-                        "SKILL" to "🏎️ Arcade & Skill"
+                        "ALL" to strings.allGames,
+                        "FAV" to "${strings.favorites} (${favoriteRoutes.size})",
+                        "CRASH" to strings.crashAndFast,
+                        "CASINO" to strings.casinoAndCards,
+                        "SKILL" to strings.arcadeAndSkill
                     )
                 }
                 LazyRow(
@@ -1038,7 +1040,7 @@ fun HomeScreen(
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = "FEATURED ROYAL GAMES SUITE",
+                    text = strings.featuredRoyalGames,
                     style = MaterialTheme.typography.titleMedium.copy(
                         fontFamily = PlayfairDisplayFontFamily,
                         fontWeight = FontWeight.Black,
@@ -1175,7 +1177,7 @@ fun HomeScreen(
                             Icon(Icons.Default.EmojiEvents, contentDescription = null, tint = GoldPrimary, modifier = Modifier.size(20.dp))
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "🏆 LIVE WINNERS TODAY",
+                                text = strings.liveWinnersToday,
                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Black, color = GoldLight)
                             )
                         }
@@ -1208,7 +1210,7 @@ fun HomeScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Total Won Today:", color = TextSecondary, fontSize = 11.sp)
+                            Text(strings.totalWonToday, color = TextSecondary, fontSize = 11.sp)
                             Text("₹18,45,290.00 Paid Out", color = NeonGreen, fontWeight = FontWeight.Black, fontSize = 12.sp)
                         }
                     }
@@ -1239,7 +1241,7 @@ fun HomeScreen(
                         colors = ButtonDefaults.outlinedButtonColors(containerColor = DarkSurfaceVariant.copy(alpha = 0.4f))
                     ) {
                         Text(
-                            text = if (showAllWinners) "Show Less ▴" else "View All Winners (${fakeWinnersList.size} Players) ▾",
+                            text = if (showAllWinners) strings.showLess else "${strings.viewAllWinners} (${fakeWinnersList.size}) ▾",
                             color = GoldLight,
                             fontWeight = FontWeight.Bold,
                             fontSize = 11.sp

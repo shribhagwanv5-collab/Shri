@@ -37,10 +37,20 @@ import com.example.ui.components.makePhoneCall
 import com.example.ui.components.openWhatsApp
 import androidx.compose.foundation.BorderStroke
 import com.example.ui.theme.*
+import com.example.util.AppLanguage
 import com.example.util.BiometricAuthHelper
+import com.example.util.FirebasePhoneOtpHelper
 import com.example.util.GmailAlertSender
+import com.example.util.LocalAppStrings
+import com.example.util.findActivity
 
 enum class AuthMode { LOGIN, SIGNUP }
+enum class AuthOtpChannel(val label: String) {
+    NONE("No OTP"),
+    SMS("📱 SMS OTP"),
+    WHATSAPP("💬 WhatsApp"),
+    GMAIL("📩 Gmail")
+}
 
 @Composable
 fun AuthScreen(
@@ -51,6 +61,8 @@ fun AuthScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val strings = LocalAppStrings.current
+    val currentLanguageCode by repository.appLanguage.collectAsState()
     val isMiningOnly by repository.isMiningOnlyMode.collectAsState()
     var authMode by remember { mutableStateOf(AuthMode.LOGIN) }
 
@@ -58,6 +70,12 @@ fun AuthScreen(
     var loginMobile by remember { mutableStateOf("9876543210") }
     var loginPassword by remember { mutableStateOf("1234") }
     var isPasswordVisible by remember { mutableStateOf(false) }
+    var useOtpLogin by remember { mutableStateOf(false) }
+    var loginOtpChannel by remember { mutableStateOf(AuthOtpChannel.SMS) }
+    var loginOtpEmail by remember { mutableStateOf("") }
+    var loginOtpCode by remember { mutableStateOf("") }
+    var loginSmsVerificationId by remember { mutableStateOf("") }
+    var loginOtpSentInfo by remember { mutableStateOf<String?>(null) }
 
     // Signup Form State
     var signupName by remember { mutableStateOf("") }
@@ -68,6 +86,10 @@ fun AuthScreen(
     var signupConfirmPassword by remember { mutableStateOf("") }
     var signupReferral by remember { mutableStateOf("") }
     var isSignupPasswordVisible by remember { mutableStateOf(false) }
+    var signupOtpChannel by remember { mutableStateOf(AuthOtpChannel.NONE) }
+    var signupOtpCode by remember { mutableStateOf("") }
+    var signupSmsVerificationId by remember { mutableStateOf("") }
+    var signupOtpSentInfo by remember { mutableStateOf<String?>(null) }
 
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var successMessage by remember { mutableStateOf<String?>(null) }
@@ -78,6 +100,7 @@ fun AuthScreen(
     var showAdminPinDialog by remember { mutableStateOf(false) }
     var authAdminPinInput by remember { mutableStateOf("") }
     var authAdminPinError by remember { mutableStateOf<String?>(null) }
+    var showForgotPasswordDialog by remember { mutableStateOf(false) }
 
     Box(
         modifier = modifier
@@ -130,7 +153,36 @@ fun AuthScreen(
                 textAlign = TextAlign.Center
             )
 
-            Spacer(modifier = Modifier.height(20.dp))
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // Quick 7-Language Switcher Chips right on Auth Screen
+            androidx.compose.foundation.lazy.LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                items(AppLanguage.entries.size) { index ->
+                    val lang = AppLanguage.entries[index]
+                    val isSel = currentLanguageCode == lang.code
+                    Surface(
+                        color = if (isSel) GoldPrimary else DarkSurface,
+                        shape = RoundedCornerShape(99.dp),
+                        border = BorderStroke(1.dp, if (isSel) GoldLight else DarkBorder),
+                        modifier = Modifier
+                            .clickable { repository.setAppLanguage(lang.code) }
+                            .testTag("auth_lang_chip_${lang.code}")
+                    ) {
+                        Text(
+                            text = lang.nativeName,
+                            color = if (isSel) DarkBackground else TextPrimary,
+                            fontWeight = if (isSel) FontWeight.Black else FontWeight.SemiBold,
+                            fontSize = 11.sp,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
 
             // Auth Card with Tabs
             Card(
@@ -163,7 +215,7 @@ fun AuthScreen(
                             },
                             text = {
                                 Text(
-                                    text = "LOGIN (लॉगिन)",
+                                    text = strings.loginTab,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 13.sp,
                                     color = if (authMode == AuthMode.LOGIN) GoldPrimary else TextSecondary
@@ -180,7 +232,7 @@ fun AuthScreen(
                             },
                             text = {
                                 Text(
-                                    text = "SIGN UP (नया खाता)",
+                                    text = strings.signupTab,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 13.sp,
                                     color = if (authMode == AuthMode.SIGNUP) GoldPrimary else TextSecondary
@@ -240,20 +292,79 @@ fun AuthScreen(
                         // LOGIN FORM
                         // ==========================================
                         Text(
-                            text = if (isMiningOnly) "Login to Your ANGPT MINING Account" else "Login to Your 51CLUB Account",
+                            text = strings.loginAccountTitle,
                             style = MaterialTheme.typography.titleMedium.copy(
                                 fontWeight = FontWeight.Bold,
                                 color = TextPrimary
                             )
                         )
 
-                        Spacer(modifier = Modifier.height(14.dp))
+                        Spacer(modifier = Modifier.height(10.dp))
 
-                        // Mobile Number Input
+                        // Password vs OTP Login Mode Switcher
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Surface(
+                                color = if (!useOtpLogin) GoldPrimary.copy(alpha = 0.22f) else DarkSurfaceVariant,
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, if (!useOtpLogin) GoldPrimary else DarkBorder),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        useOtpLogin = false
+                                        errorMessage = null
+                                        successMessage = null
+                                    }
+                                    .testTag("login_mode_password_btn")
+                            ) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp)) {
+                                    Text(
+                                        text = strings.passwordLoginTab,
+                                        color = if (!useOtpLogin) GoldLight else TextSecondary,
+                                        fontWeight = FontWeight.Black,
+                                        fontSize = 12.sp,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                            Surface(
+                                color = if (useOtpLogin) NeonGreen.copy(alpha = 0.18f) else DarkSurfaceVariant,
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, if (useOtpLogin) NeonGreen else DarkBorder),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        useOtpLogin = true
+                                        errorMessage = null
+                                        successMessage = null
+                                    }
+                                    .testTag("login_mode_otp_btn")
+                            ) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp)) {
+                                    Text(
+                                        text = strings.otpLoginTab,
+                                        color = if (useOtpLogin) NeonGreen else TextSecondary,
+                                        fontWeight = FontWeight.Black,
+                                        fontSize = 12.sp,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        // Mobile Number Input (always shown)
                         OutlinedTextField(
                             value = loginMobile,
                             onValueChange = { if (it.length <= 10) loginMobile = it.filter { ch -> ch.isDigit() } },
-                            label = { Text("10-Digit Mobile Number") },
+                            label = { Text(strings.mobileNumberLabel) },
                             leadingIcon = {
                                 Icon(Icons.Default.Phone, contentDescription = null, tint = GoldPrimary)
                             },
@@ -271,69 +382,307 @@ fun AuthScreen(
 
                         Spacer(modifier = Modifier.height(10.dp))
 
-                        // Password / PIN Input
-                        OutlinedTextField(
-                            value = loginPassword,
-                            onValueChange = { loginPassword = it },
-                            label = { Text("Password / Security PIN") },
-                            leadingIcon = {
-                                Icon(Icons.Default.Lock, contentDescription = null, tint = GoldPrimary)
-                            },
-                            trailingIcon = {
-                                IconButton(onClick = { isPasswordVisible = !isPasswordVisible }) {
+                        if (!useOtpLogin) {
+                            // Password / PIN Input
+                            OutlinedTextField(
+                                value = loginPassword,
+                                onValueChange = { loginPassword = it },
+                                label = { Text(strings.passwordPinLabel) },
+                                leadingIcon = {
+                                    Icon(Icons.Default.Lock, contentDescription = null, tint = GoldPrimary)
+                                },
+                                trailingIcon = {
+                                    IconButton(onClick = { isPasswordVisible = !isPasswordVisible }) {
+                                        Icon(
+                                            if (isPasswordVisible) Icons.Default.Visibility else Icons.Default.VisibilityOff,
+                                            contentDescription = "Toggle password visibility",
+                                            tint = TextSecondary
+                                        )
+                                    }
+                                },
+                                visualTransformation = if (isPasswordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                                singleLine = true,
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = GoldPrimary,
+                                    focusedLabelColor = GoldPrimary
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("login_password_input")
+                            )
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End
+                            ) {
+                                TextButton(
+                                    onClick = {
+                                        errorMessage = null
+                                        successMessage = null
+                                        showForgotPasswordDialog = true
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("forgot_password_btn")
+                                ) {
                                     Icon(
-                                        if (isPasswordVisible) Icons.Default.Visibility else Icons.Default.VisibilityOff,
-                                        contentDescription = "Toggle password visibility",
-                                        tint = TextSecondary
+                                        imageVector = Icons.Default.LockReset,
+                                        contentDescription = strings.forgotPasswordBtn,
+                                        tint = GoldPrimary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = strings.forgotPasswordBtn,
+                                        color = GoldLight,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.sp
                                     )
                                 }
-                            },
-                            visualTransformation = if (isPasswordVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                            singleLine = true,
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = GoldPrimary,
-                                focusedLabelColor = GoldPrimary
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("login_password_input")
-                        )
+                            }
 
-                        Spacer(modifier = Modifier.height(14.dp))
+                            Spacer(modifier = Modifier.height(6.dp))
 
-                        // Login Action Button
-                        Button(
-                            enabled = !isSubmitting,
-                            onClick = {
-                                errorMessage = null
-                                successMessage = null
-                                if (loginMobile.length != 10) {
-                                    errorMessage = "Please enter a valid 10-digit mobile number"
-                                    return@Button
+                            // Login Action Button
+                            Button(
+                                enabled = !isSubmitting,
+                                onClick = {
+                                    errorMessage = null
+                                    successMessage = null
+                                    if (loginMobile.length != 10) {
+                                        errorMessage = "Please enter a valid 10-digit mobile number"
+                                        return@Button
+                                    }
+                                    if (loginPassword.isBlank()) {
+                                        errorMessage = "Please enter password or PIN"
+                                        return@Button
+                                    }
+                                    showLoginCaptcha = true
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(50.dp)
+                                    .testTag("login_submit_btn")
+                            ) {
+                                Icon(Icons.Default.Login, contentDescription = null, tint = DarkBackground)
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = strings.loginNowBtn,
+                                    color = DarkBackground,
+                                    fontWeight = FontWeight.Black,
+                                    fontSize = 13.sp,
+                                    maxLines = 1
+                                )
+                            }
+                        } else {
+                            // OTP LOGIN FLOW (SMS Firebase / WhatsApp / Gmail)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                listOf(AuthOtpChannel.SMS, AuthOtpChannel.WHATSAPP, AuthOtpChannel.GMAIL).forEach { ch ->
+                                    val isSel = loginOtpChannel == ch
+                                    Surface(
+                                        color = if (isSel) GoldPrimary.copy(alpha = 0.2f) else DarkBackground,
+                                        shape = RoundedCornerShape(8.dp),
+                                        border = BorderStroke(1.dp, if (isSel) GoldPrimary else DarkBorder),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 42.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable {
+                                                loginOtpChannel = ch
+                                                loginOtpSentInfo = null
+                                                errorMessage = null
+                                            }
+                                            .testTag("login_otp_channel_${ch.name.lowercase()}")
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp)) {
+                                            Text(
+                                                text = ch.label,
+                                                color = if (isSel) GoldLight else TextSecondary,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 10.sp,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
                                 }
-                                if (loginPassword.isBlank()) {
-                                    errorMessage = "Please enter password or PIN"
-                                    return@Button
-                                }
-                                showLoginCaptcha = true
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(50.dp)
-                                .testTag("login_submit_btn")
-                        ) {
-                            Icon(Icons.Default.Login, contentDescription = null, tint = DarkBackground)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "LOGIN NOW (लॉगिन करें)",
-                                color = DarkBackground,
-                                fontWeight = FontWeight.Black,
-                                fontSize = 13.sp,
-                                maxLines = 1
+                            }
+
+                            if (loginOtpChannel == AuthOtpChannel.GMAIL) {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                OutlinedTextField(
+                                    value = loginOtpEmail,
+                                    onValueChange = { loginOtpEmail = it.trim() },
+                                    label = { Text("Registered Gmail ID") },
+                                    placeholder = { Text("name@gmail.com") },
+                                    leadingIcon = { Icon(Icons.Default.Email, contentDescription = null, tint = GoldPrimary) },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                                    singleLine = true,
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedBorderColor = GoldPrimary,
+                                        focusedLabelColor = GoldPrimary
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("login_otp_email_input")
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.height(10.dp))
+
+                            OutlinedButton(
+                                enabled = !isSubmitting,
+                                onClick = {
+                                    errorMessage = null
+                                    successMessage = null
+                                    loginOtpSentInfo = null
+                                    when (loginOtpChannel) {
+                                        AuthOtpChannel.SMS -> {
+                                            val act = context.findActivity()
+                                            if (loginMobile.length != 10) {
+                                                errorMessage = "Please enter a valid 10-digit mobile number"
+                                                return@OutlinedButton
+                                            }
+                                            if (act == null) {
+                                                errorMessage = "Unable to launch SMS OTP from current context"
+                                                return@OutlinedButton
+                                            }
+                                            isSubmitting = true
+                                            FirebasePhoneOtpHelper.sendSmsOtp(
+                                                activity = act,
+                                                mobile10Digits = loginMobile,
+                                                onCodeSent = { verId ->
+                                                    isSubmitting = false
+                                                    loginSmsVerificationId = verId
+                                                    loginOtpSentInfo = "✅ SMS OTP +91 $loginMobile par bhej diya gaya hai!"
+                                                },
+                                                onAutoVerified = {
+                                                    isSubmitting = false
+                                                    repository.completeSmsOtpLogin(loginMobile)
+                                                        .onSuccess { onAuthSuccess(it) }
+                                                        .onFailure { errorMessage = it.message }
+                                                },
+                                                onFailed = { err ->
+                                                    isSubmitting = false
+                                                    errorMessage = err
+                                                }
+                                            )
+                                        }
+
+                                        AuthOtpChannel.WHATSAPP -> {
+                                            isSubmitting = true
+                                            repository.requestWhatsAppOtp(loginMobile, "LOGIN") { ok, msg ->
+                                                isSubmitting = false
+                                                if (ok) loginOtpSentInfo = msg else errorMessage = msg
+                                            }
+                                        }
+
+                                        AuthOtpChannel.GMAIL -> {
+                                            isSubmitting = true
+                                            repository.requestGmailOtp(loginOtpEmail, "LOGIN", mobileHint = loginMobile) { ok, msg ->
+                                                isSubmitting = false
+                                                if (ok) loginOtpSentInfo = msg else errorMessage = msg
+                                            }
+                                        }
+
+                                        AuthOtpChannel.NONE -> Unit
+                                    }
+                                },
+                                border = BorderStroke(1.dp, GoldPrimary),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("login_send_otp_btn")
+                            ) {
+                                Icon(Icons.Default.Sms, contentDescription = null, tint = GoldPrimary, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(strings.sendOtpBtn, color = GoldLight, fontWeight = FontWeight.Black, fontSize = 12.sp)
+                            }
+
+                            if (!loginOtpSentInfo.isNullOrBlank()) {
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(loginOtpSentInfo!!, color = NeonGreen, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
+
+                            Spacer(modifier = Modifier.height(10.dp))
+
+                            OutlinedTextField(
+                                value = loginOtpCode,
+                                onValueChange = { if (it.length <= 6) loginOtpCode = it.filter { c -> c.isDigit() } },
+                                label = { Text(strings.enterOtpLabel) },
+                                leadingIcon = { Icon(Icons.Default.Pin, contentDescription = null, tint = NeonGreen) },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                                singleLine = true,
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = NeonGreen,
+                                    focusedLabelColor = NeonGreen
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("login_otp_input")
                             )
+
+                            Spacer(modifier = Modifier.height(12.dp))
+
+                            Button(
+                                enabled = !isSubmitting,
+                                onClick = {
+                                    errorMessage = null
+                                    successMessage = null
+                                    when (loginOtpChannel) {
+                                        AuthOtpChannel.SMS -> {
+                                            isSubmitting = true
+                                            FirebasePhoneOtpHelper.verifySmsOtpCode(loginSmsVerificationId, loginOtpCode) { verRes ->
+                                                isSubmitting = false
+                                                verRes.onSuccess {
+                                                    repository.completeSmsOtpLogin(loginMobile)
+                                                        .onSuccess { user -> onAuthSuccess(user) }
+                                                        .onFailure { errorMessage = it.message }
+                                                }.onFailure { err ->
+                                                    errorMessage = err.message ?: "Invalid SMS OTP"
+                                                }
+                                            }
+                                        }
+
+                                        AuthOtpChannel.WHATSAPP -> {
+                                            isSubmitting = true
+                                            repository.loginWithWhatsAppOtp(loginMobile, loginOtpCode) { res ->
+                                                isSubmitting = false
+                                                res.onSuccess { onAuthSuccess(it) }
+                                                    .onFailure { errorMessage = it.message ?: "Invalid WhatsApp OTP" }
+                                            }
+                                        }
+
+                                        AuthOtpChannel.GMAIL -> {
+                                            isSubmitting = true
+                                            repository.loginWithGmailOtp(loginOtpEmail, loginOtpCode, loginMobile) { res ->
+                                                isSubmitting = false
+                                                res.onSuccess { onAuthSuccess(it) }
+                                                    .onFailure { errorMessage = it.message ?: "Invalid Gmail OTP" }
+                                            }
+                                        }
+
+                                        AuthOtpChannel.NONE -> Unit
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = NeonGreen),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(50.dp)
+                                    .testTag("login_verify_otp_btn")
+                            ) {
+                                Icon(Icons.Default.VerifiedUser, contentDescription = null, tint = DarkBackground)
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(strings.verifyOtpBtn, color = DarkBackground, fontWeight = FontWeight.Black, fontSize = 13.sp)
+                            }
                         }
 
                         Spacer(modifier = Modifier.height(10.dp))
@@ -407,7 +756,7 @@ fun AuthScreen(
                         // SIGN UP FORM
                         // ==========================================
                         Text(
-                            text = if (isMiningOnly) "Create New Mining Account" else "Create New Player Account",
+                            text = strings.createAccountTitle,
                             style = MaterialTheme.typography.titleMedium.copy(
                                 fontWeight = FontWeight.Bold,
                                 color = TextPrimary
@@ -580,6 +929,134 @@ fun AuthScreen(
                                 .testTag("signup_confirm_password_input")
                         )
 
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        // Signup OTP Channel Selector (Optional Real SMS / WhatsApp / Gmail OTP)
+                        Text(
+                            text = "🔐 OTP Verification (Optional):",
+                            color = GoldLight,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            AuthOtpChannel.entries.forEach { ch ->
+                                val isSel = signupOtpChannel == ch
+                                Surface(
+                                    color = if (isSel) GoldPrimary.copy(alpha = 0.22f) else DarkBackground,
+                                    shape = RoundedCornerShape(8.dp),
+                                    border = BorderStroke(1.dp, if (isSel) GoldPrimary else DarkBorder),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 40.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable {
+                                            signupOtpChannel = ch
+                                            signupOtpSentInfo = null
+                                            errorMessage = null
+                                        }
+                                        .testTag("signup_otp_channel_${ch.name.lowercase()}")
+                                ) {
+                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp)) {
+                                        Text(
+                                            text = ch.label,
+                                            color = if (isSel) GoldLight else TextSecondary,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 9.sp,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        if (signupOtpChannel != AuthOtpChannel.NONE) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                OutlinedTextField(
+                                    value = signupOtpCode,
+                                    onValueChange = { if (it.length <= 6) signupOtpCode = it.filter { c -> c.isDigit() } },
+                                    label = { Text(strings.enterOtpLabel) },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                                    singleLine = true,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("signup_otp_input")
+                                )
+                                OutlinedButton(
+                                    enabled = !isSubmitting,
+                                    onClick = {
+                                        errorMessage = null
+                                        signupOtpSentInfo = null
+                                        when (signupOtpChannel) {
+                                            AuthOtpChannel.SMS -> {
+                                                val act = context.findActivity()
+                                                if (signupMobile.length != 10) {
+                                                    errorMessage = "Please enter 10-digit mobile number first"
+                                                    return@OutlinedButton
+                                                }
+                                                if (act == null) {
+                                                    errorMessage = "Unable to launch SMS OTP"
+                                                    return@OutlinedButton
+                                                }
+                                                isSubmitting = true
+                                                FirebasePhoneOtpHelper.sendSmsOtp(
+                                                    activity = act,
+                                                    mobile10Digits = signupMobile,
+                                                    onCodeSent = { verId ->
+                                                        isSubmitting = false
+                                                        signupSmsVerificationId = verId
+                                                        signupOtpSentInfo = "✅ SMS OTP +91 $signupMobile par bheja gaya!"
+                                                    },
+                                                    onAutoVerified = {
+                                                        isSubmitting = false
+                                                        signupOtpSentInfo = "✅ Phone Auto-Verified! Create Account dabayein."
+                                                    },
+                                                    onFailed = { err ->
+                                                        isSubmitting = false
+                                                        errorMessage = err
+                                                    }
+                                                )
+                                            }
+                                            AuthOtpChannel.WHATSAPP -> {
+                                                isSubmitting = true
+                                                repository.requestWhatsAppOtp(signupMobile, "SIGNUP", signupName) { ok, msg ->
+                                                    isSubmitting = false
+                                                    if (ok) signupOtpSentInfo = msg else errorMessage = msg
+                                                }
+                                            }
+                                            AuthOtpChannel.GMAIL -> {
+                                                isSubmitting = true
+                                                repository.requestGmailOtp(signupEmail, "SIGNUP", signupName, signupMobile) { ok, msg ->
+                                                    isSubmitting = false
+                                                    if (ok) signupOtpSentInfo = msg else errorMessage = msg
+                                                }
+                                            }
+                                            AuthOtpChannel.NONE -> Unit
+                                        }
+                                    },
+                                    border = BorderStroke(1.dp, GoldPrimary),
+                                    modifier = Modifier
+                                        .height(52.dp)
+                                        .testTag("signup_send_otp_btn")
+                                ) {
+                                    Text(strings.sendOtpBtn, color = GoldLight, fontWeight = FontWeight.Black, fontSize = 11.sp)
+                                }
+                            }
+                            if (!signupOtpSentInfo.isNullOrBlank()) {
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(signupOtpSentInfo!!, color = NeonGreen, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+
                         Spacer(modifier = Modifier.height(16.dp))
 
                         // Sign Up Action Button
@@ -610,19 +1087,56 @@ fun AuthScreen(
                                 }
 
                                 isSubmitting = true
-                                val result = repository.registerUser(
-                                    name = signupName,
-                                    mobile = signupMobile,
-                                    pin = signupPassword,
-                                    referralCode = signupReferral,
-                                    email = signupEmail.trim(),
-                                    emailAlertsEnabled = signupEmailAlerts
-                                )
-                                isSubmitting = false
-                                result.onSuccess { user ->
-                                    onAuthSuccess(user)
-                                }.onFailure { e ->
-                                    errorMessage = e.message ?: "Signup failed. Please try again."
+                                when (signupOtpChannel) {
+                                    AuthOtpChannel.NONE -> {
+                                        val result = repository.registerUser(
+                                            name = signupName,
+                                            mobile = signupMobile,
+                                            pin = signupPassword,
+                                            referralCode = signupReferral,
+                                            email = signupEmail.trim(),
+                                            emailAlertsEnabled = signupEmailAlerts
+                                        )
+                                        isSubmitting = false
+                                        result.onSuccess { onAuthSuccess(it) }
+                                            .onFailure { errorMessage = it.message ?: "Signup failed." }
+                                    }
+                                    AuthOtpChannel.SMS -> {
+                                        FirebasePhoneOtpHelper.verifySmsOtpCode(signupSmsVerificationId, signupOtpCode) { verRes ->
+                                            verRes.onSuccess {
+                                                val result = repository.registerUser(
+                                                    name = signupName,
+                                                    mobile = signupMobile,
+                                                    pin = signupPassword,
+                                                    referralCode = signupReferral,
+                                                    email = signupEmail.trim(),
+                                                    emailAlertsEnabled = signupEmailAlerts
+                                                )
+                                                isSubmitting = false
+                                                result.onSuccess { onAuthSuccess(it) }
+                                                    .onFailure { errorMessage = it.message ?: "Signup failed." }
+                                            }.onFailure { err ->
+                                                isSubmitting = false
+                                                errorMessage = err.message ?: "Invalid SMS OTP"
+                                            }
+                                        }
+                                    }
+                                    AuthOtpChannel.WHATSAPP, AuthOtpChannel.GMAIL -> {
+                                        repository.verifySignupOtpAndRegister(
+                                            channel = signupOtpChannel.name,
+                                            name = signupName,
+                                            mobile = signupMobile,
+                                            pin = signupPassword,
+                                            referralCode = signupReferral,
+                                            email = signupEmail.trim(),
+                                            emailAlertsEnabled = signupEmailAlerts,
+                                            otp = signupOtpCode
+                                        ) { res ->
+                                            isSubmitting = false
+                                            res.onSuccess { onAuthSuccess(it) }
+                                                .onFailure { errorMessage = it.message ?: "OTP verification failed" }
+                                        }
+                                    }
                                 }
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = NeonGreen),
@@ -635,7 +1149,7 @@ fun AuthScreen(
                             Icon(Icons.Default.AppRegistration, contentDescription = null, tint = DarkBackground)
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = "SIGN UP & START (खाता बनाएं)",
+                                text = strings.createAccountBtn,
                                 color = DarkBackground,
                                 fontWeight = FontWeight.Black,
                                 fontSize = 14.sp
@@ -911,5 +1425,505 @@ fun AuthScreen(
                 }
             )
         }
+        if (showForgotPasswordDialog) {
+            ForgotPasswordDialog(
+                repository = repository,
+                initialMobile = loginMobile,
+                titleText = strings.resetPasswordTitle,
+                onDismiss = { showForgotPasswordDialog = false },
+                onOpenSupport = {
+                    showForgotPasswordDialog = false
+                    onOpenSupport()
+                },
+                onResetSuccess = { resetMobile, newPwd ->
+                    showForgotPasswordDialog = false
+                    loginMobile = resetMobile
+                    loginPassword = newPwd
+                    errorMessage = null
+                    successMessage = "✅ Password reset successful! Ab aap naye password se Login kar sakte hain."
+                    Toast.makeText(
+                        context,
+                        "✅ Password updated! Login with your new password.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            )
+        }
     }
 }
+
+private enum class ForgotPasswordStep {
+    FIND_ACCOUNT,
+    VERIFY_OWNER,
+    SET_NEW_PASSWORD
+}
+
+@Composable
+private fun ForgotPasswordDialog(
+    repository: GameRepository,
+    initialMobile: String,
+    titleText: String,
+    onDismiss: () -> Unit,
+    onOpenSupport: () -> Unit,
+    onResetSuccess: (mobile: String, newPassword: String) -> Unit
+) {
+    val context = LocalContext.current
+    val biometricEnabled by repository.biometricLoginEnabled.collectAsState()
+    val lastBioMobile by repository.lastBiometricMobile.collectAsState()
+    val adminConfig by repository.adminConfig.collectAsState()
+    val hasOtpProxy = remember(adminConfig.otpBackendProxyUrl) {
+        repository.isWhatsAppAutoApiConfigured()
+    }
+
+    var step by remember { mutableStateOf(ForgotPasswordStep.FIND_ACCOUNT) }
+    var mobileInput by remember { mutableStateOf(initialMobile.filter { it.isDigit() }.take(10)) }
+    var foundAccount by remember { mutableStateOf<GameRepository.ForgotPasswordAccountInfo?>(null) }
+    var verificationInput by remember { mutableStateOf("") }
+    var otpChannel by remember { mutableStateOf("") }
+    var smsVerificationId by remember { mutableStateOf("") }
+    var otpInput by remember { mutableStateOf("") }
+    var otpInfoMsg by remember { mutableStateOf<String?>(null) }
+    var newPassword by remember { mutableStateOf("") }
+    var confirmPassword by remember { mutableStateOf("") }
+    var showNewPwd by remember { mutableStateOf(false) }
+    var isLoading by remember { mutableStateOf(false) }
+    var dialogError by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.LockReset, contentDescription = null, tint = GoldPrimary)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(titleText, color = GoldPrimary, fontWeight = FontWeight.Black, fontSize = 16.sp)
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                when (step) {
+                    ForgotPasswordStep.FIND_ACCOUNT -> {
+                        Text(
+                            text = "Apna registered 10-digit Mobile Number dalein. Hum aapka account verify karke naya Password set karne me madad karenge.",
+                            color = TextSecondary,
+                            fontSize = 12.sp
+                        )
+                        OutlinedTextField(
+                            value = mobileInput,
+                            onValueChange = {
+                                if (it.length <= 10) mobileInput = it.filter { ch -> ch.isDigit() }
+                                dialogError = null
+                            },
+                            label = { Text("10-Digit Mobile Number") },
+                            prefix = { Text("+91 ", color = TextSecondary, fontWeight = FontWeight.Bold) },
+                            leadingIcon = { Icon(Icons.Default.Phone, contentDescription = null, tint = GoldPrimary) },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                            singleLine = true,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = GoldPrimary,
+                                focusedLabelColor = GoldPrimary
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("forgot_mobile_input")
+                        )
+                    }
+
+                    ForgotPasswordStep.VERIFY_OWNER -> {
+                        val acct = foundAccount
+                        if (acct != null) {
+                            val maskedName = acct.name.firstOrNull()?.let { "$it***" } ?: "***"
+                            val maskedId = if (acct.gameId.length >= 4) "${acct.gameId.take(3)}***${acct.gameId.takeLast(1)}" else "***"
+                            val maskedEmail = if (acct.email.contains("@")) {
+                                "${acct.email.take(1)}***@${acct.email.substringAfter("@")}"
+                            } else "Not linked"
+                            Surface(
+                                color = DarkBackground,
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.4f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Text("✅ Account Found (+91 ${acct.mobileNumber})", color = NeonGreen, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                    Text("Hint: Name $maskedName • ID $maskedId • Gmail $maskedEmail", color = GoldLight, fontSize = 11.sp)
+                                }
+                            }
+
+                            Text(
+                                text = "Verification ke liye apna Registered Name, Gmail ID, ya Game ID dalein:",
+                                color = TextSecondary,
+                                fontSize = 11.sp
+                            )
+                            OutlinedTextField(
+                                value = verificationInput,
+                                onValueChange = {
+                                    verificationInput = it
+                                    dialogError = null
+                                },
+                                label = { Text("Registered Name / Gmail / Game ID") },
+                                leadingIcon = { Icon(Icons.Default.VerifiedUser, contentDescription = null, tint = GoldPrimary) },
+                                singleLine = true,
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = GoldPrimary,
+                                    focusedLabelColor = GoldPrimary
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("forgot_verify_input")
+                            )
+
+                            if (biometricEnabled && lastBioMobile == acct.mobileNumber) {
+                                OutlinedButton(
+                                    onClick = {
+                                        dialogError = null
+                                        BiometricAuthHelper.authenticate(
+                                            context = context,
+                                            title = "Verify Account Ownership",
+                                            subtitle = "Use Face ID / Fingerprint to reset password",
+                                            onSuccess = {
+                                                step = ForgotPasswordStep.SET_NEW_PASSWORD
+                                            },
+                                            onError = { err -> dialogError = err }
+                                        )
+                                    },
+                                    border = BorderStroke(1.dp, EmeraldAccent),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("forgot_biometric_verify_btn")
+                                ) {
+                                    Icon(Icons.Default.Fingerprint, contentDescription = null, tint = EmeraldAccent)
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("VERIFY WITH FACE ID / FINGERPRINT", color = EmeraldAccent, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                                }
+                            }
+
+                            HorizontalDivider(color = DarkBorder)
+                            Text("Or verify via OTP (SMS / WhatsApp / Gmail):", color = GoldLight, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                OutlinedButton(
+                                    enabled = !isLoading,
+                                    onClick = {
+                                        val act = context.findActivity()
+                                        if (act == null) {
+                                            dialogError = "Unable to launch SMS OTP"
+                                            return@OutlinedButton
+                                        }
+                                        isLoading = true
+                                        dialogError = null
+                                        FirebasePhoneOtpHelper.sendSmsOtp(
+                                            activity = act,
+                                            mobile10Digits = acct.mobileNumber,
+                                            onCodeSent = { verId ->
+                                                isLoading = false
+                                                smsVerificationId = verId
+                                                otpChannel = "SMS"
+                                                otpInfoMsg = "✅ SMS OTP +91 ${acct.mobileNumber} par bhej diya gaya hai!"
+                                            },
+                                            onAutoVerified = {
+                                                isLoading = false
+                                                step = ForgotPasswordStep.SET_NEW_PASSWORD
+                                            },
+                                            onFailed = { err ->
+                                                isLoading = false
+                                                dialogError = err
+                                            }
+                                        )
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("forgot_send_sms_otp_btn")
+                                ) {
+                                    Text("SMS OTP", fontSize = 10.sp, color = GoldLight, fontWeight = FontWeight.Bold, maxLines = 1)
+                                }
+                                OutlinedButton(
+                                    enabled = !isLoading,
+                                    onClick = {
+                                        isLoading = true
+                                        dialogError = null
+                                        repository.requestWhatsAppOtp(acct.mobileNumber, "FORGOT_PASSWORD", acct.name) { ok, msg ->
+                                            isLoading = false
+                                            if (ok) {
+                                                otpChannel = "WHATSAPP"
+                                                otpInfoMsg = msg
+                                            } else {
+                                                dialogError = msg
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("forgot_send_wa_otp_btn")
+                                ) {
+                                    Text("WhatsApp", fontSize = 10.sp, color = NeonGreen, fontWeight = FontWeight.Bold, maxLines = 1)
+                                }
+                                if (acct.email.isNotBlank()) {
+                                    OutlinedButton(
+                                        enabled = !isLoading,
+                                        onClick = {
+                                            isLoading = true
+                                            dialogError = null
+                                            repository.requestGmailOtp(acct.email, "FORGOT_PASSWORD", acct.name, acct.mobileNumber) { ok, msg ->
+                                                isLoading = false
+                                                if (ok) {
+                                                    otpChannel = "GMAIL"
+                                                    otpInfoMsg = msg
+                                                } else {
+                                                    dialogError = msg
+                                                }
+                                            }
+                                        },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                            .testTag("forgot_send_gmail_otp_btn")
+                                    ) {
+                                        Text("Gmail OTP", fontSize = 10.sp, color = GoldPrimary, fontWeight = FontWeight.Bold, maxLines = 1)
+                                    }
+                                }
+                            }
+                            if (otpChannel.isNotBlank()) {
+                                if (otpInfoMsg != null) {
+                                    Text(otpInfoMsg!!, color = NeonGreen, fontSize = 10.sp)
+                                }
+                                OutlinedTextField(
+                                    value = otpInput,
+                                    onValueChange = { if (it.length <= 6) otpInput = it.filter { c -> c.isDigit() } },
+                                    label = { Text("Enter $otpChannel OTP") },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                                    singleLine = true,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("forgot_otp_input")
+                                )
+                                Button(
+                                    enabled = !isLoading && otpInput.length >= 4,
+                                    onClick = {
+                                        isLoading = true
+                                        dialogError = null
+                                        when (otpChannel) {
+                                            "SMS" -> {
+                                                FirebasePhoneOtpHelper.verifySmsOtpCode(smsVerificationId, otpInput) { res ->
+                                                    isLoading = false
+                                                    res.onSuccess { step = ForgotPasswordStep.SET_NEW_PASSWORD }
+                                                        .onFailure { dialogError = it.message }
+                                                }
+                                            }
+                                            "WHATSAPP" -> {
+                                                repository.verifyWhatsAppOtp(acct.mobileNumber, "FORGOT_PASSWORD", otpInput) { res ->
+                                                    isLoading = false
+                                                    res.onSuccess { step = ForgotPasswordStep.SET_NEW_PASSWORD }
+                                                        .onFailure { dialogError = it.message }
+                                                }
+                                            }
+                                            else -> {
+                                                repository.verifyGmailOtp(acct.email, "FORGOT_PASSWORD", otpInput) { res ->
+                                                    isLoading = false
+                                                    res.onSuccess { step = ForgotPasswordStep.SET_NEW_PASSWORD }
+                                                        .onFailure { dialogError = it.message }
+                                                }
+                                            }
+                                        }
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = NeonGreen),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("forgot_verify_otp_btn")
+                                ) {
+                                    Text("VERIFY OTP", color = DarkBackground, fontWeight = FontWeight.Black)
+                                }
+                            }
+
+                            TextButton(
+                                onClick = onOpenSupport,
+                                modifier = Modifier.align(Alignment.End).heightIn(min = 48.dp)
+                            ) {
+                                Text("Details bhool gaye? 24x7 Support", color = TextSecondary, fontSize = 11.sp)
+                            }
+                        }
+                    }
+
+                    ForgotPasswordStep.SET_NEW_PASSWORD -> {
+                        Text(
+                            text = "✅ Account Verified (+91 $mobileInput). Ab apna naya Password / Security PIN set karein:",
+                            color = NeonGreen,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp
+                        )
+                        OutlinedTextField(
+                            value = newPassword,
+                            onValueChange = {
+                                newPassword = it
+                                dialogError = null
+                            },
+                            label = { Text("New Password / PIN (Min 4 chars)") },
+                            leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null, tint = GoldPrimary) },
+                            trailingIcon = {
+                                IconButton(onClick = { showNewPwd = !showNewPwd }) {
+                                    Icon(
+                                        if (showNewPwd) Icons.Default.Visibility else Icons.Default.VisibilityOff,
+                                        contentDescription = "Toggle password visibility",
+                                        tint = TextSecondary
+                                    )
+                                }
+                            },
+                            visualTransformation = if (showNewPwd) VisualTransformation.None else PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                            singleLine = true,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = GoldPrimary,
+                                focusedLabelColor = GoldPrimary
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("forgot_new_password_input")
+                        )
+                        OutlinedTextField(
+                            value = confirmPassword,
+                            onValueChange = {
+                                confirmPassword = it
+                                dialogError = null
+                            },
+                            label = { Text("Confirm New Password / PIN") },
+                            leadingIcon = { Icon(Icons.Default.LockReset, contentDescription = null, tint = GoldPrimary) },
+                            visualTransformation = if (showNewPwd) VisualTransformation.None else PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                            singleLine = true,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = GoldPrimary,
+                                focusedLabelColor = GoldPrimary
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("forgot_confirm_password_input")
+                        )
+                    }
+                }
+
+                if (isLoading) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = GoldPrimary)
+                }
+                if (dialogError != null) {
+                    Text(
+                        text = dialogError!!,
+                        color = NeonRed,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            when (step) {
+                ForgotPasswordStep.FIND_ACCOUNT -> {
+                    Button(
+                        enabled = !isLoading,
+                        onClick = {
+                            dialogError = null
+                            isLoading = true
+                            repository.lookupAccountForPasswordReset(mobileInput) { res ->
+                                isLoading = false
+                                res.onSuccess { info ->
+                                    foundAccount = info
+                                    step = ForgotPasswordStep.VERIFY_OWNER
+                                }.onFailure { err ->
+                                    dialogError = err.message ?: "Account lookup failed"
+                                }
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("forgot_find_account_btn")
+                    ) {
+                        Text("Find Account", color = DarkBackground, fontWeight = FontWeight.Black)
+                    }
+                }
+
+                ForgotPasswordStep.VERIFY_OWNER -> {
+                    Button(
+                        enabled = !isLoading,
+                        onClick = {
+                            dialogError = null
+                            repository.verifyAccountOwnershipForReset(mobileInput, verificationInput)
+                                .onSuccess {
+                                    step = ForgotPasswordStep.SET_NEW_PASSWORD
+                                }
+                                .onFailure { err ->
+                                    dialogError = err.message ?: "Verification failed"
+                                }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("forgot_verify_details_btn")
+                    ) {
+                        Text("Verify & Continue", color = DarkBackground, fontWeight = FontWeight.Black)
+                    }
+                }
+
+                ForgotPasswordStep.SET_NEW_PASSWORD -> {
+                    Button(
+                        enabled = !isLoading,
+                        onClick = {
+                            dialogError = null
+                            val trimmed = newPassword.trim()
+                            if (trimmed.length < 4) {
+                                dialogError = "New Password/PIN must be at least 4 characters"
+                                return@Button
+                            }
+                            if (trimmed != confirmPassword.trim()) {
+                                dialogError = "Passwords do not match. Please re-enter."
+                                return@Button
+                            }
+                            repository.resetUserPassword(mobileInput, trimmed)
+                                .onSuccess {
+                                    onResetSuccess(mobileInput.filter { it.isDigit() }.takeLast(10), trimmed)
+                                }
+                                .onFailure { err ->
+                                    dialogError = err.message ?: "Failed to update password"
+                                }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = NeonGreen),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("forgot_reset_submit_btn")
+                    ) {
+                        Text("Reset Password", color = DarkBackground, fontWeight = FontWeight.Black)
+                    }
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = {
+                    if (step == ForgotPasswordStep.FIND_ACCOUNT) {
+                        onDismiss()
+                    } else {
+                        dialogError = null
+                        step = ForgotPasswordStep.FIND_ACCOUNT
+                    }
+                },
+                modifier = Modifier.height(48.dp)
+            ) {
+                Text(if (step == ForgotPasswordStep.FIND_ACCOUNT) "Cancel" else "Back", color = TextSecondary)
+            }
+        }
+    )
+}
+

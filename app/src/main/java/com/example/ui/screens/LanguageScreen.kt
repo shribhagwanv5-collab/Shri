@@ -7,11 +7,14 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -28,14 +31,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.GameRepository
 import com.example.ui.theme.*
+import com.example.util.AppLanguage
+import com.example.util.AppLocalizer
+import com.example.util.LocalAppStrings
 import kotlin.math.cos
 import kotlin.math.sin
-
-data class AppLanguageOption(
-    val code: String,
-    val displayName: String,
-    val subtitle: String
-)
 
 @Composable
 fun LanguageScreen(
@@ -47,13 +47,8 @@ fun LanguageScreen(
 
     val context = LocalContext.current
     val selectedLanguage by repository.appLanguage.collectAsState()
-
-    val options = remember {
-        listOf(
-            AppLanguageOption("en", "English", "English (Default)"),
-            AppLanguageOption("hi", "हिंदी", "Hindi (भारत)")
-        )
-    }
+    val strings = LocalAppStrings.current
+    val options = remember { AppLanguage.entries.toList() }
 
     Column(
         modifier = modifier
@@ -76,12 +71,12 @@ fun LanguageScreen(
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Back",
+                        contentDescription = strings.back,
                         tint = TextPrimary
                     )
                 }
                 Text(
-                    text = "Language",
+                    text = strings.languageTitle,
                     style = MaterialTheme.typography.titleMedium.copy(
                         fontWeight = FontWeight.Black,
                         color = GoldPrimary,
@@ -92,16 +87,43 @@ fun LanguageScreen(
             }
         }
 
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 16.dp, vertical = 18.dp),
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            options.forEach { option ->
+            item {
+                Surface(
+                    color = GoldPrimary.copy(alpha = 0.1f),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.45f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Language,
+                            contentDescription = null,
+                            tint = GoldPrimary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = strings.selectLanguageHint,
+                            color = GoldLight,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+
+            items(options, key = { it.code }) { option ->
                 val isSelected = selectedLanguage == option.code
                 Surface(
-                    color = MaterialTheme.colorScheme.surface,
+                    color = if (isSelected) Color(0xFF192231) else MaterialTheme.colorScheme.surface,
                     shape = RoundedCornerShape(14.dp),
                     border = BorderStroke(
                         width = if (isSelected) 1.5.dp else 1.dp,
@@ -112,9 +134,10 @@ fun LanguageScreen(
                         .clip(RoundedCornerShape(14.dp))
                         .clickable {
                             repository.setAppLanguage(option.code)
+                            val updatedStrings = AppLocalizer.forCode(option.code)
                             Toast.makeText(
                                 context,
-                                if (option.code == "hi") "Language selected: हिंदी" else "Language selected: English",
+                                "${updatedStrings.languageSelectedPrefix}: ${option.nativeName}",
                                 Toast.LENGTH_SHORT
                             ).show()
                         }
@@ -127,20 +150,53 @@ fun LanguageScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (option.code == "en") {
-                                UsFlagCircle(modifier = Modifier.size(34.dp))
-                            } else {
-                                IndiaFlagCircle(modifier = Modifier.size(34.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                            Box(contentAlignment = Alignment.Center) {
+                                if (option == AppLanguage.ENGLISH) {
+                                    UsFlagCircle(modifier = Modifier.size(38.dp))
+                                } else {
+                                    IndiaFlagCircle(modifier = Modifier.size(38.dp))
+                                }
+                                Surface(
+                                    color = DarkBackground.copy(alpha = 0.88f),
+                                    shape = RoundedCornerShape(6.dp),
+                                    border = BorderStroke(0.75.dp, GoldPrimary.copy(alpha = 0.65f)),
+                                    modifier = Modifier.align(Alignment.BottomEnd)
+                                ) {
+                                    Text(
+                                        text = option.badgeText,
+                                        color = GoldLight,
+                                        fontSize = 8.5.sp,
+                                        fontWeight = FontWeight.Black,
+                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                    )
+                                }
                             }
                             Spacer(modifier = Modifier.width(14.dp))
                             Column {
-                                Text(
-                                    text = option.displayName,
-                                    color = if (isSelected) GoldLight else TextPrimary,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 16.sp
-                                )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = option.nativeName,
+                                        color = if (isSelected) GoldLight else TextPrimary,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 16.sp
+                                    )
+                                    if (isSelected) {
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Surface(
+                                            color = NeonGreen.copy(alpha = 0.16f),
+                                            shape = RoundedCornerShape(6.dp)
+                                        ) {
+                                            Text(
+                                                text = strings.activeBadge,
+                                                color = NeonGreen,
+                                                fontSize = 9.sp,
+                                                fontWeight = FontWeight.Black,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                }
                                 Text(
                                     text = option.subtitle,
                                     color = TextSecondary,
@@ -152,10 +208,10 @@ fun LanguageScreen(
                         // Circular Radio Check Indicator
                         Surface(
                             shape = CircleShape,
-                            color = if (isSelected) Color(0xFFFF4D4F) else Color.Transparent,
+                            color = if (isSelected) NeonGreen else Color.Transparent,
                             border = BorderStroke(
                                 width = 1.5.dp,
-                                color = if (isSelected) Color(0xFFFF4D4F) else TextSecondary.copy(alpha = 0.55f)
+                                color = if (isSelected) NeonGreen else TextSecondary.copy(alpha = 0.55f)
                             ),
                             modifier = Modifier.size(26.dp)
                         ) {
@@ -164,7 +220,7 @@ fun LanguageScreen(
                                     Icon(
                                         imageVector = Icons.Default.Check,
                                         contentDescription = "Selected",
-                                        tint = Color.White,
+                                        tint = DarkBackground,
                                         modifier = Modifier.size(16.dp)
                                     )
                                 }

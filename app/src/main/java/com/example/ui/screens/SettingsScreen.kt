@@ -31,6 +31,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -39,7 +40,9 @@ import com.example.R
 import com.example.data.GameRepository
 import com.example.ui.components.ProvablyFairModal
 import com.example.ui.theme.*
+import com.example.util.AppLanguage
 import com.example.util.BiometricAuthHelper
+import com.example.util.LocalAppStrings
 
 @Composable
 fun SettingsScreen(
@@ -53,6 +56,7 @@ fun SettingsScreen(
     BackHandler { onBack() }
 
     val context = LocalContext.current
+    val strings = LocalAppStrings.current
     val isMiningOnly by repository.isMiningOnlyMode.collectAsState()
     val darkThemeKey by repository.darkThemeKey.collectAsState()
     val appLanguage by repository.appLanguage.collectAsState()
@@ -75,6 +79,7 @@ fun SettingsScreen(
     var isApplyingRefer by remember { mutableStateOf(false) }
     var referStatusMsg by remember { mutableStateOf("") }
     var referIsError by remember { mutableStateOf(false) }
+    var showChangePasswordDialog by remember { mutableStateOf(false) }
     val clipboardManager = LocalClipboardManager.current
 
     Column(
@@ -105,7 +110,7 @@ fun SettingsScreen(
                 Spacer(modifier = Modifier.width(6.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "SETTINGS & APP INFO",
+                        text = strings.settingsTitle,
                         style = MaterialTheme.typography.titleMedium.copy(
                             fontWeight = FontWeight.Black,
                             color = GoldPrimary,
@@ -550,13 +555,13 @@ fun SettingsScreen(
                         Spacer(modifier = Modifier.width(12.dp))
                         Column {
                             Text(
-                                text = "LANGUAGE OPTION",
+                                text = strings.languageOptionTitle,
                                 color = GoldLight,
                                 fontWeight = FontWeight.Black,
                                 fontSize = 14.sp
                             )
                             Text(
-                                text = "Current: ${if (appLanguage == "hi") "हिंदी" else "English"}",
+                                text = "${strings.currentLabel}: ${AppLanguage.fromCode(appLanguage).nativeName}",
                                 color = NeonGreen,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 11.sp
@@ -569,7 +574,7 @@ fun SettingsScreen(
                         border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.5f))
                     ) {
                         Text(
-                            text = "Change →",
+                            text = strings.changeAction,
                             color = GoldLight,
                             fontWeight = FontWeight.Bold,
                             fontSize = 11.sp,
@@ -603,7 +608,7 @@ fun SettingsScreen(
                         }
                         Spacer(modifier = Modifier.width(12.dp))
                         Column {
-                            Text("EXPERIENCE & ACCOUNT CONTROLS", color = GoldLight, fontWeight = FontWeight.Black, fontSize = 14.sp)
+                            Text(strings.experienceControlsTitle, color = GoldLight, fontWeight = FontWeight.Black, fontSize = 14.sp)
                             Text("Audio FX • Haptics • Daily Deposit Self-Limit • Cloud Sync", color = TextSecondary, fontSize = 11.sp)
                         }
                     }
@@ -819,6 +824,20 @@ fun SettingsScreen(
                             Spacer(modifier = Modifier.width(6.dp))
                             Text("OPEN PROVABLY FAIR BLOCKCHAIN AUDIT 🛡️", color = EmeraldObsidianBg, fontWeight = FontWeight.Black, fontSize = 12.sp)
                         }
+                    }
+
+                    OutlinedButton(
+                        onClick = { showChangePasswordDialog = true },
+                        border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.65f)),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("settings_change_password_btn")
+                    ) {
+                        Icon(Icons.Default.LockReset, contentDescription = null, tint = GoldPrimary, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(strings.changePasswordLabel.uppercase(), color = GoldLight, fontWeight = FontWeight.Black, fontSize = 12.sp)
                     }
                 }
             }
@@ -1214,6 +1233,18 @@ fun SettingsScreen(
             }
         )
     }
+
+    if (showChangePasswordDialog && currentUser != null) {
+        ChangePasswordDialog(
+            repository = repository,
+            titleText = strings.changePasswordLabel,
+            onDismiss = { showChangePasswordDialog = false },
+            onPasswordUpdated = {
+                showChangePasswordDialog = false
+                Toast.makeText(context, "✅ Password successfully updated!", Toast.LENGTH_LONG).show()
+            }
+        )
+    }
 }
 
 @Composable
@@ -1540,3 +1571,206 @@ fun VersionInfoDialog(
         }
     )
 }
+
+@Composable
+private fun ChangePasswordDialog(
+    repository: GameRepository,
+    titleText: String,
+    onDismiss: () -> Unit,
+    onPasswordUpdated: () -> Unit
+) {
+    val context = LocalContext.current
+    val currentUser by repository.currentUser.collectAsState()
+    val user = currentUser ?: return
+
+    var forgotMode by remember { mutableStateOf(false) }
+    var currentPwd by remember { mutableStateOf("") }
+    var verifyIdentityInput by remember { mutableStateOf("") }
+    var identityVerified by remember { mutableStateOf(false) }
+    var newPwd by remember { mutableStateOf("") }
+    var confirmPwd by remember { mutableStateOf("") }
+    var showPasswords by remember { mutableStateOf(false) }
+    var dialogError by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.LockReset, contentDescription = null, tint = GoldPrimary)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(titleText, color = GoldPrimary, fontWeight = FontWeight.Black, fontSize = 16.sp)
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (!forgotMode) {
+                    OutlinedTextField(
+                        value = currentPwd,
+                        onValueChange = {
+                            currentPwd = it
+                            dialogError = null
+                        },
+                        label = { Text("Current Password / PIN") },
+                        leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null, tint = GoldPrimary) },
+                        visualTransformation = if (showPasswords) VisualTransformation.None else PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_current_password_input")
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        TextButton(
+                            onClick = {
+                                forgotMode = true
+                                identityVerified = false
+                                dialogError = null
+                            },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("settings_forgot_current_pwd_btn")
+                        ) {
+                            Text("Current Password bhool gaye? Verify & Reset", color = GoldLight, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                } else if (!identityVerified) {
+                    Text(
+                        text = "Apna Registered Name, Gmail ID, ya Game ID (${user.id.take(3)}***) daalkar verify karein:",
+                        color = TextSecondary,
+                        fontSize = 11.sp
+                    )
+                    OutlinedTextField(
+                        value = verifyIdentityInput,
+                        onValueChange = {
+                            verifyIdentityInput = it
+                            dialogError = null
+                        },
+                        label = { Text("Registered Name / Gmail / Game ID") },
+                        leadingIcon = { Icon(Icons.Default.VerifiedUser, contentDescription = null, tint = GoldPrimary) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            BiometricAuthHelper.authenticate(
+                                context = context,
+                                title = "Verify Ownership",
+                                subtitle = "Use Face ID / Fingerprint to reset password",
+                                onSuccess = { identityVerified = true },
+                                onError = { err -> dialogError = err }
+                            )
+                        },
+                        border = BorderStroke(1.dp, EmeraldAccent),
+                        modifier = Modifier.fillMaxWidth().height(48.dp)
+                    ) {
+                        Icon(Icons.Default.Fingerprint, contentDescription = null, tint = EmeraldAccent)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("OR VERIFY WITH BIOMETRICS", color = EmeraldAccent, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                    }
+                } else {
+                    Text("✅ Verified! Ab naya Password / PIN set karein:", color = NeonGreen, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+
+                if (!forgotMode || identityVerified) {
+                    OutlinedTextField(
+                        value = newPwd,
+                        onValueChange = {
+                            newPwd = it
+                            dialogError = null
+                        },
+                        label = { Text("New Password / PIN (Min 4 chars)") },
+                        leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null, tint = GoldPrimary) },
+                        trailingIcon = {
+                            IconButton(onClick = { showPasswords = !showPasswords }) {
+                                Icon(
+                                    if (showPasswords) Icons.Default.Visibility else Icons.Default.VisibilityOff,
+                                    contentDescription = "Toggle password visibility",
+                                    tint = TextSecondary
+                                )
+                            }
+                        },
+                        visualTransformation = if (showPasswords) VisualTransformation.None else PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_new_password_input")
+                    )
+                    OutlinedTextField(
+                        value = confirmPwd,
+                        onValueChange = {
+                            confirmPwd = it
+                            dialogError = null
+                        },
+                        label = { Text("Confirm New Password / PIN") },
+                        leadingIcon = { Icon(Icons.Default.LockReset, contentDescription = null, tint = GoldPrimary) },
+                        visualTransformation = if (showPasswords) VisualTransformation.None else PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_confirm_password_input")
+                    )
+                }
+
+                if (dialogError != null) {
+                    Text(dialogError!!, color = NeonRed, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    dialogError = null
+                    if (forgotMode && !identityVerified) {
+                        repository.verifyAccountOwnershipForReset(user.mobileNumber, verifyIdentityInput)
+                            .onSuccess { identityVerified = true }
+                            .onFailure { dialogError = it.message ?: "Verification failed" }
+                        return@Button
+                    }
+                    val trimmedNew = newPwd.trim()
+                    if (trimmedNew.length < 4) {
+                        dialogError = "New Password/PIN must be at least 4 characters"
+                        return@Button
+                    }
+                    if (trimmedNew != confirmPwd.trim()) {
+                        dialogError = "Passwords do not match"
+                        return@Button
+                    }
+                    val res = if (forgotMode) {
+                        repository.resetUserPassword(user.mobileNumber, trimmedNew)
+                    } else {
+                        repository.changeLoggedInUserPassword(currentPwd, trimmedNew)
+                    }
+                    res.onSuccess { onPasswordUpdated() }
+                        .onFailure { dialogError = it.message ?: "Failed to update password" }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary),
+                modifier = Modifier
+                    .height(48.dp)
+                    .testTag("settings_password_confirm_btn")
+            ) {
+                Text(
+                    text = if (forgotMode && !identityVerified) "Verify" else "Save Password",
+                    color = DarkBackground,
+                    fontWeight = FontWeight.Black
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, modifier = Modifier.height(48.dp)) {
+                Text("Cancel", color = TextSecondary)
+            }
+        }
+    )
+}
+

@@ -21,6 +21,8 @@ import com.example.model.CryptoHubSection
 import com.example.ui.components.CustomerServiceBotDialog
 import com.example.ui.screens.*
 import com.example.ui.theme.*
+import com.example.util.AppLocalizer
+import com.example.util.LocalAppStrings
 import com.example.util.LuxuryImageLoader
 import com.example.util.configureAppCheck
 
@@ -41,9 +43,13 @@ class StandaloneMiningActivity : FragmentActivity() {
 
         setContent {
             val darkThemeKey by repository.darkThemeKey.collectAsState()
+            val appLanguage by repository.appLanguage.collectAsState()
             val themeStyle = DarkThemeStyle.fromKey(darkThemeKey)
-            MyApplicationTheme(darkTheme = true, themeStyle = themeStyle) {
-                StandaloneMiningAppRoot(repository = repository)
+            val appStrings = remember(appLanguage) { AppLocalizer.forCode(appLanguage) }
+            CompositionLocalProvider(LocalAppStrings provides appStrings) {
+                MyApplicationTheme(darkTheme = true, themeStyle = themeStyle) {
+                    StandaloneMiningAppRoot(repository = repository)
+                }
             }
         }
     }
@@ -53,6 +59,7 @@ class StandaloneMiningActivity : FragmentActivity() {
 fun StandaloneMiningAppRoot(repository: GameRepository) {
     val currentUser by repository.currentUser.collectAsState()
     val selectedCryptoSection by repository.selectedCryptoHubSection.collectAsState()
+    val strings = LocalAppStrings.current
     var currentScreen by remember {
         mutableStateOf(if (currentUser == null) AppScreen.AUTH else AppScreen.CRYPTO_MINING_INVEST)
     }
@@ -98,8 +105,8 @@ fun StandaloneMiningAppRoot(repository: GameRepository) {
                     containerColor = GoldPrimary,
                     contentColor = DarkBackground,
                     shape = RoundedCornerShape(24.dp),
-                    icon = { Icon(Icons.Default.SupportAgent, contentDescription = "24x7 AI Support") },
-                    text = { Text("24x7 AI Help 💬", fontWeight = FontWeight.Black, fontSize = 11.5.sp) },
+                    icon = { Icon(Icons.Default.SupportAgent, contentDescription = strings.help24x7) },
+                    text = { Text(strings.help24x7, fontWeight = FontWeight.Black, fontSize = 11.5.sp) },
                     modifier = Modifier.testTag("mining_floating_ai_support_button")
                 )
             }
@@ -119,8 +126,8 @@ fun StandaloneMiningAppRoot(repository: GameRepository) {
                             repository.setSelectedCryptoHubSection(CryptoHubSection.NORMAL_VIP_PLANS)
                             currentScreen = AppScreen.CRYPTO_MINING_INVEST
                         },
-                        icon = { Icon(Icons.Default.Layers, contentDescription = "Plans") },
-                        label = { Text("Plans", fontSize = 10.sp, fontWeight = FontWeight.Bold) },
+                        icon = { Icon(Icons.Default.Layers, contentDescription = strings.navPlans) },
+                        label = { Text(strings.navPlans, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1) },
                         colors = NavigationBarItemDefaults.colors(
                             selectedIconColor = DarkBackground,
                             selectedTextColor = GoldCream,
@@ -138,8 +145,8 @@ fun StandaloneMiningAppRoot(repository: GameRepository) {
                             repository.setSelectedCryptoHubSection(CryptoHubSection.PORTFOLIO)
                             currentScreen = AppScreen.CRYPTO_MINING_INVEST
                         },
-                        icon = { Icon(Icons.Default.PieChart, contentDescription = "Portfolio") },
-                        label = { Text("Portfolio", fontSize = 10.sp, fontWeight = FontWeight.Bold) },
+                        icon = { Icon(Icons.Default.PieChart, contentDescription = strings.navPortfolio) },
+                        label = { Text(strings.navPortfolio, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1) },
                         colors = NavigationBarItemDefaults.colors(
                             selectedIconColor = DarkBackground,
                             selectedTextColor = GoldCream,
@@ -153,8 +160,8 @@ fun StandaloneMiningAppRoot(repository: GameRepository) {
                     NavigationBarItem(
                         selected = currentScreen == AppScreen.WALLET_DEPOSIT || currentScreen == AppScreen.WALLET_WITHDRAW,
                         onClick = { currentScreen = AppScreen.WALLET_DEPOSIT },
-                        icon = { Icon(Icons.Default.QrCode2, contentDescription = "UPI Gateway") },
-                        label = { Text("UPI Pay", fontSize = 10.sp, fontWeight = FontWeight.Bold) },
+                        icon = { Icon(Icons.Default.QrCode2, contentDescription = strings.navUpiPay) },
+                        label = { Text(strings.navUpiPay, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1) },
                         colors = NavigationBarItemDefaults.colors(
                             selectedIconColor = DarkBackground,
                             selectedTextColor = GoldCream,
@@ -168,8 +175,8 @@ fun StandaloneMiningAppRoot(repository: GameRepository) {
                     NavigationBarItem(
                         selected = currentScreen == AppScreen.USER_STATS,
                         onClick = { currentScreen = AppScreen.USER_STATS },
-                        icon = { Icon(Icons.Default.Person, contentDescription = "Account") },
-                        label = { Text("Account", fontSize = 10.sp, fontWeight = FontWeight.Bold) },
+                        icon = { Icon(Icons.Default.Person, contentDescription = strings.navAccount) },
+                        label = { Text(strings.navAccount, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1) },
                         colors = NavigationBarItemDefaults.colors(
                             selectedIconColor = DarkBackground,
                             selectedTextColor = GoldCream,

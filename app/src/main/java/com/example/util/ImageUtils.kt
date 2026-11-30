@@ -395,4 +395,28 @@ object ImageUtils {
             onResult(null)
         }
     }
+
+    /**
+     * Runs on-device ML Kit Text Recognition and returns both best-match UTR and full OCR text.
+     */
+    fun extractReceiptOcrSnapshot(bitmap: Bitmap, onResult: (utr: String?, fullText: String) -> Unit) {
+        try {
+            val image = InputImage.fromBitmap(bitmap, 0)
+            val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+            recognizer.process(image)
+                .addOnSuccessListener { visionText ->
+                    val fullText = visionText.text.orEmpty()
+                    extractUtrFromBitmap(bitmap) { utr ->
+                        onResult(utr, fullText)
+                    }
+                }
+                .addOnFailureListener { e ->
+                    Log.e(TAG, "ML Kit snapshot OCR failed: ${e.message}")
+                    onResult(null, "")
+                }
+        } catch (e: Exception) {
+            Log.e(TAG, "Exception during extractReceiptOcrSnapshot: ${e.message}")
+            onResult(null, "")
+        }
+    }
 }

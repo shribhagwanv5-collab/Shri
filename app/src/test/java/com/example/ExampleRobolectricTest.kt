@@ -701,6 +701,334 @@ class ExampleRobolectricTest {
     repository.resolveBigSmallRound()
     assertEquals(com.example.model.BigSmallChoice.SMALL, repository.bigSmallHistory.value.first().choice)
   }
+
+  @Test
+  fun `verify all 7 languages localize and persist across repository reload`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val instanceField = GameRepository::class.java.getDeclaredField("instance")
+    instanceField.isAccessible = true
+
+    val languages = com.example.util.AppLanguage.entries
+    assertEquals(7, languages.size)
+    assertEquals(listOf("en", "hi", "mr", "gu", "ta", "kn", "te"), languages.map { it.code })
+
+    val labels = mutableSetOf<String>()
+    languages.forEach { lang ->
+      val localized = com.example.util.AppLocalizer.forCode(lang.code)
+      assert(localized.tabDeposit.isNotBlank())
+      assert(localized.depositStatement.isNotBlank())
+      assert(localized.screenshotLabel.isNotBlank())
+      labels.add(localized.tabDeposit)
+    }
+    assertEquals(7, labels.size)
+
+    instanceField.set(null, null)
+    val repo = GameRepository.getInstance(context)
+    languages.forEach { lang ->
+      repo.setAppLanguage(lang.code)
+      assertEquals(lang.code, repo.appLanguage.value)
+    }
+
+    // Verify Marathi persists across cold reload
+    repo.setAppLanguage("mr")
+    instanceField.set(null, null)
+    val reloaded = GameRepository.getInstance(context)
+    assertEquals("mr", reloaded.appLanguage.value)
+    reloaded.setAppLanguage("en")
+  }
+
+  @Test
+  fun `verify deposit screenshot remark and agent remark persist across reload`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val instanceField = GameRepository::class.java.getDeclaredField("instance")
+    instanceField.isAccessible = true
+    instanceField.set(null, null)
+
+    val repo = GameRepository.getInstance(context)
+    val mobile = "9876504455"
+    assert(repo.loginWithMobile(mobile, "Screenshot Tester").isSuccess)
+
+    // 1. Create deposit without screenshot first, with custom user remark
+    val ok = repo.depositViaGateway(
+      amount = 2000.0,
+      utrNumber = "512345678901",
+      paymentMethod = "UPI (BharatPe Gateway)",
+      receiptImageBase64 = "",
+      userRemark = "Paid from PhonePe"
+    )
+    assert(ok)
+
+    val pendingTxn = repo.transactions.value.first { it.utrNumber == "512345678901" }
+    assert(pendingTxn.remarks.contains("Paid from PhonePe"))
+    assertEquals("Awaiting Admin Verification", pendingTxn.agentRemark)
+    assertEquals("", pendingTxn.receiptImageBase64)
+
+    // 2. Attach screenshot later from Deposit Statement
+    val sampleBase64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+    assert(repo.attachDepositScreenshot(pendingTxn.id, sampleBase64, "Updated Receipt"))
+
+    // 3. Admin approves with custom Agent Remark
+    repo.approveTransaction(pendingTxn.id, agentRemark = "Verified via Bank Statement")
+
+    val updatedTxn = repo.transactions.value.first { it.id == pendingTxn.id }
+    assertEquals(sampleBase64, updatedTxn.receiptImageBase64)
+    assertEquals("Verified via Bank Statement", updatedTxn.agentRemark)
+    assertEquals(com.example.model.TransactionStatus.APPROVED, updatedTxn.status)
+
+    // 4. Cold reload preserves receipt screenshot and agent remark
+    instanceField.set(null, null)
+    val reloaded = GameRepository.getInstance(context)
+    val restoredTxn = reloaded.transactions.value.first { it.id == pendingTxn.id }
+    assertEquals(sampleBase64, restoredTxn.receiptImageBase64)
+    assertEquals("Verified via Bank Statement", restoredTxn.agentRemark)
+  }
+
+  @Test
+  fun `verify firebase ai receipt evaluator classifies authentic, fake, mismatch, and pending receipts`() {
+    val req = com.example.util.PaymentVerificationRequest(
+      expectedAmount = 1000.0,
+      expectedUtr = "431289123456",
+      expectedUpiId = "merchant@upi",
+      hasScreenshotBitmap = true
+    )
+
+    val authenticJson = """
+      {
+        "isAuthenticPaymentScreenshot": true,
+        "paymentStatus": "SUCCESS",
+        "detectedAmountInr": 1000.0,
+        "detectedUtr": "431289123456",
+        "receiverUpiOrName": "merchant@upi",
+        "paymentApp": "PhonePe",
+        "confidenceScore": 96,
+        "reason": "Genuine PhonePe completed receipt matching ₹1000 and UTR."
+      }
+    """.trimIndent()
+    val validRes = com.example.util.FirebaseAiPaymentVerificationService.evaluateAiReceiptJson(authenticJson, req)
+    assertEquals(com.example.util.VerificationStatus.AI_VERIFIED_AUTHENTIC, validRes.status)
+    assertEquals("431289123456", validRes.detectedUtr)
+    assertEquals("PhonePe", validRes.detectedAppName)
+    assertEquals(true, validRes.isAuthentic)
+    assertEquals(true, validRes.hasPaidKeywords)
+
+    val wrongAmountJson = """
+      {
+        "isAuthenticPaymentScreenshot": true,
+        "paymentStatus": "SUCCESS",
+        "detectedAmountInr": 500.0,
+        "detectedUtr": "431289123456",
+        "receiverUpiOrName": "merchant@upi",
+        "paymentApp": "Google Pay",
+        "confidenceScore": 92,
+        "reason": "Amount mismatch."
+      }
+    """.trimIndent()
+    val wrongAmountRes = com.example.util.FirebaseAiPaymentVerificationService.evaluateAiReceiptJson(wrongAmountJson, req)
+    assertEquals(com.example.util.VerificationStatus.FAKE_OR_MISMATCH, wrongAmountRes.status)
+
+    val fakeJson = """
+      {
+        "isAuthenticPaymentScreenshot": false,
+        "paymentStatus": "SUCCESS",
+        "detectedAmountInr": 1000.0,
+        "detectedUtr": "431289123456",
+        "receiverUpiOrName": "merchant@upi",
+        "paymentApp": "Paytm",
+        "confidenceScore": 20,
+        "reason": "Tampered font detected."
+      }
+    """.trimIndent()
+    val fakeRes = com.example.util.FirebaseAiPaymentVerificationService.evaluateAiReceiptJson(fakeJson, req)
+    assertEquals(com.example.util.VerificationStatus.FAKE_OR_MISMATCH, fakeRes.status)
+
+    val lowConfidenceJson = """
+      {
+        "isAuthenticPaymentScreenshot": true,
+        "paymentStatus": "SUCCESS",
+        "detectedAmountInr": 1000.0,
+        "detectedUtr": "431289123456",
+        "receiverUpiOrName": "merchant@upi",
+        "paymentApp": "BHIM",
+        "confidenceScore": 60,
+        "reason": "Slightly blurry screenshot."
+      }
+    """.trimIndent()
+    val lowConfRes = com.example.util.FirebaseAiPaymentVerificationService.evaluateAiReceiptJson(lowConfidenceJson, req)
+    assertEquals(com.example.util.VerificationStatus.NEEDS_ADMIN_REVIEW, lowConfRes.status)
+  }
+
+  @Test
+  fun `verify ai auto-approve deposit credits balance immediately and prevents duplicate utr`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val instanceField = GameRepository::class.java.getDeclaredField("instance")
+    instanceField.isAccessible = true
+    instanceField.set(null, null)
+
+    val repo = GameRepository.getInstance(context)
+    val phone = "9876501122"
+    assert(repo.loginWithMobile(phone, "AI Tester").isSuccess)
+    val initialDepositBal = repo.currentUser.value?.wallet?.depositBalance ?: 0.0
+
+    val firstResult = repo.depositAndAutoApproveByAi(
+      amount = 1000.0,
+      utrNumber = "512345678901",
+      paymentMethod = "UPI (PhonePe)",
+      receiptImageBase64 = "ZmFrZUJhc2U2NFByb29m",
+      userRemark = "AI test deposit",
+      aiAppName = "PhonePe",
+      aiConfidence = 96
+    )
+    assertEquals(true, firstResult.isSuccess)
+    val approvedTxn = firstResult.getOrNull()!!
+    assertEquals(com.example.model.TransactionStatus.APPROVED, approvedTxn.status)
+    assertEquals(initialDepositBal + 1000.0, repo.currentUser.value?.wallet?.depositBalance ?: 0.0, 0.01)
+
+    val dupResult = repo.depositAndAutoApproveByAi(
+      amount = 1000.0,
+      utrNumber = "512345678901",
+      paymentMethod = "UPI (PhonePe)",
+      receiptImageBase64 = "ZmFrZUJhc2U2NFByb29m"
+    )
+    assertEquals(true, dupResult.isFailure)
+
+    // Promote an existing PENDING deposit via AI verification
+    val pendingOk = repo.depositViaGateway(
+      amount = 500.0,
+      utrNumber = "612345678902",
+      paymentMethod = "UPI (BharatPe Gateway)",
+      receiptImageBase64 = ""
+    )
+    assertEquals(true, pendingOk)
+    val pendingTxn = repo.transactions.value.first { it.utrNumber == "612345678902" }
+    val promoteRes = repo.aiVerifyAndAutoApproveExistingDeposit(
+      txnId = pendingTxn.id,
+      receiptImageBase64 = "ZmFrZUJhc2U2NFByb29m",
+      aiAppName = "Google Pay",
+      aiConfidence = 94
+    )
+    assertEquals(true, promoteRes.isSuccess)
+    assertEquals(com.example.model.TransactionStatus.APPROVED, promoteRes.getOrNull()?.status)
+    assertEquals(initialDepositBal + 1500.0, repo.currentUser.value?.wallet?.depositBalance ?: 0.0, 0.01)
+  }
+
+  @Test
+  fun `verify forgot password lookup ownership verification reset and login with new password`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val instanceField = GameRepository::class.java.getDeclaredField("instance")
+    instanceField.isAccessible = true
+    instanceField.set(null, null)
+
+    val repo = GameRepository.getInstance(context)
+    val mobile = "9876507788"
+    val regRes = repo.registerUser(
+      name = "Rohan Sharma",
+      mobile = mobile,
+      pin = "OldPin@1",
+      email = "rohan.test@gmail.com"
+    )
+    assertEquals(true, regRes.isSuccess)
+    val user = regRes.getOrNull()!!
+    val originalGameId = user.id
+
+    // 1. Lookup account for password reset
+    var lookupInfo: GameRepository.ForgotPasswordAccountInfo? = null
+    repo.lookupAccountForPasswordReset(mobile) { res ->
+      assertEquals(true, res.isSuccess)
+      lookupInfo = res.getOrNull()
+    }
+    assertEquals(originalGameId, lookupInfo?.gameId)
+
+    // 2. Ownership verification rejects wrong input, accepts Name / Email / Game ID
+    assertEquals(true, repo.verifyAccountOwnershipForReset(mobile, "Wrong Name").isFailure)
+    assertEquals(true, repo.verifyAccountOwnershipForReset(mobile, "rohan sharma").isSuccess)
+    assertEquals(true, repo.verifyAccountOwnershipForReset(mobile, "rohan.test@gmail.com").isSuccess)
+    assertEquals(true, repo.verifyAccountOwnershipForReset(mobile, originalGameId).isSuccess)
+
+    // 3. Reset password -> updates PIN, preserves Game ID, persists across reload
+    val resetRes = repo.resetUserPassword(mobile, "NewPass@99")
+    assertEquals(true, resetRes.isSuccess)
+    assertEquals("NewPass@99", resetRes.getOrNull()?.securityPin)
+
+    repo.logout()
+    assertEquals(true, repo.loginWithCredentials(mobile, "OldPin@1").isFailure)
+    val loginNewRes = repo.loginWithCredentials(mobile, "NewPass@99")
+    assertEquals(true, loginNewRes.isSuccess)
+    assertEquals(originalGameId, loginNewRes.getOrNull()?.id)
+
+    // 4. Logged-in user can change password
+    assertEquals(true, repo.changeLoggedInUserPassword("WrongOld", "NextPass@2").isFailure)
+    assertEquals(true, repo.changeLoggedInUserPassword("NewPass@99", "NextPass@2").isSuccess)
+
+    instanceField.set(null, null)
+    val reloaded = GameRepository.getInstance(context)
+    assertEquals(true, reloaded.loginWithCredentials(mobile, "NextPass@2").isSuccess)
+  }
+
+  @Test
+  fun `verify otp config defaults proxy fallback and sms otp login`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val instanceField = GameRepository::class.java.getDeclaredField("instance")
+    instanceField.isAccessible = true
+    instanceField.set(null, null)
+
+    val repo = GameRepository.getInstance(context)
+
+    // 1. Default OTP switches should be enabled while keeping Password login optional
+    assertEquals(true, repo.adminConfig.value.isWhatsAppOtpEnabled)
+    assertEquals(true, repo.adminConfig.value.isGmailOtpEnabled)
+    assertEquals(false, repo.adminConfig.value.requireWhatsAppOtpOnLogin)
+    assertEquals(false, repo.adminConfig.value.requireGmailOtpOnLogin)
+
+    // 2. Proxy URL resolves from gmailWebhookUrl fallback and prefers otpBackendProxyUrl
+    repo.updateOtpBackendProxyUrl("")
+    repo.updateGmailAlertSettings(
+      isEnabled = true,
+      adminGmail = "admin.test@gmail.com",
+      sendToPlayer = true,
+      sendToAdmin = true,
+      webhookUrl = "https://script.google.com/macros/s/fallback-proxy/exec"
+    )
+    assertEquals("https://script.google.com/macros/s/fallback-proxy/exec", repo.resolvedOtpProxyUrl())
+    assertEquals(true, repo.isWhatsAppAutoApiConfigured())
+
+    repo.updateOtpBackendProxyUrl("https://script.google.com/macros/s/primary-otp/exec")
+    assertEquals("https://script.google.com/macros/s/primary-otp/exec", repo.resolvedOtpProxyUrl())
+
+    // 3. completeSmsOtpLogin logs into existing account preserving Game ID & balance
+    val existingMobile = "9876543219"
+    val regRes = repo.registerUser(
+      name = "Amit Verma",
+      mobile = existingMobile,
+      pin = "Secret@1"
+    )
+    assertEquals(true, regRes.isSuccess)
+    val registered = regRes.getOrNull()!!
+    val originalId = registered.id
+    val originalBalance = registered.wallet.totalBalance
+
+    repo.logout()
+    val smsExistingRes = repo.completeSmsOtpLogin(existingMobile)
+    assertEquals(true, smsExistingRes.isSuccess)
+    assertEquals(originalId, smsExistingRes.getOrNull()?.id)
+    assertEquals(originalBalance, smsExistingRes.getOrNull()?.wallet?.totalBalance ?: 0.0, 0.01)
+
+    // Persists active session across reload
+    instanceField.set(null, null)
+    val reloaded = GameRepository.getInstance(context)
+    assertEquals(existingMobile, reloaded.currentUser.value?.mobileNumber)
+    assertEquals(originalId, reloaded.currentUser.value?.id)
+
+    // 4. Frozen account is rejected during SMS OTP login
+    reloaded.freezeUserAccount(originalId, "Suspicious activity")
+    reloaded.logout()
+    val frozenRes = reloaded.completeSmsOtpLogin(existingMobile)
+    assertEquals(true, frozenRes.isFailure)
+
+    // 5. New valid mobile number auto-creates an account on SMS OTP login
+    val freshRes = reloaded.completeSmsOtpLogin("+91 9811223344")
+    assertEquals(true, freshRes.isSuccess)
+    assertEquals("9811223344", freshRes.getOrNull()?.mobileNumber)
+  }
 }
 
 

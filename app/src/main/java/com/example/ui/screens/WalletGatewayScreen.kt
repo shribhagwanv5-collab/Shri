@@ -429,7 +429,8 @@ fun DepositTab(
                                 expectedUpiId = currentActiveUpi,
                                 ocrText = "",
                                 hasScreenshotBitmap = true,
-                                receiptBitmap = bmp
+                                receiptBitmap = bmp,
+                                context = context.applicationContext
                             )
                         )
                         aiVerificationResult = res
@@ -1400,7 +1401,8 @@ fun DepositTab(
                                                 expectedUpiId = activeUpiId,
                                                 ocrText = ocrFullText,
                                                 hasScreenshotBitmap = bmp != null,
-                                                receiptBitmap = bmp
+                                                receiptBitmap = bmp,
+                                                context = context.applicationContext
                                             )
                                         )
                                         aiVerificationResult = res
@@ -2762,7 +2764,8 @@ fun PassbookTab(
                                     expectedUpiId = repository.adminConfig.value.merchantUpiId,
                                     ocrText = "",
                                     hasScreenshotBitmap = true,
-                                    receiptBitmap = bmp
+                                    receiptBitmap = bmp,
+                                    context = context.applicationContext
                                 )
                             )
                             if (verRes.status == VerificationStatus.AI_VERIFIED_AUTHENTIC) {

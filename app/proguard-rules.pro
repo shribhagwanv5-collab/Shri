@@ -28,10 +28,20 @@
 -dontwarn javax.annotation.**
 
 -keepattributes Signature,InnerClasses,EnclosingMethod,RuntimeVisibleAnnotations,RuntimeVisibleParameterAnnotations
+-keepattributes *Annotation*
 -keepclassmembers class * {
     @androidx.annotation.Keep <methods>;
 }
 -keep class com.example.model.** { *; }
+-keep class com.google.firebase.provider.FirebaseInitProvider { *; }
+-keep class com.google.firebase.FirebaseApp { *; }
+-keep class com.google.firebase.FirebaseOptions { *; }
+-keep class com.google.firebase.FirebaseOptions$Builder { *; }
+-keep class com.google.firebase.components.** { *; }
+-keep class com.google.firebase.ai.** { *; }
+-keep class com.google.firebase.appcheck.** { *; }
+-keep class com.google.firebase.firestore.** { *; }
+-keep class com.google.firebase.auth.** { *; }
 -keepclassmembers class com.google.firebase.** { *; }
 -keep class androidx.credentials.** { *; }
 -keep class com.google.android.libraries.identity.googleid.** { *; }

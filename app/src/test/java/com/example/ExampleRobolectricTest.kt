@@ -1105,6 +1105,66 @@ class ExampleRobolectricTest {
       }
     )
   }
+
+  @Test
+  fun aviatorProvidersShowDistinctResultsAndIndependentStates() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val repo = GameRepository.getInstance(context)
+
+    val distinctTopMultipliers = mutableSetOf<Double>()
+    val distinctHistoryLists = mutableSetOf<List<Double>>()
+    val distinctPlayerCounts = mutableSetOf<Int>()
+
+    com.example.model.AviatorProvider.values().forEach { provider ->
+      repo.setAviatorProvider(provider)
+      assertEquals(provider, repo.adminConfig.value.selectedAviatorProvider)
+
+      val historyForProvider = repo.crashHistory.value
+      assertEquals(true, historyForProvider.isNotEmpty())
+      distinctTopMultipliers.add(historyForProvider.first().multiplier)
+      distinctHistoryLists.add(historyForProvider.map { it.multiplier })
+      distinctPlayerCounts.add(repo.aviatorOnlinePlayers.value)
+    }
+
+    // All 5 Aviator engines must have completely separate crash histories
+    assertEquals(com.example.model.AviatorProvider.values().size, distinctTopMultipliers.size)
+    assertEquals(com.example.model.AviatorProvider.values().size, distinctHistoryLists.size)
+    assertEquals(true, distinctPlayerCounts.size >= 3)
+
+    // Verify providerCrashHistories exposes independent lists for every engine
+    val mapHist = repo.providerCrashHistories.value
+    assertEquals(com.example.model.AviatorProvider.values().size, mapHist.size)
+    assertEquals(
+      true,
+      mapHist[com.example.model.AviatorProvider.SPRIBE]?.firstOrNull()?.multiplier !=
+        mapHist[com.example.model.AviatorProvider.TURBO_JETX]?.firstOrNull()?.multiplier
+    )
+  }
+
+  @Test
+  fun paymentVerificationAiServiceHandlesUninitializedFirebaseGracefully() = kotlinx.coroutines.runBlocking {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val service = com.example.util.FirebaseAiPaymentVerificationService()
+    val sampleBitmap = android.graphics.Bitmap.createBitmap(64, 64, android.graphics.Bitmap.Config.ARGB_8888)
+
+    val result = service.verifyPaymentReceipt(
+      com.example.util.PaymentVerificationRequest(
+        expectedAmount = 500.0,
+        expectedUtr = "926430371544",
+        expectedUpiId = "51club@ybl",
+        ocrText = "Paid 500",
+        hasScreenshotBitmap = true,
+        receiptBitmap = sampleBitmap,
+        context = context
+      )
+    )
+
+    // Must never crash with uncaught IllegalStateException or surface raw Default FirebaseApp not initialized crash
+    assertEquals(
+      false,
+      result.details.contains("Default FirebaseApp is not initialized", ignoreCase = true)
+    )
+  }
 }
 
 

@@ -8,18 +8,35 @@ plugins {
   alias(libs.plugins.google.services)
 }
 
+val isAdminAppBuild = providers.gradleProperty("buildAdminApp")
+  .map { it.equals("true", ignoreCase = true) }
+  .orElse(false)
+  .get()
+
 android {
   namespace = "com.example"
   compileSdk = 35
 
   defaultConfig {
-    applicationId = "com.aistudio.ganeshgames.v2"
+    applicationId = if (isAdminAppBuild) {
+      "com.aistudio.ganeshadmin.v3"
+    } else {
+      "com.aistudio.ganeshgames.v2"
+    }
     minSdk = 24
     targetSdk = 34
-    versionCode = 35
-    versionName = "3.5"
+    versionCode = 36
+    versionName = "3.6"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+  }
+
+  if (isAdminAppBuild) {
+    sourceSets {
+      getByName("main") {
+        manifest.srcFile("src/admin/AndroidManifest.xml")
+      }
+    }
   }
 
   androidResources {

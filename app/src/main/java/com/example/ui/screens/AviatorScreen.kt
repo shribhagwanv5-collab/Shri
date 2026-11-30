@@ -86,6 +86,10 @@ fun AviatorScreen(
     var betsTab by remember { mutableStateOf(0) }
     var selectedHistoryItem by remember { mutableStateOf<AviatorHistoryItem?>(null) }
 
+    LaunchedEffect(activeProvider) {
+        selectedHistoryItem = null
+    }
+
     val walletBalance = currentUser?.wallet?.totalBalance ?: 0.0
     val electricBlue = Color(0xFF2979FF)
 
@@ -279,8 +283,8 @@ fun AviatorScreen(
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
-                            text = "RESULTS",
-                            color = GoldLight,
+                            text = "${activeProvider.brandName.split(" ").last().uppercase()} RESULTS",
+                            color = providerThemeColor,
                             fontSize = 9.sp,
                             fontWeight = FontWeight.Black
                         )
@@ -295,7 +299,10 @@ fun AviatorScreen(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        items(topResults) { item ->
+                        items(
+                            items = topResults,
+                            key = { item -> "${activeProvider.id}_${item.multiplier}_${System.identityHashCode(item)}" }
+                        ) { item ->
                             HistoryPill(
                                 item = item,
                                 onClick = { selectedHistoryItem = item }

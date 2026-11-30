@@ -70,14 +70,17 @@ jobs:
           fi
 
           gradle :app:assembleRelease :app:bundleRelease --no-daemon --no-configuration-cache --stacktrace -Dorg.gradle.jvmargs="-Xmx2560m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8" -Dorg.gradle.workers.max=2
-          cp app/build/outputs/apk/release/app-release.apk release-out/51CLUB-v3.5-release.apk
-          cp app/build/outputs/bundle/release/app-release.aab release-out/51CLUB-v3.5-release.aab
+          cp app/build/outputs/apk/release/app-release.apk release-out/51CLUB-v3.6-release.apk
+          cp app/build/outputs/bundle/release/app-release.aab release-out/51CLUB-v3.6-release.aab
+
+          gradle :app:assembleRelease -PbuildAdminApp=true --no-daemon --no-configuration-cache --stacktrace -Dorg.gradle.jvmargs="-Xmx2560m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8" -Dorg.gradle.workers.max=2
+          cp app/build/outputs/apk/release/app-release.apk release-out/51CLUB-Admin-v3.6-release.apk
           rm -f "$KEYSTORE_PATH"
 
       - name: Upload Build Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: 51CLUB-v3.5-release
+          name: 51CLUB-v3.6-release
           path: release-out/*
           retention-days: 30
 
@@ -85,12 +88,13 @@ jobs:
         continue-on-error: true
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v3.5-release-${{ github.run_number }}
-          name: 51CLUB v3.5 Release (Build 35 - Run ${{ github.run_number }})
+          tag_name: v3.6-release-${{ github.run_number }}
+          name: 51CLUB v3.6 Release (Build 36 - Run ${{ github.run_number }})
           body: |
-            Release-mode builds (debuggable=false) for 51CLUB v3.5 (Build 35):
-            - `51CLUB-v3.5-release.apk` (Direct phone install & Indus Appstore)
-            - `51CLUB-v3.5-release.aab` (App Bundle for Indus Appstore / Play Console)
+            Release-mode builds (debuggable=false) for 51CLUB v3.6 (Build 36):
+            - `51CLUB-v3.6-release.apk` (Player Game App - Direct phone install)
+            - `51CLUB-Admin-v3.6-release.apk` (Separate Admin Panel App - Direct phone install)
+            - `51CLUB-v3.6-release.aab` (App Bundle for Play Console / Indus Appstore)
             Note: For updating an existing live store listing with your original key, set `UPLOAD_KEYSTORE_BASE64`, `STORE_PASSWORD`, and `KEY_PASSWORD` in GitHub Repository Secrets.
           files: release-out/*
           make_latest: true

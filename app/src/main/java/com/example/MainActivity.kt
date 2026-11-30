@@ -74,7 +74,6 @@ fun MainAppRoot(repository: GameRepository) {
     val lockContext = LocalContext.current
 
     var currentScreen by remember { mutableStateOf(AppScreen.HOME) }
-    var showAuthAdminPanel by remember { mutableStateOf(false) }
     var showSupportDialog by remember { mutableStateOf(false) }
     var showFirstDepositPopup by remember { mutableStateOf(false) }
     var hasAutoShownPopupThisSession by remember { mutableStateOf(false) }
@@ -103,14 +102,11 @@ fun MainAppRoot(repository: GameRepository) {
     BackHandler(enabled = currentScreen != AppScreen.HOME && currentUser != null) {
         currentScreen = AppScreen.HOME
     }
-    BackHandler(enabled = showAuthAdminPanel && currentUser == null) {
-        showAuthAdminPanel = false
-    }
 
     Scaffold(
         contentWindowInsets = WindowInsets.safeDrawing,
         topBar = {
-            if (currentUser != null && currentScreen != AppScreen.ADMIN_PANEL) {
+            if (currentUser != null) {
                 val context = androidx.compose.ui.platform.LocalContext.current
                 TopHeaderBar(
                     user = currentUser,
@@ -133,7 +129,7 @@ fun MainAppRoot(repository: GameRepository) {
             }
         },
         bottomBar = {
-            if (currentUser != null && currentScreen != AppScreen.ADMIN_PANEL) {
+            if (currentUser != null) {
                 GamerBottomBar(
                     currentScreen = currentScreen,
                     onSelect = { currentScreen = it }
@@ -161,24 +157,14 @@ fun MainAppRoot(repository: GameRepository) {
                 .padding(paddingValues)
         ) {
             if (currentUser == null) {
-                if (showAuthAdminPanel) {
-                    LaunchedEffect(Unit) { repository.forceSyncAllUsersFromCloud() }
-                    AdminPanelScreen(
-                        repository = repository,
-                        onExitAdmin = { showAuthAdminPanel = false }
-                    )
-                } else {
-                    // Requirement: Dual Login & Sign Up with 0 starting balance & support bot
-                    AuthScreen(
-                        repository = repository,
-                        onAuthSuccess = {
-                            showAuthAdminPanel = false
-                            currentScreen = AppScreen.HOME
-                        },
-                        onOpenSupport = { showSupportDialog = true },
-                        onOpenAdminPanel = { showAuthAdminPanel = true }
-                    )
-                }
+                // Requirement: Dual Login & Sign Up with 0 starting balance & support bot
+                AuthScreen(
+                    repository = repository,
+                    onAuthSuccess = {
+                        currentScreen = AppScreen.HOME
+                    },
+                    onOpenSupport = { showSupportDialog = true }
+                )
             } else if (isVaultLocked) {
                 Box(
                     modifier = Modifier
@@ -245,8 +231,7 @@ fun MainAppRoot(repository: GameRepository) {
                             onAuthSuccess = {
                                 currentScreen = AppScreen.HOME
                             },
-                            onOpenSupport = { showSupportDialog = true },
-                            onOpenAdminPanel = { currentScreen = AppScreen.ADMIN_PANEL }
+                            onOpenSupport = { showSupportDialog = true }
                         )
                     }
                     AppScreen.HOME -> {
@@ -271,8 +256,7 @@ fun MainAppRoot(repository: GameRepository) {
                     AppScreen.WALLET_WITHDRAW, AppScreen.WALLET_HISTORY,
                     AppScreen.WALLET_DEPOSIT_HISTORY, AppScreen.WALLET_WITHDRAW_HISTORY,
                     AppScreen.ALL_GAME_HISTORY,
-                    AppScreen.USER_STATS, AppScreen.CHANGE_AVATAR, AppScreen.TOP_UP_COUPONS, AppScreen.SETTINGS, AppScreen.LANGUAGE, AppScreen.VIP_LEVEL, AppScreen.PROMOTION_AGENCY,
-                    AppScreen.ADMIN_PANEL
+                    AppScreen.USER_STATS, AppScreen.CHANGE_AVATAR, AppScreen.TOP_UP_COUPONS, AppScreen.SETTINGS, AppScreen.LANGUAGE, AppScreen.VIP_LEVEL, AppScreen.PROMOTION_AGENCY
                 )
                 val isSpecificGameDisabled = when (currentScreen) {
                     AppScreen.AVIATOR -> !adminConfig.isAviatorEnabled
@@ -560,8 +544,7 @@ fun MainAppRoot(repository: GameRepository) {
                             repository = repository,
                             onBack = { currentScreen = AppScreen.USER_STATS },
                             onOpenSupport = { showSupportDialog = true },
-                            onOpenLanguage = { currentScreen = AppScreen.LANGUAGE },
-                            onOpenAdminPanel = { currentScreen = AppScreen.ADMIN_PANEL }
+                            onOpenLanguage = { currentScreen = AppScreen.LANGUAGE }
                         )
                     }
                     AppScreen.LANGUAGE -> {
@@ -779,13 +762,6 @@ fun MainAppRoot(repository: GameRepository) {
                             repository = repository,
                             onBack = { currentScreen = AppScreen.HOME },
                             onNavigateToWallet = { currentScreen = AppScreen.WALLET_DEPOSIT }
-                        )
-                    }
-                    AppScreen.ADMIN_PANEL -> {
-                        LaunchedEffect(Unit) { repository.forceSyncAllUsersFromCloud() }
-                        AdminPanelScreen(
-                            repository = repository,
-                            onExitAdmin = { currentScreen = AppScreen.HOME }
                         )
                     }
                     else -> {

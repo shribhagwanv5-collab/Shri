@@ -72,9 +72,6 @@ fun SettingsScreen(
     var show18PlusDialog by remember { mutableStateOf(false) }
     var showVersionDialog by remember { mutableStateOf(false) }
     var showProvablyFairDialog by remember { mutableStateOf(false) }
-    var showAdminPinDialog by remember { mutableStateOf(false) }
-    var adminPinInput by remember { mutableStateOf("") }
-    var adminPinError by remember { mutableStateOf<String?>(null) }
     var referCodeInput by remember { mutableStateOf("") }
     var isApplyingRefer by remember { mutableStateOf(false) }
     var referStatusMsg by remember { mutableStateOf("") }
@@ -970,70 +967,6 @@ fun SettingsScreen(
             }
 
             // =====================================================================
-            // 3.5. MASTER ADMIN CONTROL PANEL (PIN PROTECTED)
-            // =====================================================================
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.65f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("settings_admin_panel_card")
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(GoldPrimary.copy(alpha = 0.16f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.AdminPanelSettings,
-                                contentDescription = "Master Admin Panel",
-                                tint = GoldPrimary,
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "MASTER ADMIN CONTROL",
-                                color = GoldPrimary,
-                                fontWeight = FontWeight.Black,
-                                fontSize = 14.sp
-                            )
-                            Text(
-                                text = "Live Games, Wingo/Aviator Rig, Approvals & Balances (PIN Protected)",
-                                color = TextSecondary,
-                                fontSize = 11.sp
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Button(
-                        onClick = {
-                            adminPinInput = ""
-                            adminPinError = null
-                            showAdminPinDialog = true
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary),
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("settings_open_admin_btn")
-                    ) {
-                        Icon(Icons.Default.Lock, contentDescription = null, tint = DarkBackground, modifier = Modifier.size(17.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("OPEN MASTER ADMIN PANEL 🔐", color = DarkBackground, fontWeight = FontWeight.Black, fontSize = 12.sp)
-                    }
-                }
-            }
-
-            // =====================================================================
             // 3.8. STORAGE & CACHE OPTIMIZER SECTION
             // =====================================================================
             Card(
@@ -1253,81 +1186,6 @@ fun SettingsScreen(
         ProvablyFairModal(
             repository = repository,
             onDismiss = { showProvablyFairDialog = false }
-        )
-    }
-    if (showAdminPinDialog) {
-        AlertDialog(
-            onDismissRequest = { showAdminPinDialog = false },
-            containerColor = MaterialTheme.colorScheme.surface,
-            title = {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.AdminPanelSettings, contentDescription = null, tint = GoldPrimary)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Master Admin PIN", color = GoldPrimary, fontWeight = FontWeight.Black, fontSize = 17.sp)
-                }
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "Enter 4-digit Master Admin PIN to open 51CLUB Admin Control Panel.",
-                        color = TextSecondary,
-                        fontSize = 12.sp
-                    )
-                    OutlinedTextField(
-                        value = adminPinInput,
-                        onValueChange = { value ->
-                            if (value.length <= 6 && value.all { it.isDigit() }) {
-                                adminPinInput = value
-                                adminPinError = null
-                            }
-                        },
-                        label = { Text("Master PIN") },
-                        singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("settings_admin_pin_input")
-                    )
-                    if (adminPinError != null) {
-                        Text(
-                            text = adminPinError ?: "",
-                            color = NeonRed,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        if (repository.verifyAdminPin(adminPinInput.trim())) {
-                            showAdminPinDialog = false
-                            adminPinInput = ""
-                            adminPinError = null
-                            repository.forceSyncAllUsersFromCloud()
-                            onOpenAdminPanel()
-                        } else {
-                            adminPinError = "❌ Wrong Master PIN! Try again."
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary),
-                    modifier = Modifier
-                        .height(48.dp)
-                        .testTag("settings_admin_pin_confirm_btn")
-                ) {
-                    Text("Unlock Admin", color = DarkBackground, fontWeight = FontWeight.Black)
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = { showAdminPinDialog = false },
-                    modifier = Modifier.height(48.dp)
-                ) {
-                    Text("Cancel", color = TextSecondary)
-                }
-            }
         )
     }
 

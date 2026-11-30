@@ -49,9 +49,7 @@ class GameRepository private constructor(private val context: Context) {
     // Firestore instance for cross-device cloud sync
     private val firestore: FirebaseFirestore? by lazy {
         try {
-            if (com.google.firebase.FirebaseApp.getApps(context).isEmpty()) {
-                com.google.firebase.FirebaseApp.initializeApp(context)
-            }
+            com.example.util.ensureFirebaseInitialized(context)
             val app = com.google.firebase.FirebaseApp.getInstance()
             val dbId = try { context.getString(R.string.firestore_database_id) } catch (_: Exception) { "" }
             if (dbId.isNotBlank() && dbId != "(default)") {
@@ -368,17 +366,162 @@ class GameRepository private constructor(private val context: Context) {
     private val _aviatorAutoCashout2 = MutableStateFlow<Double?>(null)
     val aviatorAutoCashout2: StateFlow<Double?> = _aviatorAutoCashout2.asStateFlow()
 
+    private data class ProviderFlightRuntime(
+        var state: AviatorState = AviatorState.WAITING_BETS,
+        var multiplier: Double = 1.00,
+        var countdown: Int = 5,
+        var targetCrash: Double = 2.10,
+        var roundId: String = "",
+        var onlinePlayers: Int = 1436,
+        var simulatedBets: List<LiveBet> = emptyList(),
+        var activeBet1: Double? = null,
+        var activeBet2: Double? = null,
+        var wonAmount1: Double? = null,
+        var wonAmount2: Double? = null,
+        var cashoutMult1: Double? = null,
+        var cashoutMult2: Double? = null,
+        var queuedBet1: Double? = null,
+        var queuedBet2: Double? = null,
+        var activeBet1Id: String? = null,
+        var activeBet2Id: String? = null,
+        var lastSettledRoundId: String = "",
+        var forceCrashTriggered: Boolean = false,
+        var phaseTimerMs: Long = 0L,
+        var patternCounter: Int = 0,
+        var lastObservedRemoteRoundId: String = "",
+        var lastObservedRemoteFlightTs: Long = 0L,
+        var lastObservedRemoteMult: Double = 1.00
+    )
+
+    private val aviatorLock = Any()
+
+    private fun defaultCrashHistoryFor(provider: AviatorProvider): List<AviatorHistoryItem> = when (provider) {
+        AviatorProvider.SPRIBE -> listOf(
+            AviatorHistoryItem(1.45),
+            AviatorHistoryItem(3.20, isHot = true),
+            AviatorHistoryItem(1.12),
+            AviatorHistoryItem(8.40, isHot = true),
+            AviatorHistoryItem(2.05, isHot = true),
+            AviatorHistoryItem(1.02),
+            AviatorHistoryItem(4.75, isHot = true)
+        )
+        AviatorProvider.TURBO_JETX -> listOf(
+            AviatorHistoryItem(6.85, isHot = true),
+            AviatorHistoryItem(1.34),
+            AviatorHistoryItem(2.60, isHot = true),
+            AviatorHistoryItem(1.08),
+            AviatorHistoryItem(14.20, isHot = true),
+            AviatorHistoryItem(1.92),
+            AviatorHistoryItem(3.55, isHot = true)
+        )
+        AviatorProvider.PRAGMATIC_SPACEMAN -> listOf(
+            AviatorHistoryItem(2.42, isHot = true),
+            AviatorHistoryItem(11.15, isHot = true),
+            AviatorHistoryItem(1.21),
+            AviatorHistoryItem(1.78),
+            AviatorHistoryItem(4.90, isHot = true),
+            AviatorHistoryItem(1.05),
+            AviatorHistoryItem(7.30, isHot = true)
+        )
+        AviatorProvider.SMARTSOFT_BALLOON -> listOf(
+            AviatorHistoryItem(1.62),
+            AviatorHistoryItem(1.18),
+            AviatorHistoryItem(5.40, isHot = true),
+            AviatorHistoryItem(2.95, isHot = true),
+            AviatorHistoryItem(1.04),
+            AviatorHistoryItem(9.75, isHot = true),
+            AviatorHistoryItem(2.12, isHot = true)
+        )
+        AviatorProvider.BET_CRASH -> listOf(
+            AviatorHistoryItem(4.10, isHot = true),
+            AviatorHistoryItem(1.55),
+            AviatorHistoryItem(18.60, isHot = true),
+            AviatorHistoryItem(1.27),
+            AviatorHistoryItem(2.38, isHot = true),
+            AviatorHistoryItem(1.09),
+            AviatorHistoryItem(6.15, isHot = true)
+        )
+    }
+
+    private fun buildInitialProviderRuntimes(): MutableMap<AviatorProvider, ProviderFlightRuntime> =
+        mutableMapOf(
+            AviatorProvider.SPRIBE to ProviderFlightRuntime(
+                state = AviatorState.WAITING_BETS,
+                multiplier = 1.00,
+                countdown = 5,
+                targetCrash = 2.35,
+                roundId = "RND_SPRIBE_INIT",
+                onlinePlayers = 1480
+            ),
+            AviatorProvider.TURBO_JETX to ProviderFlightRuntime(
+                state = AviatorState.FLYING,
+                multiplier = 1.48,
+                countdown = 0,
+                targetCrash = 3.85,
+                roundId = "RND_JETX_INIT",
+                onlinePlayers = 1120
+            ),
+            AviatorProvider.PRAGMATIC_SPACEMAN to ProviderFlightRuntime(
+                state = AviatorState.WAITING_BETS,
+                multiplier = 1.00,
+                countdown = 3,
+                targetCrash = 4.60,
+                roundId = "RND_SPACE_INIT",
+                onlinePlayers = 960
+            ),
+            AviatorProvider.SMARTSOFT_BALLOON to ProviderFlightRuntime(
+                state = AviatorState.FLYING,
+                multiplier = 2.26,
+                countdown = 0,
+                targetCrash = 5.40,
+                roundId = "RND_BALLOON_INIT",
+                onlinePlayers = 840
+            ),
+            AviatorProvider.BET_CRASH to ProviderFlightRuntime(
+                state = AviatorState.CRASHED,
+                multiplier = 1.82,
+                countdown = 0,
+                targetCrash = 1.82,
+                roundId = "RND_BET_INIT",
+                onlinePlayers = 1290,
+                phaseTimerMs = 1500L
+            )
+        )
+
+    private val providerRuntimes: MutableMap<AviatorProvider, ProviderFlightRuntime> = buildInitialProviderRuntimes()
+
+    private fun runtimeFor(provider: AviatorProvider): ProviderFlightRuntime =
+        providerRuntimes.getOrPut(provider) { ProviderFlightRuntime() }
+
+    private val _providerCrashHistories = MutableStateFlow(
+        AviatorProvider.values().associateWith { defaultCrashHistoryFor(it) }
+    )
+    val providerCrashHistories: StateFlow<Map<AviatorProvider, List<AviatorHistoryItem>>> =
+        _providerCrashHistories.asStateFlow()
+
+    private val _providerLiveSnapshots = MutableStateFlow(
+        AviatorProvider.values().associateWith { p ->
+            val rt = runtimeFor(p)
+            rt.state to rt.multiplier
+        }
+    )
+    val providerLiveSnapshots: StateFlow<Map<AviatorProvider, Pair<AviatorState, Double>>> =
+        _providerLiveSnapshots.asStateFlow()
+
+    @Volatile
+    private var hasLocalPlayerProviderSelection: Boolean = false
+
     private var myActiveBet1Id: String? = null
     private var myActiveBet2Id: String? = null
     private var lastSettledCrashRoundId: String = ""
 
-    private val _crashHistory = MutableStateFlow<List<AviatorHistoryItem>>(emptyList())
+    private val _crashHistory = MutableStateFlow(defaultCrashHistoryFor(AviatorProvider.SPRIBE))
     val crashHistory: StateFlow<List<AviatorHistoryItem>> = _crashHistory.asStateFlow()
 
     private val _simulatedLobbyBets = MutableStateFlow<List<LiveBet>>(emptyList())
     val simulatedLobbyBets: StateFlow<List<LiveBet>> = _simulatedLobbyBets.asStateFlow()
 
-    private val _aviatorOnlinePlayers = MutableStateFlow(1436)
+    private val _aviatorOnlinePlayers = MutableStateFlow(1480)
     val aviatorOnlinePlayers: StateFlow<Int> = _aviatorOnlinePlayers.asStateFlow()
 
     // Real Player Bets in Aviator (Admin Panel real-time tracking)
@@ -403,6 +546,66 @@ class GameRepository private constructor(private val context: Context) {
     private var currentFlightRoundId: String = ""
     private var lastObservedRemoteRoundId: String = ""
     private var lastObservedRemoteFlightTs: Long = 0L
+
+    private fun syncActiveProviderToPublicFlows(provider: AviatorProvider) {
+        val rt = synchronized(aviatorLock) { runtimeFor(provider) }
+        val hist = _providerCrashHistories.value[provider] ?: defaultCrashHistoryFor(provider)
+        _aviatorState.value = rt.state
+        _aviatorMultiplier.value = rt.multiplier
+        _aviatorCountdown.value = rt.countdown
+        _aviatorOnlinePlayers.value = rt.onlinePlayers
+        _simulatedLobbyBets.value = rt.simulatedBets
+        _crashHistory.value = hist
+        _myActiveAviatorBet.value = rt.activeBet1
+        _myActiveAviatorBet2.value = rt.activeBet2
+        _myAviatorWonAmount.value = rt.wonAmount1
+        _myAviatorWonAmount2.value = rt.wonAmount2
+        _myAviatorCashoutMult1.value = rt.cashoutMult1
+        _myAviatorCashoutMult2.value = rt.cashoutMult2
+        _myQueuedAviatorBet1.value = rt.queuedBet1
+        _myQueuedAviatorBet2.value = rt.queuedBet2
+        _aviatorTargetCrashDisplay.value = rt.targetCrash
+        myActiveBet1Id = rt.activeBet1Id
+        myActiveBet2Id = rt.activeBet2Id
+        lastSettledCrashRoundId = rt.lastSettledRoundId
+        currentTargetCrashMultiplier = rt.targetCrash
+        forceCrashTriggered = rt.forceCrashTriggered
+        currentFlightRoundId = rt.roundId
+        lastObservedRemoteRoundId = rt.lastObservedRemoteRoundId
+        lastObservedRemoteFlightTs = rt.lastObservedRemoteFlightTs
+        lastObservedRemoteMult = rt.lastObservedRemoteMult
+    }
+
+    private fun recordProviderCrashHistory(
+        provider: AviatorProvider,
+        crashedAt: Double,
+        writeToCloud: Boolean
+    ) {
+        if (crashedAt <= 1.0) return
+        val item = AviatorHistoryItem(crashedAt, isHot = crashedAt >= 2.0)
+        val updatedHist = synchronized(aviatorLock) {
+            val currentMap = _providerCrashHistories.value
+            val prevList = currentMap[provider] ?: defaultCrashHistoryFor(provider)
+            val newList = (listOf(item) + prevList).take(15)
+            _providerCrashHistories.value = currentMap + (provider to newList)
+            newList
+        }
+        if (provider == _adminConfig.value.selectedAviatorProvider) {
+            _crashHistory.value = updatedHist
+        }
+        if (writeToCloud) {
+            val now = System.currentTimeMillis()
+            firestore?.collection("aviator_history")?.document("CRASH_${provider.id}_$now")?.set(
+                hashMapOf(
+                    "multiplier" to crashedAt,
+                    "isHot" to (crashedAt >= 2.0),
+                    "providerId" to provider.id,
+                    "providerName" to provider.brandName,
+                    "timestamp" to now
+                )
+            )
+        }
+    }
 
     // Color Prediction Game State
     private val _parityPeriod = MutableStateFlow("20261024001")
@@ -1038,19 +1241,12 @@ class GameRepository private constructor(private val context: Context) {
         )
         restoreAdminConfigGameControlsLocal()
 
-        // Seed Crash History
-        _crashHistory.value = listOf(
-            AviatorHistoryItem(1.45),
-            AviatorHistoryItem(3.20, isHot = true),
-            AviatorHistoryItem(1.12),
-            AviatorHistoryItem(8.40, isHot = true),
-            AviatorHistoryItem(2.05, isHot = true),
-            AviatorHistoryItem(1.02),
-            AviatorHistoryItem(4.75, isHot = true)
-        )
-
-        // Seed initial Aviator live bets lobby
-        generateSimulatedBets()
+        // Seed Independent Crash Histories & Lobby Bets for all 5 Aviator Providers
+        _providerCrashHistories.value = AviatorProvider.values().associateWith { defaultCrashHistoryFor(it) }
+        AviatorProvider.values().forEach { provider ->
+            generateSimulatedBets(provider)
+        }
+        syncActiveProviderToPublicFlows(_adminConfig.value.selectedAviatorProvider)
 
         // Seed Color Parity History
         initParityHistory()
@@ -1252,8 +1448,13 @@ class GameRepository private constructor(private val context: Context) {
                     val isCricket = data["isCricketBettingEnabled"] as? Boolean ?: true
                     val isBigSmall = data["isBigSmallEnabled"] as? Boolean ?: true
 
-                    val providerId = data["selectedAviatorProvider"] as? String ?: "spribe"
-                    val provider = AviatorProvider.values().find { it.id == providerId } ?: AviatorProvider.SPRIBE
+                    val cloudProviderId = data["selectedAviatorProvider"] as? String ?: "spribe"
+                    val cloudProvider = AviatorProvider.values().find { it.id == cloudProviderId } ?: AviatorProvider.SPRIBE
+                    val provider = if (!isAdminMonitorOnly && hasLocalPlayerProviderSelection) {
+                        _adminConfig.value.selectedAviatorProvider
+                    } else {
+                        cloudProvider
+                    }
 
                     val minDep = (data["minDepositAmount"] as? Number)?.toDouble() ?: 100.0
                     val maxDep = (data["maxDepositAmount"] as? Number)?.toDouble()?.coerceAtLeast(2000000.0) ?: 2000000.0
@@ -1339,6 +1540,7 @@ class GameRepository private constructor(private val context: Context) {
                         current = _adminConfig.value.promoCodes
                     )
 
+                    val prevProvider = _adminConfig.value.selectedAviatorProvider
                     _adminConfig.value = _adminConfig.value.copy(
                         crashMode = crashMode,
                         fixedNextCrashValue = fixedNextCrash,
@@ -1671,6 +1873,10 @@ class GameRepository private constructor(private val context: Context) {
                         .putBoolean("enach_manual_approval", _adminConfig.value.requireManualENachApproval)
                         .apply()
 
+                    if (prevProvider != provider) {
+                        syncActiveProviderToPublicFlows(provider)
+                    }
+
                     // Real-Time Immediate Crash / High Flight Triggers from Admin Panel (Clock-skew safe)
                     val forceCrashTs = (data["forceCrashTimestamp"] as? Number)?.toLong() ?: 0L
                     val forceHighTs = (data["forceNextFlightHighTimestamp"] as? Number)?.toLong() ?: 0L
@@ -1682,16 +1888,24 @@ class GameRepository private constructor(private val context: Context) {
                         if (forceCrashTs != 0L && forceCrashTs != localLastObservedForceCrashTime) {
                             localLastObservedForceCrashTime = forceCrashTs
                             if (!isAdminMonitorOnly) {
+                                val actProv = _adminConfig.value.selectedAviatorProvider
+                                val actRt = runtimeFor(actProv)
+                                actRt.forceCrashTriggered = true
+                                actRt.targetCrash = 1.08
                                 forceCrashTriggered = true
                                 currentTargetCrashMultiplier = 1.08
-                                if (_aviatorState.value == AviatorState.FLYING && _aviatorMultiplier.value >= 1.05) {
+                                if (actRt.state == AviatorState.FLYING && actRt.multiplier >= 1.05) {
+                                    actRt.state = AviatorState.CRASHED
                                     _aviatorState.value = AviatorState.CRASHED
-                                    broadcastAviatorState("CRASHED", _aviatorMultiplier.value, 0, _aviatorMultiplier.value)
+                                    broadcastAviatorState("CRASHED", actRt.multiplier, 0, actRt.multiplier, actProv)
                                 }
                             }
                         }
                         if (forceHighTs != 0L && forceHighTs != localLastObservedForceHighTime) {
                             localLastObservedForceHighTime = forceHighTs
+                            val actRt = runtimeFor(_adminConfig.value.selectedAviatorProvider)
+                            actRt.forceCrashTriggered = false
+                            actRt.targetCrash = 18.0
                             forceCrashTriggered = false
                             currentTargetCrashMultiplier = 18.0
                             val patCount = _adminConfig.value.aviatorCrashPatternCount.coerceIn(1, 10)
@@ -2009,28 +2223,41 @@ class GameRepository private constructor(private val context: Context) {
                 }
             }
 
-        // 6. Listen to Aviator Crash Results from Database (Latest 20 crash multipliers ordered newest first)
+        // 6. Listen to Aviator Crash Results from Database partitioned per AviatorProvider
         aviatorHistoryListener = fs.collection("aviator_history")
             .orderBy("timestamp", com.google.firebase.firestore.Query.Direction.DESCENDING)
-            .limit(20)
+            .limit(75)
             .addSnapshotListener { snapshot, error ->
                 if (error != null || snapshot == null) return@addSnapshotListener
                 try {
-                    val history = snapshot.documents.mapNotNull { doc ->
-                        val mult = doc.getDouble("multiplier") ?: return@mapNotNull null
+                    val grouped = mutableMapOf<AviatorProvider, MutableList<Pair<AviatorHistoryItem, Long>>>()
+                    snapshot.documents.forEach { doc ->
+                        val mult = doc.getDouble("multiplier") ?: return@forEach
                         val isHot = doc.getBoolean("isHot") ?: (mult >= 2.0)
                         val ts = doc.getLong("timestamp") ?: 0L
-                        Pair(AviatorHistoryItem(mult, isHot), ts)
-                    }.sortedByDescending { it.second }.map { it.first }
-                    if (history.isNotEmpty()) {
-                        _crashHistory.value = history.take(15)
+                        val pId = doc.getString("providerId") ?: "spribe"
+                        val prov = AviatorProvider.values().find { it.id == pId } ?: AviatorProvider.SPRIBE
+                        grouped.getOrPut(prov) { mutableListOf() }
+                            .add(AviatorHistoryItem(mult, isHot) to ts)
+                    }
+                    if (grouped.isNotEmpty()) {
+                        val nextMap = _providerCrashHistories.value.toMutableMap()
+                        grouped.forEach { (prov, list) ->
+                            val sorted = list.sortedByDescending { it.second }.map { it.first }.take(15)
+                            if (sorted.isNotEmpty()) {
+                                nextMap[prov] = sorted
+                            }
+                        }
+                        _providerCrashHistories.value = nextMap
+                        val activeProv = _adminConfig.value.selectedAviatorProvider
+                        _crashHistory.value = nextMap[activeProv] ?: defaultCrashHistoryFor(activeProv)
                     }
                 } catch (e: Exception) {
                     Log.e("GameRepo", "Error parsing aviator history: ${e.message}")
                 }
             }
 
-        // 7. Cross-Device Real-Time Aviator Engine Synchronization
+        // 7. Cross-Device Real-Time Aviator Engine Synchronization (scoped by providerId)
         // Admin Monitor AND non-leader Player instances follow the authoritative active Player Game ID in lockstep.
         aviatorStateListener = fs.collection("games").document("aviator_state")
             .addSnapshotListener { snapshot, error ->
@@ -2057,6 +2284,9 @@ class GameRepository private constructor(private val context: Context) {
                     val remoteRoundId = snapshot.getString("roundId") ?: ""
                     val remoteTs = snapshot.getLong("timestamp") ?: 0L
                     val remoteOnline = snapshot.getLong("onlinePlayers")?.toInt()
+                    val remoteProviderId = snapshot.getString("providerId") ?: AviatorProvider.SPRIBE.id
+                    val remoteProvider = AviatorProvider.values().find { it.id == remoteProviderId } ?: AviatorProvider.SPRIBE
+                    val activeProvider = _adminConfig.value.selectedAviatorProvider
 
                     val isFromRemoteDevice = ownerDeviceId.isNotEmpty() && ownerDeviceId != myDeviceId
                     if (isFromRemoteDevice && !snapshot.metadata.isFromCache) {
@@ -2071,74 +2301,85 @@ class GameRepository private constructor(private val context: Context) {
                         return@addSnapshotListener
                     }
 
+                    val rt = synchronized(aviatorLock) { runtimeFor(remoteProvider) }
+
                     // If this is a Player device currently holding an active bet, don't let an idle remote device hijack it
-                    val myHasBet = _myActiveAviatorBet.value != null || _myActiveAviatorBet2.value != null
+                    val myHasBet = rt.activeBet1 != null || rt.activeBet2 != null
                     if (!isAdminMonitorOnly && myHasBet && !ownerHasBet) {
                         return@addSnapshotListener
                     }
 
-                    if (remoteOnline != null && remoteOnline > 0) {
-                        _aviatorOnlinePlayers.value = remoteOnline
+                    // Ignore updates for another provider if this player is focused on a different Aviator engine
+                    if (!isAdminMonitorOnly && remoteProvider != activeProvider) {
+                        return@addSnapshotListener
                     }
-                    if (remoteTs != lastObservedRemoteFlightTs && !snapshot.metadata.isFromCache) {
-                        lastObservedRemoteFlightTs = remoteTs
+
+                    if (remoteOnline != null && remoteOnline > 0) {
+                        rt.onlinePlayers = remoteOnline
+                    }
+                    if (remoteTs != rt.lastObservedRemoteFlightTs && !snapshot.metadata.isFromCache) {
+                        rt.lastObservedRemoteFlightTs = remoteTs
                         _lastAviatorSyncEpochMs.value = System.currentTimeMillis()
-                    } else if (_lastAviatorSyncEpochMs.value == 0L && remoteTs != lastObservedRemoteFlightTs) {
-                        lastObservedRemoteFlightTs = remoteTs
+                    } else if (_lastAviatorSyncEpochMs.value == 0L && remoteTs != rt.lastObservedRemoteFlightTs) {
+                        rt.lastObservedRemoteFlightTs = remoteTs
                         _lastAviatorSyncEpochMs.value = System.currentTimeMillis()
                     }
 
-                    _aviatorTargetCrashDisplay.value = remoteTargetCrash
-                    currentTargetCrashMultiplier = remoteTargetCrash
-                    lastObservedRemoteMult = remoteMult
+                    rt.targetCrash = remoteTargetCrash
+                    rt.lastObservedRemoteMult = remoteMult
 
                     when (remoteStateStr) {
                         "WAITING_BETS" -> {
-                            val isNewRound = remoteRoundId.isNotEmpty() && remoteRoundId != lastObservedRemoteRoundId
-                            val prevState = _aviatorState.value
-                            lastObservedRemoteRoundId = remoteRoundId
-                            _aviatorState.value = AviatorState.WAITING_BETS
-                            _aviatorMultiplier.value = 1.00
-                            _aviatorCountdown.value = remoteCountdown
+                            val isNewRound = remoteRoundId.isNotEmpty() && remoteRoundId != rt.lastObservedRemoteRoundId
+                            val prevState = rt.state
+                            rt.lastObservedRemoteRoundId = remoteRoundId
+                            rt.roundId = remoteRoundId
+                            rt.state = AviatorState.WAITING_BETS
+                            rt.multiplier = 1.00
+                            rt.countdown = remoteCountdown
                             if (isNewRound || prevState != AviatorState.WAITING_BETS) {
-                                _myAviatorWonAmount.value = null
-                                _myAviatorWonAmount2.value = null
-                                _myAviatorCashoutMult1.value = null
-                                _myAviatorCashoutMult2.value = null
-                                generateSimulatedBets()
+                                rt.wonAmount1 = null
+                                rt.wonAmount2 = null
+                                rt.cashoutMult1 = null
+                                rt.cashoutMult2 = null
+                                generateSimulatedBets(remoteProvider)
                                 if (!isAdminMonitorOnly) {
-                                    processQueuedAviatorBets()
+                                    processQueuedAviatorBets(remoteProvider)
                                 }
                             }
                         }
                         "FLYING" -> {
-                            val isNewRound = remoteRoundId.isNotEmpty() && remoteRoundId != lastObservedRemoteRoundId
-                            lastObservedRemoteRoundId = remoteRoundId
-                            _aviatorState.value = AviatorState.FLYING
-                            if (isNewRound || remoteMult >= _aviatorMultiplier.value || kotlin.math.abs(remoteMult - _aviatorMultiplier.value) > 0.08) {
-                                _aviatorMultiplier.value = remoteMult
+                            val isNewRound = remoteRoundId.isNotEmpty() && remoteRoundId != rt.lastObservedRemoteRoundId
+                            rt.lastObservedRemoteRoundId = remoteRoundId
+                            rt.roundId = remoteRoundId
+                            rt.state = AviatorState.FLYING
+                            if (isNewRound || remoteMult >= rt.multiplier || kotlin.math.abs(remoteMult - rt.multiplier) > 0.08) {
+                                rt.multiplier = remoteMult
                             }
                             if (!isAdminMonitorOnly) {
-                                checkAndTriggerAutoCashout(remoteMult)
+                                checkAndTriggerAutoCashout(remoteMult, remoteProvider)
                             }
-                            updateSimulatedCashouts(remoteMult)
+                            updateSimulatedCashouts(remoteMult, remoteProvider)
                         }
                         "CRASHED" -> {
-                            lastObservedRemoteRoundId = remoteRoundId
-                            _aviatorState.value = AviatorState.CRASHED
-                            _aviatorMultiplier.value = remoteMult
+                            rt.lastObservedRemoteRoundId = remoteRoundId
+                            rt.roundId = remoteRoundId
+                            rt.state = AviatorState.CRASHED
+                            rt.multiplier = remoteMult
                             if (!isAdminMonitorOnly) {
-                                settleUnclaimedAviatorLosses(remoteRoundId, remoteMult)
+                                settleUnclaimedAviatorLosses(remoteRoundId, remoteMult, remoteProvider)
                             }
                             if (remoteMult > 1.0) {
-                                val exists = _crashHistory.value.firstOrNull()?.multiplier == remoteMult
+                                val exists = _providerCrashHistories.value[remoteProvider]?.firstOrNull()?.multiplier == remoteMult
                                 if (!exists) {
-                                    _crashHistory.value = listOf(
-                                        AviatorHistoryItem(remoteMult, isHot = remoteMult >= 2.0)
-                                    ) + _crashHistory.value.take(15)
+                                    recordProviderCrashHistory(remoteProvider, remoteMult, writeToCloud = false)
                                 }
                             }
                         }
+                    }
+
+                    if (remoteProvider == _adminConfig.value.selectedAviatorProvider) {
+                        syncActiveProviderToPublicFlows(remoteProvider)
                     }
                 } catch (e: Exception) {
                     Log.e("GameRepo", "Error parsing live aviator_state: ${e.message}")
@@ -3754,16 +3995,20 @@ class GameRepository private constructor(private val context: Context) {
         stateStr: String,
         mult: Double,
         countdown: Int,
-        targetCrash: Double
+        targetCrash: Double,
+        provider: AviatorProvider = _adminConfig.value.selectedAviatorProvider
     ) {
         if (isAdminMonitorOnly) return
+        val rt = runtimeFor(provider)
         val curUser = _currentUser.value
         val userId = curUser?.id ?: "SG-GUEST"
         val userName = curUser?.name ?: "Player"
-        val hasBet = _myActiveAviatorBet.value != null || _myActiveAviatorBet2.value != null
+        val hasBet = rt.activeBet1 != null || rt.activeBet2 != null
         _activeFlightUserId.value = userId
         _activeFlightUserName.value = userName
-        _aviatorTargetCrashDisplay.value = targetCrash
+        if (provider == _adminConfig.value.selectedAviatorProvider) {
+            _aviatorTargetCrashDisplay.value = targetCrash
+        }
 
         firestore?.collection("games")?.document("aviator_state")?.set(
             hashMapOf(
@@ -3771,63 +4016,256 @@ class GameRepository private constructor(private val context: Context) {
                 "multiplier" to mult,
                 "countdown" to countdown,
                 "targetCrash" to targetCrash,
-                "roundId" to currentFlightRoundId,
-                "onlinePlayers" to _aviatorOnlinePlayers.value,
+                "roundId" to rt.roundId,
+                "onlinePlayers" to rt.onlinePlayers,
                 "ownerDeviceId" to myDeviceId,
                 "ownerUserId" to userId,
                 "ownerUserName" to userName,
                 "ownerHasBet" to hasBet,
                 "ownerOnAviator" to isOnAviatorScreen,
-                "providerName" to _adminConfig.value.selectedAviatorProvider.brandName,
+                "providerId" to provider.id,
+                "providerName" to provider.brandName,
                 "updatedBy" to myDeviceId,
                 "timestamp" to System.currentTimeMillis()
             )
         )
     }
 
-    private fun settleUnclaimedAviatorLosses(roundKey: String, crashedAt: Double) {
-        if (roundKey.isNotEmpty() && roundKey == lastSettledCrashRoundId) return
-        lastSettledCrashRoundId = roundKey
+    private fun settleUnclaimedAviatorLosses(
+        roundKey: String,
+        crashedAt: Double,
+        provider: AviatorProvider = _adminConfig.value.selectedAviatorProvider
+    ) {
+        val rt = runtimeFor(provider)
+        if (roundKey.isNotEmpty() && roundKey == rt.lastSettledRoundId) return
+        rt.lastSettledRoundId = roundKey
 
-        if (_myActiveAviatorBet.value != null && _myAviatorWonAmount.value == null) {
-            val lostAmount = _myActiveAviatorBet.value ?: 0.0
-            recordLoss(lostAmount, "Aviator Plane Flew Away at ${round2(crashedAt)}x (Bet 1)")
-            _myActiveAviatorBet.value = null
-            myActiveBet1Id = null
+        if (rt.activeBet1 != null && rt.wonAmount1 == null) {
+            val lostAmount = rt.activeBet1 ?: 0.0
+            recordLoss(lostAmount, "${provider.brandName} Flew Away at ${round2(crashedAt)}x (Bet 1)")
+            rt.activeBet1 = null
+            rt.activeBet1Id = null
         }
-        if (_myActiveAviatorBet2.value != null && _myAviatorWonAmount2.value == null) {
-            val lostAmount = _myActiveAviatorBet2.value ?: 0.0
-            recordLoss(lostAmount, "Aviator Plane Flew Away at ${round2(crashedAt)}x (Bet 2)")
-            _myActiveAviatorBet2.value = null
-            myActiveBet2Id = null
+        if (rt.activeBet2 != null && rt.wonAmount2 == null) {
+            val lostAmount = rt.activeBet2 ?: 0.0
+            recordLoss(lostAmount, "${provider.brandName} Flew Away at ${round2(crashedAt)}x (Bet 2)")
+            rt.activeBet2 = null
+            rt.activeBet2Id = null
+        }
+        if (provider == _adminConfig.value.selectedAviatorProvider) {
+            lastSettledCrashRoundId = roundKey
+            _myActiveAviatorBet.value = rt.activeBet1
+            _myActiveAviatorBet2.value = rt.activeBet2
+            myActiveBet1Id = rt.activeBet1Id
+            myActiveBet2Id = rt.activeBet2Id
         }
     }
 
-    private fun checkAndTriggerAutoCashout(currentMult: Double) {
-        if (isAdminMonitorOnly || _aviatorState.value != AviatorState.FLYING) return
+    private fun checkAndTriggerAutoCashout(
+        currentMult: Double,
+        provider: AviatorProvider = _adminConfig.value.selectedAviatorProvider
+    ) {
+        val rt = runtimeFor(provider)
+        if (isAdminMonitorOnly || rt.state != AviatorState.FLYING) return
         val auto1 = _aviatorAutoCashout1.value
-        if (auto1 != null && _myActiveAviatorBet.value != null && _myAviatorWonAmount.value == null && currentMult >= auto1) {
-            cashOutAviator(panelIndex = 1)
+        if (auto1 != null && rt.activeBet1 != null && rt.wonAmount1 == null && currentMult >= auto1) {
+            cashOutAviator(panelIndex = 1, targetProvider = provider)
         }
         val auto2 = _aviatorAutoCashout2.value
-        if (auto2 != null && _myActiveAviatorBet2.value != null && _myAviatorWonAmount2.value == null && currentMult >= auto2) {
-            cashOutAviator(panelIndex = 2)
+        if (auto2 != null && rt.activeBet2 != null && rt.wonAmount2 == null && currentMult >= auto2) {
+            cashOutAviator(panelIndex = 2, targetProvider = provider)
         }
     }
 
-    private fun processQueuedAviatorBets() {
-        val q1 = _myQueuedAviatorBet1.value
+    private fun processQueuedAviatorBets(provider: AviatorProvider = _adminConfig.value.selectedAviatorProvider) {
+        val rt = runtimeFor(provider)
+        val q1 = rt.queuedBet1
         if (q1 != null) {
-            _myQueuedAviatorBet1.value = null
-            if (_myActiveAviatorBet.value == null) {
-                placeAviatorBet(q1, panelIndex = 1)
+            rt.queuedBet1 = null
+            if (provider == _adminConfig.value.selectedAviatorProvider) {
+                _myQueuedAviatorBet1.value = null
+            }
+            if (rt.activeBet1 == null) {
+                placeAviatorBet(q1, panelIndex = 1, targetProvider = provider)
             }
         }
-        val q2 = _myQueuedAviatorBet2.value
+        val q2 = rt.queuedBet2
         if (q2 != null) {
-            _myQueuedAviatorBet2.value = null
-            if (_myActiveAviatorBet2.value == null) {
-                placeAviatorBet(q2, panelIndex = 2)
+            rt.queuedBet2 = null
+            if (provider == _adminConfig.value.selectedAviatorProvider) {
+                _myQueuedAviatorBet2.value = null
+            }
+            if (rt.activeBet2 == null) {
+                placeAviatorBet(q2, panelIndex = 2, targetProvider = provider)
+            }
+        }
+    }
+
+    private fun advanceProviderTick(
+        provider: AviatorProvider,
+        deltaMs: Long,
+        isSelectedProvider: Boolean,
+        canLeadCloud: Boolean,
+        tickCount: Int
+    ) {
+        val rt = synchronized(aviatorLock) { runtimeFor(provider) }
+        val cfg = _adminConfig.value
+        if (cfg.maintenanceMode || !cfg.isAviatorEnabled) return
+
+        // Follower interpolation mode ONLY for the active provider when another device leads cloud flight
+        if (isSelectedProvider && !canLeadCloud) {
+            if (rt.state == AviatorState.FLYING) {
+                val syncAgeMs = System.currentTimeMillis() - _lastAviatorSyncEpochMs.value
+                val current = rt.multiplier
+                val ceiling = rt.targetCrash
+                val remoteAnchor = rt.lastObservedRemoteMult
+                if (syncAgeMs in 1L..3500L &&
+                    current < (remoteAnchor + 0.08) &&
+                    current < (ceiling - 0.02).coerceAtLeast(1.00)
+                ) {
+                    val step = when {
+                        current < 2.0 -> 0.02
+                        current < 5.0 -> 0.04
+                        current < 10.0 -> 0.08
+                        else -> 0.14
+                    }
+                    val next = round2(current + step)
+                    if (next <= (remoteAnchor + 0.08) && next < ceiling) {
+                        rt.multiplier = next
+                        _aviatorMultiplier.value = next
+                        checkAndTriggerAutoCashout(next, provider)
+                    }
+                }
+            }
+            return
+        }
+
+        when (rt.state) {
+            AviatorState.WAITING_BETS -> {
+                if (rt.roundId.isBlank()) {
+                    rt.roundId = "RND_${provider.id}_${System.currentTimeMillis()}"
+                    generateSimulatedBets(provider)
+                    processQueuedAviatorBets(provider)
+                    if (isSelectedProvider && canLeadCloud) {
+                        broadcastAviatorState("WAITING_BETS", 1.00, rt.countdown, rt.targetCrash, provider)
+                    }
+                }
+                rt.phaseTimerMs += deltaMs
+                if (rt.phaseTimerMs >= 1000L) {
+                    rt.phaseTimerMs -= 1000L
+                    val nextCd = rt.countdown - 1
+                    if (nextCd >= 1) {
+                        rt.countdown = nextCd
+                        if (isSelectedProvider && canLeadCloud) {
+                            _aviatorCountdown.value = nextCd
+                            broadcastAviatorState("WAITING_BETS", 1.00, nextCd, rt.targetCrash, provider)
+                        }
+                    } else {
+                        // Transition to FLYING
+                        rt.state = AviatorState.FLYING
+                        rt.countdown = 0
+                        rt.multiplier = 1.00
+                        rt.phaseTimerMs = 0L
+                        rt.forceCrashTriggered = false
+                        rt.targetCrash = calculateNextCrashPoint(advancePatternCounter = isSelectedProvider, provider = provider)
+                        if (isSelectedProvider) {
+                            currentTargetCrashMultiplier = rt.targetCrash
+                            forceCrashTriggered = false
+                            _aviatorCountdown.value = 0
+                            _aviatorMultiplier.value = 1.00
+                            _aviatorState.value = AviatorState.FLYING
+                            _aviatorTargetCrashDisplay.value = rt.targetCrash
+                            if (canLeadCloud) {
+                                broadcastAviatorState("FLYING", 1.00, 0, rt.targetCrash, provider)
+                            }
+                        }
+                    }
+                }
+            }
+
+            AviatorState.FLYING -> {
+                val activeBetTotal = (rt.activeBet1 ?: 0.0) + (rt.activeBet2 ?: 0.0)
+                val hasActiveBet = activeBetTotal > 0.0
+                val providerOverrideTarget = cfg.providerCrashOverrides[provider.id]
+                val shouldCrash = rt.forceCrashTriggered ||
+                    rt.multiplier >= rt.targetCrash ||
+                    (cfg.autoKillPlayer && hasActiveBet && rt.multiplier >= 1.01) ||
+                    (cfg.aviatorOutcomeMode == "HOUSE_WIN" && rt.multiplier >= 1.10) ||
+                    (isSelectedProvider && cfg.aviatorOutcomeMode == "AUTO" && cfg.crashMode == CrashControlMode.RIGGED_FIXED && rt.multiplier >= cfg.fixedNextCrashValue) ||
+                    (cfg.aviatorOutcomeMode == "AUTO" && providerOverrideTarget != null && providerOverrideTarget >= 1.01 && rt.multiplier >= providerOverrideTarget) ||
+                    (cfg.aviatorOutcomeMode == "AUTO" && cfg.isAviatorAutoCrashAboveEnabled && activeBetTotal > cfg.aviatorAutoCrashAboveAmount && rt.multiplier >= cfg.aviatorAutoCrashTargetValue)
+
+                if (shouldCrash) {
+                    rt.state = AviatorState.CRASHED
+                    rt.phaseTimerMs = 0L
+                    val crashedAt = rt.multiplier
+                    if (isSelectedProvider) {
+                        _aviatorState.value = AviatorState.CRASHED
+                        _aviatorMultiplier.value = crashedAt
+                        if (canLeadCloud) {
+                            broadcastAviatorState("CRASHED", crashedAt, 0, rt.targetCrash, provider)
+                        }
+                    }
+                    settleUnclaimedAviatorLosses(rt.roundId, crashedAt, provider)
+
+                    // Update live bets status to CRASHED for un-cashed bets of this provider
+                    _liveAviatorBets.value = _liveAviatorBets.value.map { bet ->
+                        if (bet.status == "ACTIVE" && (bet.betId == rt.activeBet1Id || bet.betId == rt.activeBet2Id || isSelectedProvider)) {
+                            firestore?.collection("aviatorBets")?.document(bet.betId)?.update(
+                                mapOf("status" to "CRASHED")
+                            )
+                            bet.copy(status = "CRASHED")
+                        } else bet
+                    }
+
+                    recordProviderCrashHistory(provider, crashedAt, writeToCloud = isSelectedProvider && canLeadCloud)
+                } else {
+                    val baseInc = when {
+                        rt.multiplier < 2.0 -> 0.02
+                        rt.multiplier < 5.0 -> 0.04
+                        rt.multiplier < 10.0 -> 0.08
+                        else -> 0.14
+                    }
+                    val speedScaled = (baseInc * provider.flightSpeedFactor.toDouble()).coerceAtLeast(0.01)
+                    val nextMult = round2(rt.multiplier + speedScaled)
+                    rt.multiplier = nextMult
+                    if (isSelectedProvider) {
+                        _aviatorMultiplier.value = nextMult
+                    }
+                    if (!cfg.autoKillPlayer && nextMult < rt.targetCrash) {
+                        checkAndTriggerAutoCashout(nextMult, provider)
+                    }
+                    if (tickCount % 3 == 0) {
+                        updateSimulatedCashouts(nextMult, provider)
+                        if (isSelectedProvider && canLeadCloud) {
+                            broadcastAviatorState("FLYING", nextMult, 0, rt.targetCrash, provider)
+                        }
+                    }
+                }
+            }
+
+            AviatorState.CRASHED -> {
+                rt.phaseTimerMs += deltaMs
+                if (rt.phaseTimerMs >= 3000L) {
+                    rt.phaseTimerMs = 0L
+                    rt.roundId = "RND_${provider.id}_${System.currentTimeMillis()}"
+                    rt.state = AviatorState.WAITING_BETS
+                    rt.multiplier = 1.00
+                    rt.countdown = 5
+                    rt.wonAmount1 = null
+                    rt.wonAmount2 = null
+                    rt.cashoutMult1 = null
+                    rt.cashoutMult2 = null
+                    rt.forceCrashTriggered = false
+                    generateSimulatedBets(provider)
+                    processQueuedAviatorBets(provider)
+                    if (isSelectedProvider) {
+                        syncActiveProviderToPublicFlows(provider)
+                        if (canLeadCloud) {
+                            broadcastAviatorState("WAITING_BETS", 1.00, 5, rt.targetCrash, provider)
+                        }
+                    }
+                }
             }
         }
     }
@@ -3836,167 +4274,33 @@ class GameRepository private constructor(private val context: Context) {
         scope.launch {
             // Brief startup yield so MasterAdminActivity can enable monitor mode before first tick
             delay(400L)
+            var tickCount = 0
+            val speedDelay = 65L
             while (isActive) {
                 try {
-                    // Admin Monitor Mode OR Follower Player Mode: smoothly track live multiplier
-                    // right alongside the authoritative Cloud Leader without drifting > 0.08x ahead.
-                    if (isAdminMonitorOnly || !shouldThisDeviceLeadAviator()) {
-                        if (_aviatorState.value == AviatorState.FLYING) {
-                            val syncAgeMs = System.currentTimeMillis() - _lastAviatorSyncEpochMs.value
-                            val current = _aviatorMultiplier.value
-                            val ceiling = _aviatorTargetCrashDisplay.value
-                            val remoteAnchor = lastObservedRemoteMult
-                            if (syncAgeMs in 1L..3500L &&
-                                current < (remoteAnchor + 0.08) &&
-                                current < (ceiling - 0.02).coerceAtLeast(1.00)
-                            ) {
-                                val step = when {
-                                    current < 2.0 -> 0.02
-                                    current < 5.0 -> 0.04
-                                    current < 10.0 -> 0.08
-                                    else -> 0.14
-                                }
-                                val next = round2(current + step)
-                                if (next <= (remoteAnchor + 0.08) && next < ceiling) {
-                                    _aviatorMultiplier.value = next
-                                    checkAndTriggerAutoCashout(next)
-                                }
-                            }
-                            delay(65L)
-                        } else {
-                            delay(200L)
-                        }
-                        continue
-                    }
+                    val activeProvider = _adminConfig.value.selectedAviatorProvider
+                    val canLeadCloud = !isAdminMonitorOnly && shouldThisDeviceLeadAviator()
 
-                    // Check if we took over leadership mid-round (e.g. player placed bet at 2s left or remote leader dropped mid-flight)
-                    val resumingMidCountdown = _aviatorState.value == AviatorState.WAITING_BETS &&
-                        _aviatorCountdown.value in 1..4 &&
-                        currentFlightRoundId.isEmpty().not()
-                    val resumingMidFlight = _aviatorState.value == AviatorState.FLYING &&
-                        _aviatorMultiplier.value > 1.00
-
-                    if (!resumingMidFlight) {
-                        // 1. Waiting for bets phase (Authoritative Leader)
-                        val startCd = if (resumingMidCountdown) _aviatorCountdown.value.coerceIn(1, 5) else {
-                            currentFlightRoundId = "RND_${System.currentTimeMillis()}"
-                            _aviatorState.value = AviatorState.WAITING_BETS
-                            _aviatorMultiplier.value = 1.00
-                            _myAviatorWonAmount.value = null
-                            _myAviatorWonAmount2.value = null
-                            _myAviatorCashoutMult1.value = null
-                            _myAviatorCashoutMult2.value = null
-                            forceCrashTriggered = false
-                            generateSimulatedBets()
-                            processQueuedAviatorBets()
-                            5
-                        }
-
-                        for (cd in startCd downTo 1) {
-                            if (isAdminMonitorOnly) break
-                            _aviatorCountdown.value = cd
-                            broadcastAviatorState("WAITING_BETS", 1.00, cd, _aviatorTargetCrashDisplay.value)
-                            delay(1000)
-                            // Yield ONLY if another player who also has an active bet/screen takes over cleanly before takeoff
-                            if (!shouldThisDeviceLeadAviator() && _myActiveAviatorBet.value == null && _myActiveAviatorBet2.value == null) {
-                                break
-                            }
-                        }
-                        if (isAdminMonitorOnly) continue
-                        if (!shouldThisDeviceLeadAviator() && _myActiveAviatorBet.value == null && _myActiveAviatorBet2.value == null) continue
-
-                        // Check maintenance mode
-                        if (_adminConfig.value.maintenanceMode || !_adminConfig.value.isAviatorEnabled) {
-                            delay(3000)
-                            continue
-                        }
-
-                        // 2. Flying Phase
-                        _aviatorState.value = AviatorState.FLYING
-                        currentTargetCrashMultiplier = calculateNextCrashPoint(advancePatternCounter = true)
-                        _aviatorMultiplier.value = 1.00
-                        broadcastAviatorState("FLYING", 1.00, 0, currentTargetCrashMultiplier)
-                    } else {
-                        if (currentTargetCrashMultiplier <= _aviatorMultiplier.value) {
-                            currentTargetCrashMultiplier = calculateNextCrashPoint(advancePatternCounter = false)
-                                .coerceAtLeast(_aviatorMultiplier.value + 0.10)
-                        }
-                    }
-
-                    var currentMult = _aviatorMultiplier.value.coerceAtLeast(1.00)
-                    val speedDelay = 65L
-                    var tickCount = 0
-                    while (_aviatorState.value == AviatorState.FLYING && !isAdminMonitorOnly) {
-                        val cfg = _adminConfig.value
-                        val activeBetTotal = (_myActiveAviatorBet.value ?: 0.0) + (_myActiveAviatorBet2.value ?: 0.0)
-                        val hasActiveBet = activeBetTotal > 0.0
-                        val providerOverrideTarget = cfg.providerCrashOverrides[cfg.selectedAviatorProvider.id]
-                        if (forceCrashTriggered ||
-                            currentMult >= currentTargetCrashMultiplier ||
-                            (cfg.autoKillPlayer && hasActiveBet && currentMult >= 1.01) ||
-                            (cfg.aviatorOutcomeMode == "HOUSE_WIN" && currentMult >= 1.10) ||
-                            (cfg.aviatorOutcomeMode == "AUTO" && cfg.crashMode == CrashControlMode.RIGGED_FIXED && currentMult >= cfg.fixedNextCrashValue) ||
-                            (cfg.aviatorOutcomeMode == "AUTO" && providerOverrideTarget != null && providerOverrideTarget >= 1.01 && currentMult >= providerOverrideTarget) ||
-                            (cfg.aviatorOutcomeMode == "AUTO" && cfg.isAviatorAutoCrashAboveEnabled && activeBetTotal > cfg.aviatorAutoCrashAboveAmount && currentMult >= cfg.aviatorAutoCrashTargetValue)
-                        ) {
-                            break
-                        }
-                        val increment = when {
-                            currentMult < 2.0 -> 0.02
-                            currentMult < 5.0 -> 0.04
-                            currentMult < 10.0 -> 0.08
-                            else -> 0.14
-                        }
-                        currentMult = round2(currentMult + increment)
-                        _aviatorMultiplier.value = currentMult
-
-                        // Trigger auto-cashout before next crash tick if target reached (and not blocked by autoKill)
-                        if (!cfg.autoKillPlayer && currentMult < currentTargetCrashMultiplier) {
-                            checkAndTriggerAutoCashout(currentMult)
-                        }
-
-                        tickCount++
-                        if (tickCount % 3 == 0) {
-                            updateSimulatedCashouts(currentMult)
-                            // Broadcast every ~195ms so Admin & other phones stay locked to this exact flight
-                            broadcastAviatorState("FLYING", currentMult, 0, currentTargetCrashMultiplier)
-                        }
-                        delay(speedDelay)
-                    }
-
-                    // 3. Crashed Phase
-                    _aviatorState.value = AviatorState.CRASHED
-                    val crashedAt = _aviatorMultiplier.value
-                    broadcastAviatorState("CRASHED", crashedAt, 0, currentTargetCrashMultiplier)
-
-                    // If user did not cash out before crash, bets are lost
-                    settleUnclaimedAviatorLosses(currentFlightRoundId, crashedAt)
-
-                    // Update live bets status to CRASHED for un-cashed bets
-                    _liveAviatorBets.value = _liveAviatorBets.value.map { bet ->
-                        if (bet.status == "ACTIVE") {
-                            firestore?.collection("aviatorBets")?.document(bet.betId)?.update(
-                                mapOf("status" to "CRASHED")
-                            )
-                            bet.copy(status = "CRASHED")
-                        } else bet
-                    }
-
-                    // Append to crash history and persist to Firestore database for cross-phone recent results
-                    val newHistory = listOf(
-                        AviatorHistoryItem(crashedAt, isHot = crashedAt >= 2.0)
-                    ) + _crashHistory.value.take(15)
-                    _crashHistory.value = newHistory
-
-                    firestore?.collection("aviator_history")?.document("CRASH_${System.currentTimeMillis()}")?.set(
-                        hashMapOf(
-                            "multiplier" to crashedAt,
-                            "isHot" to (crashedAt >= 2.0),
-                            "timestamp" to System.currentTimeMillis()
+                    AviatorProvider.values().forEach { provider ->
+                        advanceProviderTick(
+                            provider = provider,
+                            deltaMs = speedDelay,
+                            isSelectedProvider = provider == activeProvider,
+                            canLeadCloud = canLeadCloud,
+                            tickCount = tickCount
                         )
-                    )
+                    }
 
-                    delay(3000)
+                    tickCount++
+                    if (tickCount % 4 == 0) {
+                        _providerLiveSnapshots.value = synchronized(aviatorLock) {
+                            AviatorProvider.values().associateWith { p ->
+                                val rt = runtimeFor(p)
+                                rt.state to rt.multiplier
+                            }
+                        }
+                    }
+                    delay(speedDelay)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -4007,9 +4311,13 @@ class GameRepository private constructor(private val context: Context) {
         }
     }
 
-    private fun calculateNextCrashPoint(advancePatternCounter: Boolean = true): Double {
+    private fun calculateNextCrashPoint(
+        advancePatternCounter: Boolean = true,
+        provider: AviatorProvider = _adminConfig.value.selectedAviatorProvider
+    ): Double {
         val config = _adminConfig.value
-        val activeBet = (_myActiveAviatorBet.value ?: 0.0) + (_myActiveAviatorBet2.value ?: 0.0)
+        val rt = runtimeFor(provider)
+        val activeBet = (rt.activeBet1 ?: 0.0) + (rt.activeBet2 ?: 0.0)
 
         // 0. PLAYER HARANA MODE (KILLER MODE): इस ऑप्शन का मकसद गेम खेलने वाले को हर हाल में हराना है
         if (config.autoKillPlayer && activeBet > 0.0) {
@@ -4024,8 +4332,7 @@ class GameRepository private constructor(private val context: Context) {
         }
 
         // 2. INDIVIDUAL PROVIDER CRASH OVERRIDE (अलग-अलग कंपनी कंट्रोल)
-        val activeProvider = config.selectedAviatorProvider
-        val providerOverride = config.providerCrashOverrides[activeProvider.id]
+        val providerOverride = config.providerCrashOverrides[provider.id]
         if (providerOverride != null && providerOverride >= 1.01) {
             return round2(providerOverride.coerceAtLeast(1.01))
         }
@@ -4102,29 +4409,38 @@ class GameRepository private constructor(private val context: Context) {
 
     fun queueNextRoundAviatorBet(amount: Double, panelIndex: Int = 1): Boolean {
         val user = _currentUser.value ?: return false
+        val provider = _adminConfig.value.selectedAviatorProvider
+        val rt = runtimeFor(provider)
         if (amount <= 0.0 || user.wallet.totalBalance < amount) return false
-        if (_aviatorState.value == AviatorState.WAITING_BETS) {
-            return placeAviatorBet(amount, panelIndex)
+        if (rt.state == AviatorState.WAITING_BETS) {
+            return placeAviatorBet(amount, panelIndex, provider)
         }
         if (panelIndex == 1) {
+            rt.queuedBet1 = amount
             _myQueuedAviatorBet1.value = amount
         } else {
+            rt.queuedBet2 = amount
             _myQueuedAviatorBet2.value = amount
         }
         return true
     }
 
     fun cancelQueuedAviatorBet(panelIndex: Int = 1) {
+        val rt = runtimeFor(_adminConfig.value.selectedAviatorProvider)
         if (panelIndex == 1) {
+            rt.queuedBet1 = null
             _myQueuedAviatorBet1.value = null
         } else {
+            rt.queuedBet2 = null
             _myQueuedAviatorBet2.value = null
         }
     }
 
     fun cancelAviatorBet(panelIndex: Int = 1): Boolean {
-        if (_aviatorState.value != AviatorState.WAITING_BETS) return false
-        val betAmt = if (panelIndex == 1) _myActiveAviatorBet.value else _myActiveAviatorBet2.value
+        val provider = _adminConfig.value.selectedAviatorProvider
+        val rt = runtimeFor(provider)
+        if (rt.state != AviatorState.WAITING_BETS) return false
+        val betAmt = if (panelIndex == 1) rt.activeBet1 else rt.activeBet2
         if (betAmt == null || betAmt <= 0.0) return false
         val user = _currentUser.value ?: return false
 
@@ -4138,43 +4454,71 @@ class GameRepository private constructor(private val context: Context) {
         syncUserToCloud(refundedUser)
 
         val cancelledId = if (panelIndex == 1) {
+            rt.activeBet1 = null
             _myActiveAviatorBet.value = null
-            myActiveBet1Id.also { myActiveBet1Id = null }
+            rt.activeBet1Id.also {
+                rt.activeBet1Id = null
+                myActiveBet1Id = null
+            }
         } else {
+            rt.activeBet2 = null
             _myActiveAviatorBet2.value = null
-            myActiveBet2Id.also { myActiveBet2Id = null }
+            rt.activeBet2Id.also {
+                rt.activeBet2Id = null
+                myActiveBet2Id = null
+            }
         }
 
         if (cancelledId != null) {
             _liveAviatorBets.value = _liveAviatorBets.value.filterNot { it.betId == cancelledId }
             firestore?.collection("aviatorBets")?.document(cancelledId)?.delete()
         }
-        broadcastAviatorState(_aviatorState.value.name, _aviatorMultiplier.value, _aviatorCountdown.value, currentTargetCrashMultiplier)
+        broadcastAviatorState(rt.state.name, rt.multiplier, rt.countdown, rt.targetCrash, provider)
         return true
     }
 
-    fun placeAviatorBet(amount: Double, panelIndex: Int = 1): Boolean {
+    fun placeAviatorBet(
+        amount: Double,
+        panelIndex: Int = 1,
+        targetProvider: AviatorProvider = _adminConfig.value.selectedAviatorProvider
+    ): Boolean {
         val user = _currentUser.value ?: return false
-        if (_aviatorState.value != AviatorState.WAITING_BETS) return false
-        if (panelIndex == 1 && _myActiveAviatorBet.value != null) return false
-        if (panelIndex == 2 && _myActiveAviatorBet2.value != null) return false
+        val rt = runtimeFor(targetProvider)
+        val isSelected = targetProvider == _adminConfig.value.selectedAviatorProvider
+        if (rt.state != AviatorState.WAITING_BETS) return false
+        if (panelIndex == 1 && rt.activeBet1 != null) return false
+        if (panelIndex == 2 && rt.activeBet2 != null) return false
         if (user.wallet.totalBalance < amount || amount <= 0) return false
 
-        deductBetAmount(amount, "Aviator Bet $panelIndex Placed")
+        deductBetAmount(amount, "${targetProvider.brandName} Bet $panelIndex Placed")
         if (panelIndex == 1) {
-            _myActiveAviatorBet.value = amount
-            _myAviatorWonAmount.value = null
-            _myAviatorCashoutMult1.value = null
+            rt.activeBet1 = amount
+            rt.wonAmount1 = null
+            rt.cashoutMult1 = null
+            if (isSelected) {
+                _myActiveAviatorBet.value = amount
+                _myAviatorWonAmount.value = null
+                _myAviatorCashoutMult1.value = null
+            }
         } else {
-            _myActiveAviatorBet2.value = amount
-            _myAviatorWonAmount2.value = null
-            _myAviatorCashoutMult2.value = null
+            rt.activeBet2 = amount
+            rt.wonAmount2 = null
+            rt.cashoutMult2 = null
+            if (isSelected) {
+                _myActiveAviatorBet2.value = amount
+                _myAviatorWonAmount2.value = null
+                _myAviatorCashoutMult2.value = null
+            }
         }
         playGameSound()
 
-        currentTargetCrashMultiplier = calculateNextCrashPoint(advancePatternCounter = false)
-        forceCrashTriggered = false
-        broadcastAviatorState(_aviatorState.value.name, _aviatorMultiplier.value, _aviatorCountdown.value, currentTargetCrashMultiplier)
+        rt.targetCrash = calculateNextCrashPoint(advancePatternCounter = false, provider = targetProvider)
+        rt.forceCrashTriggered = false
+        if (isSelected) {
+            currentTargetCrashMultiplier = rt.targetCrash
+            forceCrashTriggered = false
+            broadcastAviatorState(rt.state.name, rt.multiplier, rt.countdown, rt.targetCrash, targetProvider)
+        }
 
         // Live Real Player Bet Recording for Admin Panel
         val betRecord = AviatorLiveBetRecord(
@@ -4186,13 +4530,15 @@ class GameRepository private constructor(private val context: Context) {
             status = "ACTIVE",
             timestamp = System.currentTimeMillis(),
             isRealPlayer = true,
-            gameName = "✈️ ${_adminConfig.value.selectedAviatorProvider.brandName}",
+            gameName = "✈️ ${targetProvider.brandName}",
             betDetails = "Panel $panelIndex (₹${amount.toInt()})"
         )
         if (panelIndex == 1) {
-            myActiveBet1Id = betRecord.betId
+            rt.activeBet1Id = betRecord.betId
+            if (isSelected) myActiveBet1Id = betRecord.betId
         } else {
-            myActiveBet2Id = betRecord.betId
+            rt.activeBet2Id = betRecord.betId
+            if (isSelected) myActiveBet2Id = betRecord.betId
         }
         _liveAviatorBets.value = (listOf(betRecord) + _liveAviatorBets.value.filter { it.betId != betRecord.betId }).take(50)
 
@@ -4207,7 +4553,7 @@ class GameRepository private constructor(private val context: Context) {
                 "status" to "ACTIVE",
                 "timestamp" to betRecord.timestamp,
                 "isRealPlayer" to true,
-                "gameName" to "✈️ ${_adminConfig.value.selectedAviatorProvider.brandName}",
+                "gameName" to "✈️ ${targetProvider.brandName}",
                 "betDetails" to "Panel $panelIndex (₹${amount.toInt()})"
             )
         )
@@ -4219,21 +4565,31 @@ class GameRepository private constructor(private val context: Context) {
         // Disabled per user instruction: "Test dav ka option remove kar do, Dav lagaye tabhi show kare"
     }
 
-    fun cashOutAviator(panelIndex: Int = 1): Double? {
+    fun cashOutAviator(
+        panelIndex: Int = 1,
+        targetProvider: AviatorProvider = _adminConfig.value.selectedAviatorProvider
+    ): Double? {
         val user = _currentUser.value ?: return null
-        val bet = (if (panelIndex == 1) _myActiveAviatorBet.value else _myActiveAviatorBet2.value) ?: return null
-        if (_aviatorState.value != AviatorState.FLYING) return null
+        val rt = runtimeFor(targetProvider)
+        val isSelected = targetProvider == _adminConfig.value.selectedAviatorProvider
+        val bet = (if (panelIndex == 1) rt.activeBet1 else rt.activeBet2) ?: return null
+        if (rt.state != AviatorState.FLYING) return null
 
         // PLAYER HARANA MODE (KILLER MODE): यदि ऑन है तो कैशआउट करते ही प्लेन तुरंत क्रैश हो जाएगा!
         if (_adminConfig.value.autoKillPlayer) {
-            forceCrashTriggered = true
-            currentTargetCrashMultiplier = _aviatorMultiplier.value
-            _aviatorState.value = AviatorState.CRASHED
-            broadcastAviatorState("CRASHED", _aviatorMultiplier.value, 0, currentTargetCrashMultiplier)
+            rt.forceCrashTriggered = true
+            rt.targetCrash = rt.multiplier
+            rt.state = AviatorState.CRASHED
+            if (isSelected) {
+                forceCrashTriggered = true
+                currentTargetCrashMultiplier = rt.multiplier
+                _aviatorState.value = AviatorState.CRASHED
+                broadcastAviatorState("CRASHED", rt.multiplier, 0, rt.targetCrash, targetProvider)
+            }
             return null
         }
 
-        val currentMult = round2(_aviatorMultiplier.value.coerceAtLeast(1.00))
+        val currentMult = round2(rt.multiplier.coerceAtLeast(1.00))
         val winnings = sanitizeMoney(round2(bet * currentMult))
 
         // Credit winnings to user
@@ -4251,15 +4607,31 @@ class GameRepository private constructor(private val context: Context) {
         syncUserToCloud(updatedUser)
 
         val targetBetId = if (panelIndex == 1) {
-            _myAviatorWonAmount.value = winnings
-            _myAviatorCashoutMult1.value = currentMult
-            _myActiveAviatorBet.value = null
-            myActiveBet1Id.also { myActiveBet1Id = null }
+            rt.wonAmount1 = winnings
+            rt.cashoutMult1 = currentMult
+            rt.activeBet1 = null
+            if (isSelected) {
+                _myAviatorWonAmount.value = winnings
+                _myAviatorCashoutMult1.value = currentMult
+                _myActiveAviatorBet.value = null
+            }
+            rt.activeBet1Id.also {
+                rt.activeBet1Id = null
+                if (isSelected) myActiveBet1Id = null
+            }
         } else {
-            _myAviatorWonAmount2.value = winnings
-            _myAviatorCashoutMult2.value = currentMult
-            _myActiveAviatorBet2.value = null
-            myActiveBet2Id.also { myActiveBet2Id = null }
+            rt.wonAmount2 = winnings
+            rt.cashoutMult2 = currentMult
+            rt.activeBet2 = null
+            if (isSelected) {
+                _myAviatorWonAmount2.value = winnings
+                _myAviatorCashoutMult2.value = currentMult
+                _myActiveAviatorBet2.value = null
+            }
+            rt.activeBet2Id.also {
+                rt.activeBet2Id = null
+                if (isSelected) myActiveBet2Id = null
+            }
         }
 
         // Update exact live bet record in Admin view & Cloud
@@ -4285,7 +4657,7 @@ class GameRepository private constructor(private val context: Context) {
                 type = TransactionType.GAME_WIN,
                 amount = winnings,
                 status = TransactionStatus.APPROVED,
-                paymentMethod = "Aviator Cashout (${currentMult}x)",
+                paymentMethod = "${targetProvider.brandName} Cashout (${currentMult}x)",
                 remarks = "Cashed out at ${currentMult}x with bet ₹${bet}"
             )
         )
@@ -4294,25 +4666,36 @@ class GameRepository private constructor(private val context: Context) {
     }
 
     fun forceCrashNow() {
+        val provider = _adminConfig.value.selectedAviatorProvider
+        val rt = runtimeFor(provider)
+        rt.forceCrashTriggered = true
         forceCrashTriggered = true
-        if (_aviatorState.value == AviatorState.FLYING) {
+        if (rt.state == AviatorState.FLYING) {
+            rt.state = AviatorState.CRASHED
             _aviatorState.value = AviatorState.CRASHED
         }
-        val crashedAt = _aviatorMultiplier.value
-        broadcastAviatorState("CRASHED", crashedAt, 0, crashedAt.coerceAtLeast(1.01))
+        val crashedAt = rt.multiplier
+        broadcastAviatorState("CRASHED", crashedAt, 0, crashedAt.coerceAtLeast(1.01), provider)
 
         // Broadcast ONLY the immediate round crash timestamp (do NOT permanently lock crashMode to RIGGED_FIXED)
         writeAdminConfigFields(
             hashMapOf("forceCrashTimestamp" to System.currentTimeMillis())
         )
-        logAudit("FORCE_CRASH", "System", "Admin manually crashed current Aviator flight at ${round2(crashedAt)}x")
+        logAudit("FORCE_CRASH", "System", "Admin manually crashed ${provider.brandName} flight at ${round2(crashedAt)}x")
     }
 
     fun forceCrashAviatorNow() = forceCrashNow()
 
-    private fun generateSimulatedBets() {
-        // Vary active player count dynamically (between 1350 and 1650)
-        _aviatorOnlinePlayers.value = Random.nextInt(1380, 1620)
+    private fun generateSimulatedBets(provider: AviatorProvider = _adminConfig.value.selectedAviatorProvider) {
+        val rt = runtimeFor(provider)
+        val basePlayers = when (provider) {
+            AviatorProvider.SPRIBE -> Random.nextInt(1380, 1650)
+            AviatorProvider.TURBO_JETX -> Random.nextInt(1040, 1290)
+            AviatorProvider.PRAGMATIC_SPACEMAN -> Random.nextInt(890, 1140)
+            AviatorProvider.SMARTSOFT_BALLOON -> Random.nextInt(760, 980)
+            AviatorProvider.BET_CRASH -> Random.nextInt(1180, 1460)
+        }
+        rt.onlinePlayers = basePlayers
 
         val betAmounts = listOf(100.0, 200.0, 300.0, 500.0, 800.0, 1000.0, 1500.0, 2000.0, 3000.0, 5000.0)
         val selectedNames = FAKE_AVIATOR_USER_POOL.shuffled().take(Random.nextInt(10, 13))
@@ -4335,7 +4718,12 @@ class GameRepository private constructor(private val context: Context) {
                 targetMultiplier = formattedTarget
             )
         }
-        _simulatedLobbyBets.value = bets
+        rt.simulatedBets = bets
+
+        if (provider == _adminConfig.value.selectedAviatorProvider) {
+            _aviatorOnlinePlayers.value = basePlayers
+            _simulatedLobbyBets.value = bets
+        }
 
         // liveAviatorBets contains strictly REAL active player bets
         _liveAviatorBets.value = _liveAviatorBets.value.filter {
@@ -4346,8 +4734,12 @@ class GameRepository private constructor(private val context: Context) {
         }
     }
 
-    private fun updateSimulatedCashouts(mult: Double) {
-        val currentBets = _simulatedLobbyBets.value
+    private fun updateSimulatedCashouts(
+        mult: Double,
+        provider: AviatorProvider = _adminConfig.value.selectedAviatorProvider
+    ) {
+        val rt = runtimeFor(provider)
+        val currentBets = rt.simulatedBets
         var simChanged = false
         val updated = currentBets.map { bet ->
             if (!bet.cashedOut && mult >= bet.targetMultiplier) {
@@ -4358,7 +4750,10 @@ class GameRepository private constructor(private val context: Context) {
             }
         }
         if (simChanged) {
-            _simulatedLobbyBets.value = updated
+            rt.simulatedBets = updated
+            if (provider == _adminConfig.value.selectedAviatorProvider) {
+                _simulatedLobbyBets.value = updated
+            }
         }
 
         // Only allocate & emit liveAviatorBets if a non-real bet actually transitioned
@@ -5684,10 +6079,16 @@ class GameRepository private constructor(private val context: Context) {
         logAudit("SET_CRASH_MODE", "Aviator", "Mode: ${mode.name}, Fixed: ${nextFixedVal}x")
     }
 
-    // Multi-Company Aviator Suite Control (Spribe, Turbo JetX, Pragmatic Spaceman, SmartSoft Balloon)
+    // Multi-Company Aviator Suite Control (Spribe, Turbo JetX, Pragmatic Spaceman, SmartSoft Balloon, 1xBet Crash)
     fun setAviatorProvider(provider: AviatorProvider) {
+        if (!isAdminMonitorOnly) {
+            hasLocalPlayerProviderSelection = true
+        }
         _adminConfig.value = _adminConfig.value.copy(selectedAviatorProvider = provider)
-        writeAdminConfigFields(hashMapOf("selectedAviatorProvider" to provider.id))
+        syncActiveProviderToPublicFlows(provider)
+        if (isAdminMonitorOnly) {
+            writeAdminConfigFields(hashMapOf("selectedAviatorProvider" to provider.id))
+        }
         logAudit("AVIATOR_PROVIDER", "Aviator", "Active provider set to ${provider.brandName} (${provider.company})")
     }
 
@@ -6104,11 +6505,16 @@ class GameRepository private constructor(private val context: Context) {
             aviatorPlayerWins = if (enabled) false else _adminConfig.value.aviatorPlayerWins
         )
         if (enabled && (_myActiveAviatorBet.value != null || _myActiveAviatorBet2.value != null)) {
+            val actProv = _adminConfig.value.selectedAviatorProvider
+            val actRt = runtimeFor(actProv)
+            actRt.forceCrashTriggered = true
+            actRt.targetCrash = 1.01
             forceCrashTriggered = true
             currentTargetCrashMultiplier = 1.01
-            if (_aviatorState.value == AviatorState.FLYING) {
+            if (actRt.state == AviatorState.FLYING) {
+                actRt.state = AviatorState.CRASHED
                 _aviatorState.value = AviatorState.CRASHED
-                broadcastAviatorState("CRASHED", _aviatorMultiplier.value, 0, 1.01)
+                broadcastAviatorState("CRASHED", actRt.multiplier, 0, 1.01, actProv)
             }
         }
         val updateMap = hashMapOf<String, Any>(
@@ -6143,20 +6549,28 @@ class GameRepository private constructor(private val context: Context) {
             crashMode = nextCrashMode,
             fixedNextCrashValue = nextFixedCrash
         )
+        val actProv = _adminConfig.value.selectedAviatorProvider
+        val actRt = runtimeFor(actProv)
         if (mode == "HOUSE_WIN") {
+            actRt.forceCrashTriggered = true
+            actRt.targetCrash = 1.10
             forceCrashTriggered = true
             currentTargetCrashMultiplier = 1.10
-            if (_aviatorState.value == AviatorState.FLYING && _aviatorMultiplier.value >= 1.05) {
+            if (actRt.state == AviatorState.FLYING && actRt.multiplier >= 1.05) {
+                actRt.state = AviatorState.CRASHED
                 _aviatorState.value = AviatorState.CRASHED
-                broadcastAviatorState("CRASHED", _aviatorMultiplier.value, 0, 1.10)
+                broadcastAviatorState("CRASHED", actRt.multiplier, 0, 1.10, actProv)
             }
         } else if (mode == "PLAYER_WIN") {
+            actRt.forceCrashTriggered = false
+            actRt.targetCrash = 18.0
             forceCrashTriggered = false
             currentTargetCrashMultiplier = 18.0
             val patCount = _adminConfig.value.aviatorCrashPatternCount.coerceIn(1, 10)
             aviator3Crash1HighCounter = patCount
             _aviator3Crash1HighStep.value = patCount + 1
         } else {
+            actRt.forceCrashTriggered = false
             forceCrashTriggered = false
         }
 

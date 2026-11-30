@@ -97,9 +97,6 @@ fun AuthScreen(
     var showLoginCaptcha by remember { mutableStateOf(false) }
     var show18PlusDialog by remember { mutableStateOf(false) }
     var showAboutDialog by remember { mutableStateOf(false) }
-    var showAdminPinDialog by remember { mutableStateOf(false) }
-    var authAdminPinInput by remember { mutableStateOf("") }
-    var authAdminPinError by remember { mutableStateOf<String?>(null) }
     var showForgotPasswordDialog by remember { mutableStateOf(false) }
 
     Box(
@@ -1290,23 +1287,6 @@ fun AuthScreen(
                     )
                 }
                 Text("•", color = TextMuted, fontSize = 11.sp)
-                TextButton(
-                    onClick = {
-                        authAdminPinInput = ""
-                        authAdminPinError = null
-                        showAdminPinDialog = true
-                    },
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("auth_admin_panel_btn")
-                ) {
-                    Text(
-                        text = "Admin Panel 🔐",
-                        style = MaterialTheme.typography.labelSmall.copy(color = GoldPrimary, fontWeight = FontWeight.Bold)
-                    )
-                }
-                Text("•", color = TextMuted, fontSize = 11.sp)
                 Text(
                     text = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
                     style = MaterialTheme.typography.labelSmall.copy(color = TextMuted)
@@ -1348,81 +1328,6 @@ fun AuthScreen(
             AboutAppDialog(
                 onDismiss = { showAboutDialog = false },
                 isMiningApp = isMiningOnly
-            )
-        }
-        if (showAdminPinDialog) {
-            AlertDialog(
-                onDismissRequest = { showAdminPinDialog = false },
-                containerColor = MaterialTheme.colorScheme.surface,
-                title = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.AdminPanelSettings, contentDescription = null, tint = GoldPrimary)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Master Admin PIN", color = GoldPrimary, fontWeight = FontWeight.Black, fontSize = 17.sp)
-                    }
-                },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(
-                            text = "Enter 4-digit Master Admin PIN to open 51CLUB Admin Control Panel.",
-                            color = TextSecondary,
-                            fontSize = 12.sp
-                        )
-                        OutlinedTextField(
-                            value = authAdminPinInput,
-                            onValueChange = { value ->
-                                if (value.length <= 6 && value.all { it.isDigit() }) {
-                                    authAdminPinInput = value
-                                    authAdminPinError = null
-                                }
-                            },
-                            label = { Text("Master PIN") },
-                            singleLine = true,
-                            visualTransformation = PasswordVisualTransformation(),
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("auth_admin_pin_input")
-                        )
-                        if (authAdminPinError != null) {
-                            Text(
-                                text = authAdminPinError ?: "",
-                                color = NeonRed,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
-                },
-                confirmButton = {
-                    Button(
-                        onClick = {
-                            if (repository.verifyAdminPin(authAdminPinInput.trim())) {
-                                showAdminPinDialog = false
-                                authAdminPinInput = ""
-                                authAdminPinError = null
-                                repository.forceSyncAllUsersFromCloud()
-                                onOpenAdminPanel()
-                            } else {
-                                authAdminPinError = "❌ Wrong Master PIN! Try again."
-                            }
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary),
-                        modifier = Modifier
-                            .height(48.dp)
-                            .testTag("auth_admin_pin_confirm_btn")
-                    ) {
-                        Text("Unlock Admin", color = DarkBackground, fontWeight = FontWeight.Black)
-                    }
-                },
-                dismissButton = {
-                    TextButton(
-                        onClick = { showAdminPinDialog = false },
-                        modifier = Modifier.height(48.dp)
-                    ) {
-                        Text("Cancel", color = TextSecondary)
-                    }
-                }
             )
         }
         if (showForgotPasswordDialog) {

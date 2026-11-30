@@ -57,7 +57,7 @@ object GmailAlertSender {
     ): String {
         val emoji = if (type.uppercase().contains("WITHDRAW")) "🏦" else "💰"
         val cleanType = if (type.uppercase().contains("WITHDRAW")) "Withdrawal" else "Deposit"
-        return "$emoji $cleanType $statusLabel: ₹${String.format(Locale.US, "%.2f", amount)} ($txnId) - ANGPT MINING"
+        return "$emoji $cleanType $statusLabel: ₹${String.format(Locale.US, "%.2f", amount)} ($txnId) - 51CLUB"
     }
 
     fun formatTransactionBody(
@@ -78,7 +78,7 @@ object GmailAlertSender {
         val typeTitle = if (isWithdraw) "WITHDRAWAL (निकासी)" else "DEPOSIT (जमा)"
         return buildString {
             appendLine("=====================================")
-            appendLine("       ANGPT MINING - GMAIL ALERT     ")
+            appendLine("          51CLUB - GMAIL ALERT         ")
             appendLine("=====================================")
             appendLine()
             appendLine("Transaction Type : $typeTitle")
@@ -97,13 +97,13 @@ object GmailAlertSender {
             appendLine("Method / Dest    : $paymentMethod")
             if (utrOrDetails.isNotBlank()) appendLine("UTR / Account    : $utrOrDetails")
             appendLine()
-            appendLine("Thank you for mining with ANGPT MINING!")
+            appendLine("Thank you for playing on 51CLUB!")
         }
     }
 
     fun formatOtpSubject(purpose: String): String {
         val purposeTitle = if (purpose.uppercase().contains("SIGNUP")) "New Account Sign Up" else "Account Login"
-        return "🔐 Real OTP Code for $purposeTitle - ANGPT MINING"
+        return "🔐 Real OTP Code for $purposeTitle - 51CLUB"
     }
 
     fun formatOtpEmailBody(
@@ -116,7 +116,7 @@ object GmailAlertSender {
         val dateStr = SimpleDateFormat("dd MMM yyyy, hh:mm:ss a", Locale.getDefault()).format(Date())
         return buildString {
             appendLine("=====================================")
-            appendLine("       ANGPT MINING - GMAIL OTP       ")
+            appendLine("           51CLUB - GMAIL OTP          ")
             appendLine("=====================================")
             appendLine()
             if (playerName.isNotBlank()) {
@@ -132,7 +132,7 @@ object GmailAlertSender {
             appendLine("Requested  : $dateStr")
             appendLine()
             appendLine("Security Notice: Yeh OTP kisi ke saath share na karein.")
-            appendLine("ANGPT MINING Support Team")
+            appendLine("51CLUB Support Team")
         }
     }
 

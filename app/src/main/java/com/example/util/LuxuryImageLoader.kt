@@ -17,13 +17,13 @@ object LuxuryImageLoader {
         val loader = ImageLoader.Builder(appContext)
             .memoryCache {
                 MemoryCache.Builder(appContext)
-                    .maxSizePercent(0.28)
+                    .maxSizePercent(0.18)
                     .build()
             }
             .diskCache {
                 DiskCache.Builder()
                     .directory(appContext.cacheDir.resolve("coil_luxury_cache"))
-                    .maxSizeBytes(32L * 1024L * 1024L)
+                    .maxSizeBytes(6L * 1024L * 1024L)
                     .build()
             }
             .bitmapConfig(Bitmap.Config.RGB_565)
@@ -31,5 +31,16 @@ object LuxuryImageLoader {
             .crossfade(false)
             .build()
         Coil.setImageLoader(loader)
+    }
+
+    fun clearDiskCache(context: Context) {
+        try {
+            val cacheDir = context.applicationContext.cacheDir.resolve("coil_luxury_cache")
+            if (cacheDir.exists()) {
+                cacheDir.deleteRecursively()
+            }
+            Coil.imageLoader(context.applicationContext).memoryCache?.clear()
+        } catch (_: Exception) {
+        }
     }
 }

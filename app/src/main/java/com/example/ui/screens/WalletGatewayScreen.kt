@@ -417,90 +417,78 @@ fun DepositTab(
 
                 val bmp = ImageUtils.uriToBitmap(context, uri)
                 uploadedReceiptBitmap = bmp
+                isOcrScanning = false
                 if (bmp != null) {
-                    ImageUtils.extractReceiptOcrSnapshot(bmp) { foundUtr, scannedText ->
-                        isOcrScanning = false
-                        ocrFullText = scannedText
-                        if (!foundUtr.isNullOrBlank()) {
-                            utrNumber = foundUtr.trim()
-                            ocrDetectedUtr = foundUtr.trim()
-                            statusMessage = "✅ रसीद से UTR ($foundUtr) मिल गया — AI पेमेंट वेरिफाई कर रहा है..."
-                        } else {
-                            statusMessage = "🤖 AI द्वारा रसीद वेरिफाई हो रही है..."
+                    statusMessage = "🤖 AI द्वारा असली पेमेंट रसीद और UTR वेरिफाई हो रहा है..."
+                    try {
+                        val currentActiveUpi = repository.getNextRotatingUpiId(advance = false).first.ifBlank { merchantUpiId }
+                        val res = PaymentVerificationProvider.service.verifyPaymentReceipt(
+                            PaymentVerificationRequest(
+                                expectedAmount = depositAmount,
+                                expectedUtr = utrNumber,
+                                expectedUpiId = currentActiveUpi,
+                                ocrText = "",
+                                hasScreenshotBitmap = true,
+                                receiptBitmap = bmp
+                            )
+                        )
+                        aiVerificationResult = res
+                        if (!res.detectedUtr.isNullOrBlank() && utrNumber.isBlank()) {
+                            utrNumber = res.detectedUtr
+                            ocrDetectedUtr = res.detectedUtr
                         }
-                        coroutineScope.launch {
-                            try {
-                                val currentActiveUpi = repository.getNextRotatingUpiId(advance = false).first.ifBlank { merchantUpiId }
-                                val res = PaymentVerificationProvider.service.verifyPaymentReceipt(
-                                    PaymentVerificationRequest(
-                                        expectedAmount = depositAmount,
-                                        expectedUtr = utrNumber,
-                                        expectedUpiId = currentActiveUpi,
-                                        ocrText = scannedText,
-                                        hasScreenshotBitmap = true,
-                                        receiptBitmap = bmp
-                                    )
-                                )
-                                aiVerificationResult = res
-                                if (!res.detectedUtr.isNullOrBlank() && utrNumber.isBlank()) {
-                                    utrNumber = res.detectedUtr
-                                    ocrDetectedUtr = res.detectedUtr
-                                }
-                                val effectiveUtr = utrNumber.trim().ifBlank { res.detectedUtr.orEmpty().trim() }
-                                val receiptB64 = uploadedReceiptBase64
-                                if (res.status == VerificationStatus.AI_VERIFIED_AUTHENTIC &&
-                                    effectiveUtr.length >= 8 &&
-                                    receiptB64.isNotBlank()
-                                ) {
-                                    val autoRes = repository.depositAndAutoApproveByAi(
-                                        amount = depositAmount,
-                                        utrNumber = effectiveUtr,
-                                        paymentMethod = "UPI (${res.detectedAppName})",
-                                        receiptImageBase64 = receiptB64,
-                                        userRemark = paymentRemark,
-                                        aiAppName = res.detectedAppName,
-                                        aiConfidence = res.confidenceScore,
-                                        aiReason = res.details
-                                    )
-                                    autoRes.onSuccess { approvedTxn ->
-                                        triggerDepositGmailAlert()
-                                        statusMessage = "✅ AI Verified Original Payment! ₹${approvedTxn.amount.toInt()} Added • Status: Payment Success!"
-                                        utrNumber = ""
-                                        paymentRemark = ""
-                                        ocrDetectedUtr = null
-                                        ocrFullText = ""
-                                        uploadedReceiptUri = null
-                                        uploadedReceiptBase64 = ""
-                                        uploadedReceiptBitmap = null
-                                        aiVerificationResult = null
-                                        Toast.makeText(
-                                            context,
-                                            "✅ Payment Success! ₹${approvedTxn.amount.toInt()} Added",
-                                            Toast.LENGTH_LONG
-                                        ).show()
-                                    }.onFailure { err ->
-                                        statusMessage = "⚠️ ${err.message ?: "Auto-approval failed"}"
-                                    }
-                                } else if (res.status == VerificationStatus.ERROR) {
-                                    statusMessage = "⚠️ ${res.errorMessage ?: res.details}"
-                                } else if (res.status == VerificationStatus.FAKE_OR_MISMATCH) {
-                                    statusMessage = "❌ ${res.summaryHeadline}"
-                                }
-                            } catch (e: Exception) {
-                                aiVerificationResult = PaymentVerificationResult(
-                                    status = VerificationStatus.ERROR,
-                                    summaryHeadline = "⚠️ AI Verification Error",
-                                    details = e.localizedMessage ?: "Verification failed",
-                                    errorMessage = e.localizedMessage ?: "Verification failed"
-                                )
-                                statusMessage = "⚠️ ${e.localizedMessage ?: "Verification failed"}"
-                            } finally {
-                                isAiVerifying = false
+                        val effectiveUtr = utrNumber.trim().ifBlank { res.detectedUtr.orEmpty().trim() }
+                        val receiptB64 = uploadedReceiptBase64
+                        if (res.status == VerificationStatus.AI_VERIFIED_AUTHENTIC &&
+                            effectiveUtr.length >= 8 &&
+                            receiptB64.isNotBlank()
+                        ) {
+                            val autoRes = repository.depositAndAutoApproveByAi(
+                                amount = depositAmount,
+                                utrNumber = effectiveUtr,
+                                paymentMethod = "UPI (${res.detectedAppName})",
+                                receiptImageBase64 = receiptB64,
+                                userRemark = paymentRemark,
+                                aiAppName = res.detectedAppName,
+                                aiConfidence = res.confidenceScore,
+                                aiReason = res.details
+                            )
+                            autoRes.onSuccess { approvedTxn ->
+                                triggerDepositGmailAlert()
+                                statusMessage = "✅ AI Verified Original Payment! ₹${approvedTxn.amount.toInt()} Added • Status: Payment Success!"
+                                utrNumber = ""
+                                paymentRemark = ""
+                                ocrDetectedUtr = null
+                                ocrFullText = ""
+                                uploadedReceiptUri = null
+                                uploadedReceiptBase64 = ""
+                                uploadedReceiptBitmap = null
+                                aiVerificationResult = null
+                                Toast.makeText(
+                                    context,
+                                    "✅ Payment Success! ₹${approvedTxn.amount.toInt()} Added",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }.onFailure { err ->
+                                statusMessage = "⚠️ ${err.message ?: "Auto-approval failed"}"
                             }
+                        } else if (res.status == VerificationStatus.ERROR) {
+                            statusMessage = "⚠️ ${res.errorMessage ?: res.details}"
+                        } else if (res.status == VerificationStatus.FAKE_OR_MISMATCH) {
+                            statusMessage = "❌ ${res.summaryHeadline}"
                         }
+                    } catch (e: Exception) {
+                        aiVerificationResult = PaymentVerificationResult(
+                            status = VerificationStatus.ERROR,
+                            summaryHeadline = "⚠️ AI Verification Error",
+                            details = e.localizedMessage ?: "Verification failed",
+                            errorMessage = e.localizedMessage ?: "Verification failed"
+                        )
+                        statusMessage = "⚠️ ${e.localizedMessage ?: "Verification failed"}"
+                    } finally {
+                        isAiVerifying = false
                     }
                 } else {
-                    isOcrScanning = false
                     isAiVerifying = false
                     statusMessage = "⚠️ Screenshot image could not be decoded."
                 }

@@ -8,12 +8,8 @@ import android.media.ExifInterface
 import android.net.Uri
 import android.util.Base64
 import android.util.Log
-import com.google.mlkit.vision.common.InputImage
-import com.google.mlkit.vision.text.TextRecognition
-import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
-import java.util.regex.Pattern
 
 object ImageUtils {
 
@@ -28,9 +24,9 @@ object ImageUtils {
     fun uriToBase64(
         context: Context,
         uri: Uri,
-        maxWidth: Int = 800,
-        maxHeight: Int = 800,
-        quality: Int = 65
+        maxWidth: Int = 640,
+        maxHeight: Int = 640,
+        quality: Int = 52
     ): String? {
         return try {
             val contentResolver = context.contentResolver
@@ -90,9 +86,9 @@ object ImageUtils {
     fun uriToCompactBannerBase64(
         context: Context,
         uri: Uri,
-        maxWidth: Int = 840,
-        maxHeight: Int = 520,
-        maxBytes: Int = 135_000
+        maxWidth: Int = 720,
+        maxHeight: Int = 420,
+        maxBytes: Int = 85_000
     ): String? {
         return try {
             val contentResolver = context.contentResolver
@@ -152,8 +148,8 @@ object ImageUtils {
     fun uriToSquareAvatarBase64(
         context: Context,
         uri: Uri,
-        targetSize: Int = 320,
-        maxBytes: Int = 65_000
+        targetSize: Int = 240,
+        maxBytes: Int = 40_000
     ): String? {
         return try {
             val cr = context.contentResolver
@@ -280,7 +276,7 @@ object ImageUtils {
     /**
      * Loads a Bitmap from a URI, scaled to reasonable dimensions for OCR.
      */
-    fun uriToBitmap(context: Context, uri: Uri, maxDim: Int = 1200): Bitmap? {
+    fun uriToBitmap(context: Context, uri: Uri, maxDim: Int = 1024): Bitmap? {
         return try {
             val cr = context.contentResolver
             var input = cr.openInputStream(uri) ?: return null
@@ -301,122 +297,6 @@ object ImageUtils {
         } catch (e: Exception) {
             Log.e(TAG, "Error loading URI to Bitmap: ${e.message}")
             null
-        }
-    }
-
-    /**
-     * Runs ML Kit Text Recognition on the given Bitmap to extract 12-digit UPI UTR / Ref numbers.
-     * Looks for 12-digit number sequences (PhonePe, GPay, Paytm, BharatPe, BHIM, Cred, bank UTRs).
-     */
-    fun extractUtrFromBitmap(bitmap: Bitmap, onResult: (String?) -> Unit) {
-        try {
-            val image = InputImage.fromBitmap(bitmap, 0)
-            val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
-
-            recognizer.process(image)
-                .addOnSuccessListener { visionText ->
-                    val fullText = visionText.text
-                    Log.d(TAG, "Recognized OCR text from receipt: $fullText")
-
-                    // 1. Check line-by-line and block-by-block for UTR/Ref keywords
-                    for (block in visionText.textBlocks) {
-                        for (line in block.lines) {
-                            val lineText = line.text
-                            val lower = lineText.lowercase()
-                            if (lower.contains("utr") || lower.contains("ref") || lower.contains("rrn") ||
-                                lower.contains("txn") || lower.contains("upi") || lower.contains("order") || lower.contains("trans")) {
-                                val digitsOnly = lineText.filter { it.isDigit() }
-                                if (digitsOnly.length >= 12) {
-                                    // Extract 12 consecutive digits
-                                    val match = Pattern.compile("([0-9]{12})").matcher(digitsOnly)
-                                    if (match.find()) {
-                                        onResult(match.group(1))
-                                        return@addOnSuccessListener
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // 2. Match specific UTR / UPI Ref patterns (e.g. "UTR: 431289123456", "UPI Ref No: 431289123456", "Google Transaction ID")
-                    val utrKeywordPattern = Pattern.compile(
-                        "(?:utr|ref|rrn|txn|trans|upi|reference|order|id)[\\s:.-]*([0-9]{12})",
-                        Pattern.CASE_INSENSITIVE
-                    )
-                    val keywordMatcher = utrKeywordPattern.matcher(fullText)
-                    if (keywordMatcher.find()) {
-                        val matched = keywordMatcher.group(1)
-                        if (!matched.isNullOrBlank()) {
-                            onResult(matched)
-                            return@addOnSuccessListener
-                        }
-                    }
-
-                    // 3. Match 12 digits separated by spaces or dashes (e.g., "4312 8912 3456" or "4312-8912-3456")
-                    val spaced12Pattern = Pattern.compile("([0-9]{3,4}[\\s-][0-9]{3,4}[\\s-][0-9]{3,6})")
-                    val spacedMatcher = spaced12Pattern.matcher(fullText)
-                    while (spacedMatcher.find()) {
-                        val cleaned = spacedMatcher.group(1)?.replace(" ", "")?.replace("-", "")
-                        if (cleaned != null && cleaned.length == 12 && cleaned.all { it.isDigit() }) {
-                            onResult(cleaned)
-                            return@addOnSuccessListener
-                        }
-                    }
-
-                    // 4. Match any standalone 12-digit number (PhonePe, GPay, Paytm format)
-                    val standalone12Pattern = Pattern.compile("\\b([0-9]{12})\\b")
-                    val standaloneMatcher = standalone12Pattern.matcher(fullText)
-                    if (standaloneMatcher.find()) {
-                        val matched = standaloneMatcher.group(1)
-                        if (!matched.isNullOrBlank()) {
-                            onResult(matched)
-                            return@addOnSuccessListener
-                        }
-                    }
-
-                    // 5. Fallback: Search all continuous digit sequences in the entire text
-                    val anyDigitsMatcher = Pattern.compile("([0-9]{12})").matcher(fullText.replace(" ", ""))
-                    if (anyDigitsMatcher.find()) {
-                        val matched = anyDigitsMatcher.group(1)
-                        if (!matched.isNullOrBlank()) {
-                            onResult(matched)
-                            return@addOnSuccessListener
-                        }
-                    }
-
-                    onResult(null)
-                }
-                .addOnFailureListener { e ->
-                    Log.e(TAG, "ML Kit OCR failed: ${e.message}")
-                    onResult(null)
-                }
-        } catch (e: Exception) {
-            Log.e(TAG, "Exception during extractUtrFromBitmap: ${e.message}")
-            onResult(null)
-        }
-    }
-
-    /**
-     * Runs on-device ML Kit Text Recognition and returns both best-match UTR and full OCR text.
-     */
-    fun extractReceiptOcrSnapshot(bitmap: Bitmap, onResult: (utr: String?, fullText: String) -> Unit) {
-        try {
-            val image = InputImage.fromBitmap(bitmap, 0)
-            val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
-            recognizer.process(image)
-                .addOnSuccessListener { visionText ->
-                    val fullText = visionText.text.orEmpty()
-                    extractUtrFromBitmap(bitmap) { utr ->
-                        onResult(utr, fullText)
-                    }
-                }
-                .addOnFailureListener { e ->
-                    Log.e(TAG, "ML Kit snapshot OCR failed: ${e.message}")
-                    onResult(null, "")
-                }
-        } catch (e: Exception) {
-            Log.e(TAG, "Exception during extractReceiptOcrSnapshot: ${e.message}")
-            onResult(null, "")
         }
     }
 }

@@ -1029,6 +1029,82 @@ class ExampleRobolectricTest {
     assertEquals(true, freshRes.isSuccess)
     assertEquals("9811223344", freshRes.getOrNull()?.mobileNumber)
   }
+
+  @Test
+  fun `verify 51club mining isolation and storage cache optimization`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val instanceField = GameRepository::class.java.getDeclaredField("instance")
+    instanceField.isAccessible = true
+    instanceField.set(null, null)
+
+    val repo = GameRepository.getInstance(context)
+    val mobile = "9876508899"
+    assertEquals(true, repo.registerUser(name = "Storage Tester", mobile = mobile, pin = "Pass@123").isSuccess)
+    repo.adminAdjustBalance(mobile, 1500.0, true, "DEPOSIT", "Seed")
+
+    // Seed mixed 51CLUB + Mining transactions plus large receipt strings
+    val hugeReceipt = "A".repeat(4096)
+    repo.addTransaction(
+      com.example.model.TransactionRecord(
+        id = "MNG-9911",
+        userName = "ANGPT VIP Investor",
+        userMobile = mobile,
+        type = com.example.model.TransactionType.DEPOSIT,
+        amount = 5000.0,
+        status = com.example.model.TransactionStatus.APPROVED,
+        paymentMethod = "ANGPT Mining Plan",
+        remarks = "Bitcoin Rig Activation"
+      )
+    )
+    for (i in 1..12) {
+      repo.addTransaction(
+        com.example.model.TransactionRecord(
+          id = "DEP-51C-$i",
+          userName = "Storage Tester",
+          userMobile = mobile,
+          type = com.example.model.TransactionType.DEPOSIT,
+          amount = 500.0,
+          status = com.example.model.TransactionStatus.APPROVED,
+          paymentMethod = "UPI AutoPay",
+          receiptImageBase64 = hugeReceipt
+        )
+      )
+    }
+
+    // Switching into 51CLUB mode removes Mining/ANGPT transactions immediately
+    repo.setMiningOnlyMode(false)
+    assertEquals(false, repo.transactions.value.any { repo.isMiningTransaction(it) })
+    assertEquals(true, repo.transactions.value.any { it.id == "DEP-51C-12" })
+
+    // Create dummy cached files inside cacheDir to verify clearAppStorageCache removes them safely
+    val stmtDir = java.io.File(context.cacheDir, "statements").apply { mkdirs() }
+    val dummyPdf = java.io.File(stmtDir, "old_statement.pdf").apply { writeBytes(ByteArray(8192) { 1 }) }
+    assertEquals(true, dummyPdf.exists())
+
+    val balanceBefore = repo.currentUser.value?.wallet?.totalBalance ?: 0.0
+    repo.clearAppStorageCache()
+
+    assertEquals(false, dummyPdf.exists())
+    assertEquals(mobile, repo.currentUser.value?.mobileNumber)
+    assertEquals(balanceBefore, repo.currentUser.value?.wallet?.totalBalance ?: 0.0, 0.01)
+
+    // Verify local receipt Base64 persistence cap and avatar catalog branding
+    val prefs = context.getSharedPreferences("ganesh_games_pref", Context.MODE_PRIVATE)
+    val savedArr = org.json.JSONArray(prefs.getString("transactions_json", "[]") ?: "[]")
+    var storedReceipts = 0
+    for (i in 0 until savedArr.length()) {
+      if (savedArr.getJSONObject(i).optString("receiptImageBase64").isNotBlank()) {
+        storedReceipts++
+      }
+    }
+    assertEquals(true, storedReceipts <= 3)
+    assertEquals(
+      false,
+      com.example.ui.components.ProfileAvatarCatalog.presets.any {
+        it.title.contains("ANGPT", ignoreCase = true) || it.id.contains("angpt", ignoreCase = true)
+      }
+    )
+  }
 }
 
 

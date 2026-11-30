@@ -133,7 +133,7 @@ fun MasterAdminAppRoot(
                             Spacer(modifier = Modifier.height(16.dp))
 
                             Text(
-                                text = "51CLUB & ANGPT ADMIN",
+                                text = "51CLUB MASTER ADMIN",
                                 style = MaterialTheme.typography.titleLarge.copy(
                                     fontWeight = FontWeight.Black,
                                     color = GoldPrimary,

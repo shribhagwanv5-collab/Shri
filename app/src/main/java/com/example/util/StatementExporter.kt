@@ -57,6 +57,10 @@ object StatementExporter {
 
     private fun ensureCacheFile(context: Context, fileName: String): File {
         val dir = File(context.cacheDir, "statements").apply { if (!exists()) mkdirs() }
+        // Keep only the 4 most recent cached export files so app storage stays minimal
+        dir.listFiles()?.sortedByDescending { it.lastModified() }?.drop(4)?.forEach { old ->
+            runCatching { old.delete() }
+        }
         return File(dir, fileName)
     }
 
@@ -71,7 +75,7 @@ object StatementExporter {
                 val values = ContentValues().apply {
                     put(MediaStore.Downloads.DISPLAY_NAME, fileName)
                     put(MediaStore.Downloads.MIME_TYPE, mimeType)
-                    put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/ANGPTMiningStatements")
+                    put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/51CLUBStatements")
                     put(MediaStore.Downloads.IS_PENDING, 1)
                 }
                 val resolver = context.contentResolver
@@ -84,7 +88,7 @@ object StatementExporter {
                     values.clear()
                     values.put(MediaStore.Downloads.IS_PENDING, 0)
                     resolver.update(uri, values, null, null)
-                    uri to "Downloads/ANGPTMiningStatements/$fileName"
+                    uri to "Downloads/51CLUBStatements/$fileName"
                 } else {
                     null to "App Cache ($fileName)"
                 }
@@ -107,11 +111,11 @@ object StatementExporter {
         val filtered = filterTransactions(transactions, typeFilter)
         val dateStr = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
         val safeTag = typeFilter.uppercase(Locale.US)
-        val fileName = "ANGPT_MINING_${safeTag}_Statement_$dateStr.csv"
+        val fileName = "51CLUB_${safeTag}_Statement_$dateStr.csv"
 
         return try {
             val sb = StringBuilder()
-            sb.append("ANGPT MINING - Account Statement ($safeTag)\n")
+            sb.append("51CLUB - Account Statement ($safeTag)\n")
             sb.append("Player Name,$userName,Game ID,$userId,Mobile,+91 $userMobile\n")
             sb.append("Generated At,${SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())},Total Records,${filtered.size}\n\n")
             sb.append("Transaction ID,Date & Time,Type,Amount (INR),Status,Payment Method,UTR / Ref Number,Remarks\n")
@@ -160,7 +164,7 @@ object StatementExporter {
         val filtered = filterTransactions(transactions, typeFilter)
         val dateStr = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
         val safeTag = typeFilter.uppercase(Locale.US)
-        val fileName = "ANGPT_MINING_${safeTag}_Statement_$dateStr.pdf"
+        val fileName = "51CLUB_${safeTag}_Statement_$dateStr.pdf"
 
         val pdfDocument = PdfDocument()
         return try {
@@ -262,7 +266,7 @@ object StatementExporter {
                 if (pageIdx == 0) {
                     // Header Banner
                     canvas.drawRect(margin, y, pageWidth - margin, y + 66f, headerPaint)
-                    canvas.drawText("ANGPT MINING — DEPOSIT & PAYOUT STATEMENT", margin + 14f, y + 26f, goldPaint)
+                    canvas.drawText("51CLUB — DEPOSIT & PAYOUT STATEMENT", margin + 14f, y + 26f, goldPaint)
                     canvas.drawText(
                         "Filter: $safeTag  |  Generated: $generatedText",
                         margin + 14f,
@@ -290,7 +294,7 @@ object StatementExporter {
                     canvas.drawText("${filtered.size} Txns ($pendingCount Pending)", margin + 380f, y + 38f, boldTextPaint)
                     y += 68f
                 } else {
-                    canvas.drawText("ANGPT MINING — STATEMENT (CONTINUED)", margin, y + 12f, boldTextPaint)
+                    canvas.drawText("51CLUB — STATEMENT (CONTINUED)", margin, y + 12f, boldTextPaint)
                     y += 26f
                 }
 
@@ -363,7 +367,7 @@ object StatementExporter {
                 // Footer
                 canvas.drawLine(margin, pageHeight - 36f, pageWidth - margin, pageHeight - 36f, linePaint)
                 canvas.drawText(
-                    "ANGPT MINING • Official Digital Statement • Page ${pageIdx + 1} of ${rowChunks.size}",
+                    "51CLUB • Official Digital Statement • Page ${pageIdx + 1} of ${rowChunks.size}",
                     margin,
                     pageHeight - 20f,
                     labelPaint
@@ -455,7 +459,7 @@ object StatementExporter {
         val totalWithdraw = transactions.filter { it.type == TransactionType.WITHDRAWAL && it.status == TransactionStatus.APPROVED }.sumOf { it.amount }
 
         val sb = StringBuilder()
-        sb.append("ANGPT MINING - OFFICIAL PASSBOOK\n")
+        sb.append("51CLUB - OFFICIAL PASSBOOK\n")
         sb.append("Generated: $dateStr | $userName (+91 $userMobile)\n")
         sb.append("Filter: $typeFilter | Deposits: ₹${String.format("%.2f", totalDeposit)} | Withdrawals: ₹${String.format("%.2f", totalWithdraw)}\n\n")
         val sdf = SimpleDateFormat("dd/MM/yy HH:mm", Locale.US)

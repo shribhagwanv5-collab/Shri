@@ -46,11 +46,11 @@ object ProfileAvatarCatalog {
         ProfileAvatarPreset("dragon_king", "Dragon King", R.drawable.img_dragon_tiger_logo),
         ProfileAvatarPreset("teen_patti", "Poker Ace", R.drawable.img_teenpatti_royal_logo),
         ProfileAvatarPreset("chicken_hero", "Lucky Mascot", R.drawable.img_chicken_road_logo),
-        ProfileAvatarPreset("angpt_vip", "ANGPT VIP", R.drawable.app_logo)
+        ProfileAvatarPreset("club51_vip", "51CLUB VIP", R.drawable.img_club51_logo_1795389438837)
     )
 
     fun findById(avatarId: String?): ProfileAvatarPreset {
-        val normalizedId = if (avatarId == "club51_vip") "angpt_vip" else avatarId
+        val normalizedId = if (avatarId == "angpt_vip") "club51_vip" else avatarId
         return presets.firstOrNull { it.id == normalizedId } ?: presets.first()
     }
 }

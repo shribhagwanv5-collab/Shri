@@ -62,7 +62,7 @@ object WhatsAppOtpSender {
         val cleanMobile = mobile.filter { it.isDigit() }.takeLast(10)
         val purposeTitle = if (purpose.uppercase().contains("SIGNUP")) "New Account Sign Up" else "Account Login"
         return buildString {
-            appendLine("🔐 *ANGPT MINING - WhatsApp OTP*")
+            appendLine("🔐 *51CLUB - WhatsApp OTP*")
             appendLine()
             if (playerName.isNotBlank()) {
                 appendLine("Namaste *$playerName*,")

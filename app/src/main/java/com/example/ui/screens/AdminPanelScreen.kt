@@ -80,16 +80,46 @@ fun AdminPanelScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val isMiningOnly by repository.isMiningOnlyMode.collectAsState()
     var selectedTab by remember { mutableStateOf(AdminTab.AVIATOR) }
     val adminConfig by repository.adminConfig.collectAsState()
     val aviatorState by repository.aviatorState.collectAsState()
     val transactions by repository.transactions.collectAsState()
+    val visibleTransactions = remember(transactions, isMiningOnly) {
+        if (isMiningOnly) transactions else transactions.filterNot { repository.isMiningTransaction(it) }
+    }
     val users by repository.allUsers.collectAsState()
     val auditLogs by repository.auditLogs.collectAsState()
-    val supportMessages by repository.supportMessages.collectAsState()
     val emailAlertLogs by repository.emailAlertLogs.collectAsState()
+    val supportMessages by repository.supportMessages.collectAsState()
     val isCloudConnected by repository.isCloudConnected.collectAsState()
     val cloudSyncError by repository.cloudSyncError.collectAsState()
+
+    val visibleTabs = remember(isMiningOnly) {
+        if (isMiningOnly) {
+            AdminTab.entries.toList()
+        } else {
+            listOf(
+                AdminTab.AVIATOR,
+                AdminTab.COLOR_PARITY,
+                AdminTab.ALL_GAMES,
+                AdminTab.LUDO,
+                AdminTab.BANNERS_BROADCAST,
+                AdminTab.BALANCE_CONTROL,
+                AdminTab.USERS,
+                AdminTab.APPROVALS,
+                AdminTab.BONUS_REWARDS,
+                AdminTab.LIVE_CHATS,
+                AdminTab.SYSTEM
+            )
+        }
+    }
+
+    LaunchedEffect(isMiningOnly, selectedTab) {
+        if (selectedTab !in visibleTabs) {
+            selectedTab = visibleTabs.firstOrNull() ?: AdminTab.AVIATOR
+        }
+    }
 
     Column(
         modifier = modifier
@@ -117,7 +147,7 @@ fun AdminPanelScreen(
                     Spacer(modifier = Modifier.width(10.dp))
                     Column {
                         Text(
-                            text = "51CLUB & ANGPT ADMIN",
+                            text = if (isMiningOnly) "ANGPT MINING ADMIN" else "51CLUB MASTER ADMIN",
                             style = MaterialTheme.typography.titleMedium.copy(
                                 fontWeight = FontWeight.Black,
                                 color = GoldPrimary,
@@ -125,7 +155,11 @@ fun AdminPanelScreen(
                             )
                         )
                         Text(
-                            text = "51CLUB Games, Aviator, WinGo, Users & Mining Control",
+                            text = if (isMiningOnly) {
+                                "Mining Plans, Rigs, e-NACH & Wallet Control"
+                            } else {
+                                "51CLUB Games, Aviator, WinGo, Users & Wallet Control"
+                            },
                             style = MaterialTheme.typography.labelSmall.copy(color = TextSecondary, fontSize = 10.sp)
                         )
                     }
@@ -226,7 +260,11 @@ fun AdminPanelScreen(
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
                     text = cloudSyncError?.let { "⚠️ Cloud Sync Error: $it (Refresh 🔄 dabayein)" }
-                        ?: "लाइव सिंक चालू: दूसरे फ़ोन के 51CLUB गेम्स, Aviator, WinGo, Banners, Balance व Mining यहाँ से तुरंत कंट्रोल करें!",
+                        ?: if (isMiningOnly) {
+                            "लाइव सिंक चालू: दूसरे फ़ोन के Mining Plans, Rigs, Banners व Balance यहाँ से तुरंत कंट्रोल करें!"
+                        } else {
+                            "लाइव सिंक चालू: दूसरे फ़ोन के 51CLUB गेम्स, Aviator, WinGo, Banners व Balance यहाँ से तुरंत कंट्रोल करें!"
+                        },
                     color = TextPrimary,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Medium
@@ -239,31 +277,42 @@ fun AdminPanelScreen(
             it.status == ENachMandateStatus.PENDING_ADMIN || it.status == ENachMandateStatus.PENDING_ESIGN
         }
 
-        // Scrollable Tabs Bar - EXACT 1:1 MAPPING WITH AdminTab ORDINAL
+        val activeTab = if (selectedTab in visibleTabs) selectedTab else visibleTabs.first()
+        val selectedIndex = visibleTabs.indexOf(activeTab).coerceAtLeast(0)
+
         ScrollableTabRow(
-            selectedTabIndex = selectedTab.ordinal,
+            selectedTabIndex = selectedIndex,
             containerColor = DarkSurface,
             contentColor = GoldPrimary,
             edgePadding = 12.dp
         ) {
-            Tab(selected = selectedTab == AdminTab.AVIATOR, onClick = { selectedTab = AdminTab.AVIATOR }, text = { Text("Aviator ✈️") })
-            Tab(selected = selectedTab == AdminTab.COLOR_PARITY, onClick = { selectedTab = AdminTab.COLOR_PARITY }, text = { Text("WinGo / Color 🎨") })
-            Tab(selected = selectedTab == AdminTab.ALL_GAMES, onClick = { selectedTab = AdminTab.ALL_GAMES }, text = { Text("All 51CLUB Games 🎮") })
-            Tab(selected = selectedTab == AdminTab.LUDO, onClick = { selectedTab = AdminTab.LUDO }, text = { Text("Ludo 1v1 🎲") })
-            Tab(selected = selectedTab == AdminTab.BANNERS_BROADCAST, onClick = { selectedTab = AdminTab.BANNERS_BROADCAST }, text = { Text("Banners & Notice 🖼️") })
-            Tab(selected = selectedTab == AdminTab.BALANCE_CONTROL, onClick = { selectedTab = AdminTab.BALANCE_CONTROL }, text = { Text("पैसा जोड़ें / काटें 💰") })
-            Tab(selected = selectedTab == AdminTab.USERS, onClick = { selectedTab = AdminTab.USERS }, text = { Text("Users (${users.size}) 👥") })
-            Tab(selected = selectedTab == AdminTab.APPROVALS, onClick = { selectedTab = AdminTab.APPROVALS }, text = { Text("Approvals (${transactions.count { it.status == TransactionStatus.PENDING }}) ✅") })
-            Tab(selected = selectedTab == AdminTab.BONUS_REWARDS, onClick = { selectedTab = AdminTab.BONUS_REWARDS }, text = { Text("Bonus & Referrals 🎁") })
-            Tab(selected = selectedTab == AdminTab.LIVE_CHATS, onClick = { selectedTab = AdminTab.LIVE_CHATS }, text = { Text("User Bot Chats (${supportMessages.size}) 💬") })
-            Tab(selected = selectedTab == AdminTab.BITCOIN_MINING, onClick = { selectedTab = AdminTab.BITCOIN_MINING }, text = { Text("Bitcoin Mining ₿⚡") })
-            Tab(selected = selectedTab == AdminTab.PLAN_PROGRAM, onClick = { selectedTab = AdminTab.PLAN_PROGRAM }, text = { Text("Plan Program 📋") })
-            Tab(selected = selectedTab == AdminTab.MINING_RIGS, onClick = { selectedTab = AdminTab.MINING_RIGS }, text = { Text("Active Rigs & APY 📊") })
-            Tab(selected = selectedTab == AdminTab.ENACH_MANDATE, onClick = { selectedTab = AdminTab.ENACH_MANDATE }, text = { Text("e-NACH & Aadhaar ($pendingMandateCount) 🏦") })
-            Tab(selected = selectedTab == AdminTab.SYSTEM, onClick = { selectedTab = AdminTab.SYSTEM }, text = { Text("Settings ⚙️") })
+            visibleTabs.forEach { tab ->
+                val tabLabel = when (tab) {
+                    AdminTab.AVIATOR -> "Aviator ✈️"
+                    AdminTab.COLOR_PARITY -> "WinGo / Color 🎨"
+                    AdminTab.ALL_GAMES -> "All 51CLUB Games 🎮"
+                    AdminTab.LUDO -> "Ludo 1v1 🎲"
+                    AdminTab.BANNERS_BROADCAST -> "Banners & Notice 🖼️"
+                    AdminTab.BALANCE_CONTROL -> "पैसा जोड़ें / काटें 💰"
+                    AdminTab.USERS -> "Users (${users.size}) 👥"
+                    AdminTab.APPROVALS -> "Approvals (${visibleTransactions.count { it.status == TransactionStatus.PENDING }}) ✅"
+                    AdminTab.BONUS_REWARDS -> "Bonus & Referrals 🎁"
+                    AdminTab.LIVE_CHATS -> "User Bot Chats (${supportMessages.size}) 💬"
+                    AdminTab.BITCOIN_MINING -> "Bitcoin Mining ₿⚡"
+                    AdminTab.PLAN_PROGRAM -> "Plan Program 📋"
+                    AdminTab.MINING_RIGS -> "Active Rigs & APY 📊"
+                    AdminTab.ENACH_MANDATE -> "e-NACH & Aadhaar ($pendingMandateCount) 🏦"
+                    AdminTab.SYSTEM -> "Settings ⚙️"
+                }
+                Tab(
+                    selected = activeTab == tab,
+                    onClick = { selectedTab = tab },
+                    text = { Text(tabLabel) }
+                )
+            }
         }
 
-        when (selectedTab) {
+        when (activeTab) {
             AdminTab.AVIATOR -> AviatorControlTab(repository, adminConfig, aviatorState)
             AdminTab.COLOR_PARITY -> ColorParityControlTab(repository, adminConfig)
             AdminTab.ALL_GAMES -> NewGamesControlTab(repository, adminConfig)
@@ -271,7 +320,7 @@ fun AdminPanelScreen(
             AdminTab.BANNERS_BROADCAST -> BannersAndBroadcastTab(repository, adminConfig)
             AdminTab.BALANCE_CONTROL -> DepositLimitsControlTab(repository, adminConfig, users)
             AdminTab.USERS -> UsersControlTab(repository, users)
-            AdminTab.APPROVALS -> ApprovalsTab(repository, transactions, users)
+            AdminTab.APPROVALS -> ApprovalsTab(repository, visibleTransactions, users)
             AdminTab.BONUS_REWARDS -> BonusControlTab(repository, adminConfig, users)
             AdminTab.LIVE_CHATS -> LiveSupportChatsTab(repository, supportMessages)
             AdminTab.BITCOIN_MINING -> AdminMiningInvestControlTab(repository, adminConfig)
@@ -6831,6 +6880,7 @@ fun SystemSettingsTab(
 ) {
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
+    val isMiningOnly by repository.isMiningOnlyMode.collectAsState()
 
     var newPinInput by remember { mutableStateOf("") }
     var saveMessage by remember { mutableStateOf<String?>(null) }
@@ -7096,11 +7146,12 @@ fun SystemSettingsTab(
                                     isTestingGmail = false
                                     gmailStatusMessage = msg
                                     if (!ok && !repository.isSilentAutoGmailConfigured()) {
+                                        val brandLabel = if (isMiningOnly) "ANGPT MINING" else "51CLUB"
                                         GmailAlertSender.openGmailAppCompose(
                                             context = context,
                                             recipients = listOf(adminGmailInput),
-                                            subject = "✅ Test Gmail Alert - ANGPT MINING",
-                                            body = "Test Gmail Alert from ANGPT MINING Admin Panel."
+                                            subject = "✅ Test Gmail Alert - $brandLabel",
+                                            body = "Test Gmail Alert from $brandLabel Admin Panel."
                                         )
                                     }
                                 }
@@ -7423,13 +7474,13 @@ fun SystemSettingsTab(
     }
 
     if (showAdmin18PlusDialog) {
-        Responsible18PlusDialog(onDismiss = { showAdmin18PlusDialog = false }, isMiningApp = true)
+        Responsible18PlusDialog(onDismiss = { showAdmin18PlusDialog = false }, isMiningApp = isMiningOnly)
     }
     if (showAdminAboutDialog) {
-        AboutAppDialog(onDismiss = { showAdminAboutDialog = false }, isAdminApp = true, isMiningApp = true)
+        AboutAppDialog(onDismiss = { showAdminAboutDialog = false }, isAdminApp = true, isMiningApp = isMiningOnly)
     }
     if (showAdminVersionDialog) {
-        VersionInfoDialog(onDismiss = { showAdminVersionDialog = false }, isAdminApp = true, isMiningApp = true)
+        VersionInfoDialog(onDismiss = { showAdminVersionDialog = false }, isAdminApp = true, isMiningApp = isMiningOnly)
     }
 }
 

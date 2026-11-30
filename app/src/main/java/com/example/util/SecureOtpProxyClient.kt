@@ -245,7 +245,7 @@ function doPost(e) {
     if (channel === 'GMAIL') {
       MailApp.sendEmail({
         to: recipient,
-        subject: '🔐 Real OTP Code - ANGPT MINING',
+        subject: '🔐 Real OTP Code - 51CLUB',
         body: 'Aapka ' + purpose + ' Real OTP code hai: ' + otp + '\n\nYeh OTP 5 minute ke liye valid hai.'
       });
       return jsonOut({ success: true, message: '✅ Real OTP aapki Gmail par bhej diya gaya hai!' });
@@ -254,7 +254,7 @@ function doPost(e) {
     if (channel === 'WHATSAPP') {
       var phone = recipient.replace(/\D/g, '').slice(-10);
       var intl = '91' + phone;
-      var msg = '🔐 ANGPT MINING\nAapka ' + purpose + ' OTP: *' + otp + '*\nValid: 5 minutes.';
+      var msg = '🔐 51CLUB\nAapka ' + purpose + ' OTP: *' + otp + '*\nValid: 5 minutes.';
       var waToken = props.getProperty('WHATSAPP_CLOUD_ACCESS_TOKEN');
       var waPhoneId = props.getProperty('WHATSAPP_CLOUD_PHONE_NUMBER_ID');
       var waWebhook = props.getProperty('WHATSAPP_GATEWAY_WEBHOOK_URL');

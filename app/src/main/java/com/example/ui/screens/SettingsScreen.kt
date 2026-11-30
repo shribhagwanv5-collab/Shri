@@ -80,6 +80,8 @@ fun SettingsScreen(
     var referStatusMsg by remember { mutableStateOf("") }
     var referIsError by remember { mutableStateOf(false) }
     var showChangePasswordDialog by remember { mutableStateOf(false) }
+    var storageStats by remember { mutableStateOf(repository.getAppStorageStats()) }
+    var storageClearedMsg by remember { mutableStateOf<String?>(null) }
     val clipboardManager = LocalClipboardManager.current
 
     Column(
@@ -1027,6 +1029,101 @@ fun SettingsScreen(
                         Icon(Icons.Default.Lock, contentDescription = null, tint = DarkBackground, modifier = Modifier.size(17.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("OPEN MASTER ADMIN PANEL 🔐", color = DarkBackground, fontWeight = FontWeight.Black, fontSize = 12.sp)
+                    }
+                }
+            }
+
+            // =====================================================================
+            // 3.8. STORAGE & CACHE OPTIMIZER SECTION
+            // =====================================================================
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, DarkBorder),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("settings_storage_optimizer_card")
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(NeonGreen.copy(alpha = 0.14f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Storage,
+                                contentDescription = "Storage & Cache Optimizer",
+                                tint = NeonGreen,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "STORAGE & CACHE OPTIMIZER",
+                                color = TextPrimary,
+                                fontWeight = FontWeight.Black,
+                                fontSize = 14.sp
+                            )
+                            Text(
+                                text = String.format(
+                                    java.util.Locale.US,
+                                    "Cache: %.2f MB • App Data: %.2f MB",
+                                    storageStats.cacheMb,
+                                    storageStats.prefsMb
+                                ),
+                                color = GoldLight,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "Image cache, old PDF/CSV exports aur heavy cached receipts saaf karke phone storage halka rakhein (Wallet balance surakshit rahega).",
+                        color = TextSecondary,
+                        fontSize = 11.sp,
+                        lineHeight = 15.sp
+                    )
+
+                    if (!storageClearedMsg.isNullOrBlank()) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = storageClearedMsg ?: "",
+                            color = NeonGreen,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+                    OutlinedButton(
+                        onClick = {
+                            val freedBytes = repository.clearAppStorageCache()
+                            storageStats = repository.getAppStorageStats()
+                            val freedKb = freedBytes / 1024.0
+                            val msg = if (freedKb >= 1024.0) {
+                                String.format(java.util.Locale.US, "Storage Cleaned: %.2f MB freed", freedKb / 1024.0)
+                            } else {
+                                String.format(java.util.Locale.US, "Cache Cleaned (%.0f KB freed)", freedKb)
+                            }
+                            storageClearedMsg = msg
+                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                        },
+                        border = BorderStroke(1.dp, NeonGreen.copy(alpha = 0.8f)),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("settings_clear_cache_btn")
+                    ) {
+                        Icon(Icons.Default.DeleteSweep, contentDescription = null, tint = NeonGreen, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("CLEAR CACHE & FREE STORAGE", color = NeonGreen, fontWeight = FontWeight.Black, fontSize = 12.sp)
                     }
                 }
             }

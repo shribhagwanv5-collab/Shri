@@ -32,7 +32,7 @@ private val FAKE_AVIATOR_USER_POOL = listOf(
     "neha_queen_77", "priya_pilot_3", "deepak_boss_61", "manoj_hero_19", "ajay_win_82",
     "suraj_star_33", "anil_bet_55", "raj_gamer_91", "arun_kumar_80", "vikas_yadav_42",
     "pawan_sharma_18", "dinesh_patel_66", "mukesh_singh_29", "santosh_red_73", "mahesh_gold_15",
-    "jitendra_70", "suresh_89", "angpt_investor_4", "shyam_jet_22", "harish_90",
+    "jitendra_70", "suresh_89", "club51_vip_4", "shyam_jet_22", "harish_90",
     "alok_verma_37", "kamal_jet_64", "pramod_win_53", "roshan_47", "sonu_monu_81",
     "gourav_14", "ashok_raj_95", "vinod_38", "tarun_76", "nitin_92",
     "usr_97**12", "usr_91**88", "usr_88**50", "usr_96**33", "usr_70**19",
@@ -131,7 +131,21 @@ class GameRepository private constructor(private val context: Context) {
     val isMiningOnlyMode: StateFlow<Boolean> = _isMiningOnlyMode.asStateFlow()
 
     fun setMiningOnlyMode(enabled: Boolean) {
+        val changed = _isMiningOnlyMode.value != enabled
         _isMiningOnlyMode.value = enabled
+        if (!enabled) {
+            cryptoPositionsListener?.remove(); cryptoPositionsListener = null
+            eNachMandatesListener?.remove(); eNachMandatesListener = null
+            _cryptoPositions.value = emptyList()
+            _eNachMandates.value = emptyList()
+            _transactions.value = filterTransactionsForMode(_transactions.value)
+        } else if (changed) {
+            val savedTxns = deserializeTransactions(prefs.getString("transactions_json", null))
+            if (savedTxns.isNotEmpty()) {
+                _transactions.value = savedTxns.sortedByDescending { it.timestamp }
+            }
+            firestore?.let { attachMiningCloudListeners(it) }
+        }
     }
 
     fun setPlayerOnAviatorScreen(active: Boolean) {
@@ -1690,6 +1704,34 @@ class GameRepository private constructor(private val context: Context) {
                 }
     }
 
+    fun isMiningTransaction(txn: TransactionRecord): Boolean {
+        val idUpper = txn.id.uppercase(Locale.US)
+        val methodUpper = txn.paymentMethod.uppercase(Locale.US)
+        val remarksUpper = txn.remarks.uppercase(Locale.US)
+        val nameUpper = txn.userName.uppercase(Locale.US)
+        return idUpper.startsWith("MNG-") ||
+            idUpper.startsWith("RIG-") ||
+            idUpper.startsWith("CLM-") ||
+            idUpper.startsWith("STL-") ||
+            methodUpper.contains("ANGPT") ||
+            methodUpper.contains("MINING") ||
+            methodUpper.contains("BITCOIN RIG") ||
+            methodUpper.contains("E-NACH") ||
+            methodUpper.contains("CRYPTO PLAN") ||
+            methodUpper.contains("CRYPTO ROI") ||
+            methodUpper.contains("HOURLY AUTO-PROFIT") ||
+            remarksUpper.contains("ANGPT") ||
+            remarksUpper.contains("MINING PLAN") ||
+            remarksUpper.contains("BITCOIN RIG") ||
+            remarksUpper.contains("E-NACH") ||
+            nameUpper.contains("ANGPT")
+    }
+
+    private fun filterTransactionsForMode(list: List<TransactionRecord>): List<TransactionRecord> {
+        if (_isMiningOnlyMode.value) return list
+        return list.filterNot { isMiningTransaction(it) }
+    }
+
     private fun applyTransactionsSnapshot(docs: List<DocumentSnapshot>) {
         try {
             val cloudTxns = docs.mapNotNull { doc ->
@@ -1736,7 +1778,8 @@ class GameRepository private constructor(private val context: Context) {
                 )
             }
             if (cloudTxns.isNotEmpty()) {
-                val sorted = cloudTxns.sortedByDescending { it.timestamp }
+                val filtered = filterTransactionsForMode(cloudTxns)
+                val sorted = filtered.sortedByDescending { it.timestamp }
                 _transactions.value = sorted
                 saveTransactionsLocal(sorted)
             }
@@ -1927,118 +1970,10 @@ class GameRepository private constructor(private val context: Context) {
                 }
             }
 
-        // 4b. Listen to Crypto Mining & Investment positions in Firestore
-        cryptoPositionsListener = fs.collection("crypto_investments")
-            .addSnapshotListener { snapshot, error ->
-                if (error != null || snapshot == null) return@addSnapshotListener
-                try {
-                    val cloudPositions = snapshot.documents.mapNotNull { doc ->
-                        val id = doc.getString("id") ?: doc.id
-                        val mobile = doc.getString("userMobile") ?: return@mapNotNull null
-                        val coinId = doc.getString("coinId") ?: "BTC"
-                        val principal = (doc.get("principalInr") as? Number)?.toDouble() ?: 0.0
-                        val monthlyPct = (doc.get("monthlyReturnPct") as? Number)?.toDouble() ?: 16.0
-                        val durationMonths = (doc.get("durationMonths") as? Number)?.toInt() ?: 1
-                        val isCompounded = doc.getBoolean("isCompounded") ?: false
-                        val startedAtMs = (doc.get("startedAtMs") as? Number)?.toLong() ?: System.currentTimeMillis()
-                        val lastClaimedAtMs = (doc.get("lastClaimedAtMs") as? Number)?.toLong() ?: startedAtMs
-                        val totalClaimedInr = (doc.get("totalClaimedInr") as? Number)?.toDouble() ?: 0.0
-                        val isActive = doc.getBoolean("isActive") ?: true
-                        val planName = doc.getString("planName") ?: ""
-                        val durationDays = (doc.get("durationDays") as? Number)?.toInt() ?: 0
-                        val lastDailyWithdrawDate = doc.getString("lastDailyWithdrawDate") ?: ""
-                        val dailyWithdrawCount = (doc.get("dailyWithdrawCount") as? Number)?.toInt() ?: 0
-                        val lastHourlyCreditAtMs = (doc.get("lastHourlyCreditAtMs") as? Number)?.toLong() ?: startedAtMs
-                        val totalHourlyCreditedInr = (doc.get("totalHourlyCreditedInr") as? Number)?.toDouble() ?: 0.0
-                        val hourlyCreditsCount = (doc.get("hourlyCreditsCount") as? Number)?.toInt() ?: 0
-                        CryptoInvestmentPosition(
-                            id = id,
-                            userMobile = mobile,
-                            coinId = coinId,
-                            principalInr = principal,
-                            monthlyReturnPct = monthlyPct,
-                            durationMonths = durationMonths,
-                            isCompounded = isCompounded,
-                            startedAtMs = startedAtMs,
-                            lastClaimedAtMs = lastClaimedAtMs,
-                            totalClaimedInr = totalClaimedInr,
-                            isActive = isActive,
-                            planName = planName,
-                            durationDays = durationDays,
-                            lastDailyWithdrawDate = lastDailyWithdrawDate,
-                            dailyWithdrawCount = dailyWithdrawCount,
-                            lastHourlyCreditAtMs = if (lastHourlyCreditAtMs > 0L) lastHourlyCreditAtMs else startedAtMs,
-                            totalHourlyCreditedInr = totalHourlyCreditedInr,
-                            hourlyCreditsCount = hourlyCreditsCount
-                        )
-                    }
-                    if (cloudPositions.isNotEmpty()) {
-                        val merged = (_cryptoPositions.value + cloudPositions)
-                            .associateBy { it.id }
-                            .values
-                            .sortedByDescending { it.startedAtMs }
-                        _cryptoPositions.value = merged
-                        prefs.edit().putString("crypto_positions_json", serializeCryptoPositions(merged)).apply()
-                        processHourlyProfitAutoCredits()
-                    }
-                } catch (e: Exception) {
-                    Log.e("GameRepo", "Error parsing crypto investments: ${e.message}")
-                }
-            }
-
-        // 4c. Listen to e-NACH Bank Mandates in Firestore (ANGPT MINING + Admin sync)
-        eNachMandatesListener = fs.collection("e_nach_mandates")
-            .addSnapshotListener { snapshot, error ->
-                if (error != null || snapshot == null) return@addSnapshotListener
-                try {
-                    val cloudMandates = snapshot.documents.mapNotNull { doc ->
-                        val id = doc.getString("id") ?: doc.id
-                        val mobile = doc.getString("userMobile") ?: return@mapNotNull null
-                        val freq = ENachFrequency.entries.find {
-                            it.name.equals(doc.getString("frequency"), ignoreCase = true)
-                        } ?: ENachFrequency.MONTHLY
-                        val mode = ENachAuthMode.entries.find {
-                            it.name.equals(doc.getString("authMode"), ignoreCase = true)
-                        } ?: ENachAuthMode.NETBANKING
-                        val status = ENachMandateStatus.entries.find {
-                            it.name.equals(doc.getString("status"), ignoreCase = true)
-                        } ?: ENachMandateStatus.PENDING_ESIGN
-                        ENachMandateRecord(
-                            id = id,
-                            umrn = doc.getString("umrn") ?: "",
-                            userMobile = mobile,
-                            userName = doc.getString("userName") ?: "Investor",
-                            bankName = doc.getString("bankName") ?: "",
-                            accountNumber = doc.getString("accountNumber") ?: "",
-                            ifscCode = doc.getString("ifscCode") ?: "",
-                            accountHolderName = doc.getString("accountHolderName") ?: "",
-                            maxAmountInr = (doc.get("maxAmountInr") as? Number)?.toDouble() ?: 0.0,
-                            frequency = freq,
-                            authMode = mode,
-                            linkedPlanTitle = doc.getString("linkedPlanTitle") ?: "Auto-Invest SIP & Wallet Top-Up",
-                            aadhaarMasked = doc.getString("aadhaarMasked") ?: "",
-                            eSignTxnRef = doc.getString("eSignTxnRef") ?: "",
-                            status = status,
-                            eSignVerified = doc.getBoolean("eSignVerified") ?: false,
-                            totalDebitsCount = (doc.get("totalDebitsCount") as? Number)?.toInt() ?: 0,
-                            totalDebitedInr = (doc.get("totalDebitedInr") as? Number)?.toDouble() ?: 0.0,
-                            createdAtMs = (doc.get("createdAtMs") as? Number)?.toLong() ?: System.currentTimeMillis(),
-                            lastDebitAtMs = (doc.get("lastDebitAtMs") as? Number)?.toLong() ?: 0L,
-                            remarks = doc.getString("remarks") ?: ""
-                        )
-                    }
-                    if (cloudMandates.isNotEmpty()) {
-                        val merged = (_eNachMandates.value + cloudMandates)
-                            .associateBy { it.id }
-                            .values
-                            .sortedByDescending { it.createdAtMs }
-                        _eNachMandates.value = merged
-                        prefs.edit().putString("e_nach_mandates_json", ENachMandateCodec.serialize(merged)).apply()
-                    }
-                } catch (e: Exception) {
-                    Log.e("GameRepo", "Error parsing e-NACH mandates: ${e.message}")
-                }
-            }
+        // 4b & 4c. Attach Mining & e-NACH Firestore listeners only when running in Mining mode
+        if (_isMiningOnlyMode.value) {
+            attachMiningCloudListeners(fs)
+        }
 
         // 5. Listen to live player Aviator & all games bets in Firestore (Cross-phone real-time sync)
         aviatorBetsListener = fs.collection("aviatorBets")
@@ -2273,6 +2208,123 @@ class GameRepository private constructor(private val context: Context) {
             }
     }
 
+    private fun attachMiningCloudListeners(fs: FirebaseFirestore) {
+        if (cryptoPositionsListener == null) {
+            cryptoPositionsListener = fs.collection("crypto_investments")
+                .addSnapshotListener { snapshot, error ->
+                    if (error != null || snapshot == null) return@addSnapshotListener
+                    try {
+                        val cloudPositions = snapshot.documents.mapNotNull { doc ->
+                            val id = doc.getString("id") ?: doc.id
+                            val mobile = doc.getString("userMobile") ?: return@mapNotNull null
+                            val coinId = doc.getString("coinId") ?: "BTC"
+                            val principal = (doc.get("principalInr") as? Number)?.toDouble() ?: 0.0
+                            val monthlyPct = (doc.get("monthlyReturnPct") as? Number)?.toDouble() ?: 16.0
+                            val durationMonths = (doc.get("durationMonths") as? Number)?.toInt() ?: 1
+                            val isCompounded = doc.getBoolean("isCompounded") ?: false
+                            val startedAtMs = (doc.get("startedAtMs") as? Number)?.toLong() ?: System.currentTimeMillis()
+                            val lastClaimedAtMs = (doc.get("lastClaimedAtMs") as? Number)?.toLong() ?: startedAtMs
+                            val totalClaimedInr = (doc.get("totalClaimedInr") as? Number)?.toDouble() ?: 0.0
+                            val isActive = doc.getBoolean("isActive") ?: true
+                            val planName = doc.getString("planName") ?: ""
+                            val durationDays = (doc.get("durationDays") as? Number)?.toInt() ?: 0
+                            val lastDailyWithdrawDate = doc.getString("lastDailyWithdrawDate") ?: ""
+                            val dailyWithdrawCount = (doc.get("dailyWithdrawCount") as? Number)?.toInt() ?: 0
+                            val lastHourlyCreditAtMs = (doc.get("lastHourlyCreditAtMs") as? Number)?.toLong() ?: startedAtMs
+                            val totalHourlyCreditedInr = (doc.get("totalHourlyCreditedInr") as? Number)?.toDouble() ?: 0.0
+                            val hourlyCreditsCount = (doc.get("hourlyCreditsCount") as? Number)?.toInt() ?: 0
+                            CryptoInvestmentPosition(
+                                id = id,
+                                userMobile = mobile,
+                                coinId = coinId,
+                                principalInr = principal,
+                                monthlyReturnPct = monthlyPct,
+                                durationMonths = durationMonths,
+                                isCompounded = isCompounded,
+                                startedAtMs = startedAtMs,
+                                lastClaimedAtMs = lastClaimedAtMs,
+                                totalClaimedInr = totalClaimedInr,
+                                isActive = isActive,
+                                planName = planName,
+                                durationDays = durationDays,
+                                lastDailyWithdrawDate = lastDailyWithdrawDate,
+                                dailyWithdrawCount = dailyWithdrawCount,
+                                lastHourlyCreditAtMs = if (lastHourlyCreditAtMs > 0L) lastHourlyCreditAtMs else startedAtMs,
+                                totalHourlyCreditedInr = totalHourlyCreditedInr,
+                                hourlyCreditsCount = hourlyCreditsCount
+                            )
+                        }
+                        if (cloudPositions.isNotEmpty()) {
+                            val merged = (_cryptoPositions.value + cloudPositions)
+                                .associateBy { it.id }
+                                .values
+                                .sortedByDescending { it.startedAtMs }
+                            _cryptoPositions.value = merged
+                            prefs.edit().putString("crypto_positions_json", serializeCryptoPositions(merged)).apply()
+                            processHourlyProfitAutoCredits()
+                        }
+                    } catch (e: Exception) {
+                        Log.e("GameRepo", "Error parsing crypto investments: ${e.message}")
+                    }
+                }
+        }
+
+        if (eNachMandatesListener == null) {
+            eNachMandatesListener = fs.collection("e_nach_mandates")
+                .addSnapshotListener { snapshot, error ->
+                    if (error != null || snapshot == null) return@addSnapshotListener
+                    try {
+                        val cloudMandates = snapshot.documents.mapNotNull { doc ->
+                            val id = doc.getString("id") ?: doc.id
+                            val mobile = doc.getString("userMobile") ?: return@mapNotNull null
+                            val freq = ENachFrequency.entries.find {
+                                it.name.equals(doc.getString("frequency"), ignoreCase = true)
+                            } ?: ENachFrequency.MONTHLY
+                            val mode = ENachAuthMode.entries.find {
+                                it.name.equals(doc.getString("authMode"), ignoreCase = true)
+                            } ?: ENachAuthMode.NETBANKING
+                            val status = ENachMandateStatus.entries.find {
+                                it.name.equals(doc.getString("status"), ignoreCase = true)
+                            } ?: ENachMandateStatus.PENDING_ESIGN
+                            ENachMandateRecord(
+                                id = id,
+                                umrn = doc.getString("umrn") ?: "",
+                                userMobile = mobile,
+                                userName = doc.getString("userName") ?: "Investor",
+                                bankName = doc.getString("bankName") ?: "",
+                                accountNumber = doc.getString("accountNumber") ?: "",
+                                ifscCode = doc.getString("ifscCode") ?: "",
+                                accountHolderName = doc.getString("accountHolderName") ?: "",
+                                maxAmountInr = (doc.get("maxAmountInr") as? Number)?.toDouble() ?: 0.0,
+                                frequency = freq,
+                                authMode = mode,
+                                linkedPlanTitle = doc.getString("linkedPlanTitle") ?: "Auto-Invest SIP & Wallet Top-Up",
+                                aadhaarMasked = doc.getString("aadhaarMasked") ?: "",
+                                eSignTxnRef = doc.getString("eSignTxnRef") ?: "",
+                                status = status,
+                                eSignVerified = doc.getBoolean("eSignVerified") ?: false,
+                                totalDebitsCount = (doc.get("totalDebitsCount") as? Number)?.toInt() ?: 0,
+                                totalDebitedInr = (doc.get("totalDebitedInr") as? Number)?.toDouble() ?: 0.0,
+                                createdAtMs = (doc.get("createdAtMs") as? Number)?.toLong() ?: System.currentTimeMillis(),
+                                lastDebitAtMs = (doc.get("lastDebitAtMs") as? Number)?.toLong() ?: 0L,
+                                remarks = doc.getString("remarks") ?: ""
+                            )
+                        }
+                        if (cloudMandates.isNotEmpty()) {
+                            val merged = (_eNachMandates.value + cloudMandates)
+                                .associateBy { it.id }
+                                .values
+                                .sortedByDescending { it.createdAtMs }
+                            _eNachMandates.value = merged
+                            prefs.edit().putString("e_nach_mandates_json", ENachMandateCodec.serialize(merged)).apply()
+                        }
+                    } catch (e: Exception) {
+                        Log.e("GameRepo", "Error parsing e-NACH mandates: ${e.message}")
+                    }
+                }
+        }
+    }
+
     fun sendChatMessage(msg: SupportChatMessage) {
         val existing = _supportMessages.value.filter { it.id != msg.id }
         _supportMessages.value = existing + msg
@@ -2327,7 +2379,8 @@ class GameRepository private constructor(private val context: Context) {
             trimmed.isBlank() -> if (_isMiningOnlyMode.value) "ANGPT VIP Investor" else "51CLUB VIP Member"
             !_isMiningOnlyMode.value && (
                 trimmed.equals("ANGPT VIP Investor", ignoreCase = true) ||
-                    trimmed.equals("ANGPT Investor", ignoreCase = true)
+                    trimmed.equals("ANGPT Investor", ignoreCase = true) ||
+                    trimmed.contains("ANGPT", ignoreCase = true)
                 ) -> "51CLUB VIP Member"
             else -> trimmed
         }
@@ -8894,10 +8947,76 @@ class GameRepository private constructor(private val context: Context) {
             }
     }
 
-    private fun saveTransactionsLocal(list: List<TransactionRecord>) {
+    data class AppStorageStats(
+        val cacheBytes: Long,
+        val prefsBytes: Long
+    ) {
+        val cacheMb: Double get() = cacheBytes / (1024.0 * 1024.0)
+        val prefsMb: Double get() = prefsBytes / (1024.0 * 1024.0)
+        val totalMb: Double get() = (cacheBytes + prefsBytes) / (1024.0 * 1024.0)
+    }
+
+    private fun directoryByteSize(dir: java.io.File?): Long {
+        if (dir == null || !dir.exists()) return 0L
+        return try {
+            if (dir.isFile) dir.length()
+            else dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+        } catch (_: Exception) {
+            0L
+        }
+    }
+
+    fun getAppStorageStats(): AppStorageStats {
+        val cacheTotal = directoryByteSize(context.cacheDir) +
+            directoryByteSize(context.externalCacheDir) +
+            directoryByteSize(context.codeCacheDir)
+        val prefsDir = java.io.File(context.applicationInfo.dataDir, "shared_prefs")
+        val prefsTotal = directoryByteSize(prefsDir)
+        return AppStorageStats(cacheBytes = cacheTotal, prefsBytes = prefsTotal)
+    }
+
+    fun clearAppStorageCache(): Long {
+        val before = getAppStorageStats()
+        try {
+            com.example.util.LuxuryImageLoader.clearDiskCache(context)
+        } catch (_: Exception) {}
+        listOfNotNull(
+            context.cacheDir,
+            context.externalCacheDir
+        ).forEach { dir ->
+            try {
+                dir.listFiles()?.forEach { child ->
+                    child.deleteRecursively()
+                }
+            } catch (_: Exception) {}
+        }
+        // Trim cached receipt Base64 payloads and old logs from SharedPreferences while preserving balances & session
+        val currentTxns = _transactions.value
+        var keptReceipts = 0
+        val trimmedTxns = currentTxns.take(100).map { txn ->
+            if (txn.receiptImageBase64.isNotBlank() && keptReceipts < 3 && txn.receiptImageBase64.length <= 140_000) {
+                keptReceipts++
+                txn
+            } else if (txn.receiptImageBase64.isNotBlank()) {
+                txn.copy(receiptImageBase64 = "")
+            } else {
+                txn
+            }
+        }
+        _transactions.value = trimmedTxns
+        saveTransactionsLocal(trimmedTxns)
+        _auditLogs.value = _auditLogs.value.take(25)
+        _emailAlertLogs.value = _emailAlertLogs.value.take(20)
+        _whatsAppOtpLogs.value = _whatsAppOtpLogs.value.take(20)
+        prefs.edit().commit()
+        val after = getAppStorageStats()
+        return ((before.cacheBytes + before.prefsBytes) - (after.cacheBytes + after.prefsBytes)).coerceAtLeast(0L)
+    }
+
+    private fun saveTransactionsLocal(list: List<TransactionRecord>, maxReceiptsToPersist: Int = 8) {
         val arr = JSONArray()
         var savedReceiptCount = 0
-        list.take(250).forEach { txn ->
+        list.take(100).forEach { txn ->
             val obj = JSONObject().apply {
                 put("id", txn.id)
                 put("userName", txn.userName)
@@ -8916,7 +9035,10 @@ class GameRepository private constructor(private val context: Context) {
                 put("gstCharge", txn.gstCharge)
                 put("netPayout", txn.netPayout)
                 put("agentRemark", txn.agentRemark)
-                if (txn.receiptImageBase64.isNotBlank() && savedReceiptCount < 30) {
+                if (txn.receiptImageBase64.isNotBlank() &&
+                    txn.receiptImageBase64.length <= 140_000 &&
+                    savedReceiptCount < maxReceiptsToPersist
+                ) {
                     put("receiptImageBase64", txn.receiptImageBase64)
                     savedReceiptCount++
                 }
@@ -10047,7 +10169,7 @@ class GameRepository private constructor(private val context: Context) {
         _adminConfig.value = _adminConfig.value.copy(customMiningPlans = emptyList())
         prefs.edit().remove("custom_mining_plans_json").apply()
         syncAdminConfigToCloud()
-        logAudit("ADMIN_RESET_PLANS", "PLAN_PROGRAM", "Reset all plans back to ANGPT MINING defaults")
+        logAudit("ADMIN_RESET_PLANS", "PLAN_PROGRAM", "Reset all plans back to Default Catalog")
         return Result.success(Unit)
     }
 
@@ -10100,7 +10222,7 @@ class GameRepository private constructor(private val context: Context) {
                         type = TransactionType.ADMIN_CREDIT,
                         amount = settleAmount,
                         status = TransactionStatus.APPROVED,
-                        paymentMethod = "ANGPT Bitcoin Rig Settlement",
+                        paymentMethod = "Bitcoin Rig Settlement",
                         remarks = "Admin settled ${pos.coinId} rig (Principal + Yield ₹${String.format("%.2f", settleAmount)})"
                     )
                 )

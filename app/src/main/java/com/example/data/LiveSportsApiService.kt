@@ -83,7 +83,7 @@ object LiveSportsApiService {
         try {
             val request = Request.Builder()
                 .url(ESPN_FOOTBALL_URL)
-                .header("User-Agent", "ANGPT-MINING/2.5")
+                .header("User-Agent", "51CLUB-APP/3.5")
                 .build()
             client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
@@ -146,7 +146,7 @@ object LiveSportsApiService {
     private fun fetchFromEspnCricketHeader(): List<LiveCricketMatch> {
         val request = Request.Builder()
             .url(ESPN_CRICKET_HEADER_URL)
-            .header("User-Agent", "ANGPT-MINING/2.5")
+            .header("User-Agent", "51CLUB-APP/3.5")
             .build()
         client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) return emptyList()
@@ -271,7 +271,7 @@ object LiveSportsApiService {
     private fun fetchFromCricinfoRss(): List<LiveCricketMatch> {
         val request = Request.Builder()
             .url(CRICINFO_RSS_URL)
-            .header("User-Agent", "ANGPT-MINING/2.5")
+            .header("User-Agent", "51CLUB-APP/3.5")
             .build()
         client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) return emptyList()

@@ -615,9 +615,9 @@ fun AdminAllBannersManagerCard(
             AdaptivePromoBannerCard(
                 badge = currentBanner.badge.ifBlank { "VIP OFFER" },
                 badgeColor = previewBadge,
-                title = currentBanner.title.ifBlank { "ANGPT MINING" },
+                title = currentBanner.title.ifBlank { "51CLUB" },
                 subtitle = currentBanner.subtitle,
-                actionText = currentBanner.actionText.ifBlank { "MINE NOW ⛏️" },
+                actionText = currentBanner.actionText.ifBlank { "PLAY NOW 👑" },
                 gradient = previewGrad,
                 icon = Icons.Default.Star,
                 customImageUrl = currentBanner.customImageUrl,

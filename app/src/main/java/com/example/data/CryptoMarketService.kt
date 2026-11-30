@@ -46,7 +46,7 @@ object CryptoMarketService {
             val req = Request.Builder()
                 .url(COINGECKO_SIMPLE_URL)
                 .header("Accept", "application/json")
-                .header("User-Agent", "ANGPT-MINING/2.5")
+                .header("User-Agent", "51CLUB-APP/3.5")
                 .build()
             client.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return@withContext fallback

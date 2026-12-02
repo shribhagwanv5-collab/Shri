@@ -459,7 +459,7 @@ data class AdminConfig(
     // 🎯 100% AUTO-KILL: कैसे भी खिलाड़ी को हराना है (TARGET: PLAYER MUST LOSE)
     val autoKillPlayer: Boolean = true,
 
-    val merchantUpiId: String = "BHARATPE.9I0L0L0S6B386335@unitype",
+    val merchantUpiId: String = "8416823705@fam",
     val merchantUpiId2: String = "",
     val merchantUpiId3: String = "",
     val isAutoRotateUpiEnabled: Boolean = true,

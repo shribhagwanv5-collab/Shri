@@ -1262,4 +1262,47 @@ class ExampleRobolectricTest {
     assertEquals(true, reg.isSuccess)
     assertEquals(true, repo.allUsers.value.any { it.mobileNumber == "9988776655" && it.name == "Sandeep Yadav" })
   }
+
+  @Test
+  fun merchantUpiGatewayDefaultsToFamMigratesLegacyAndUpdatesImmediately() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val prefs = context.getSharedPreferences("ganesh_games_pref", Context.MODE_PRIVATE)
+    prefs.edit()
+      .putString("merchant_upi", "BHARATPE.9I0L0L0S6B386335@unitype")
+      .remove("upi_default_migrated_v2")
+      .apply()
+
+    val instanceField = GameRepository::class.java.getDeclaredField("instance")
+    instanceField.isAccessible = true
+    instanceField.set(null, null)
+
+    val repo = GameRepository.getInstance(context)
+    assertEquals("8416823705@fam", repo.adminConfig.value.merchantUpiId)
+    assertEquals("8416823705@fam" to 1, repo.getNextRotatingUpiId(advance = false))
+
+    var rejectedBlank = false
+    repo.updateThreeMerchantUpiIds(
+      upi1 = "invalid-no-at",
+      upi2 = "",
+      upi3 = "",
+      autoRotate = true
+    ) { ok, _ ->
+      rejectedBlank = !ok
+    }
+    assertEquals(true, rejectedBlank)
+
+    repo.updateThreeMerchantUpiIds(
+      upi1 = "9999888877@ybl",
+      upi2 = "backup@okicici",
+      upi3 = "",
+      autoRotate = true
+    )
+    assertEquals("9999888877@ybl", repo.adminConfig.value.merchantUpiId)
+    assertEquals(listOf("9999888877@ybl", "backup@okicici"), repo.getAvailableUpiIds())
+    assertEquals("9999888877@ybl" to 1, repo.getNextRotatingUpiId(advance = false))
+
+    repo.updateMerchantUpiId("8416823705@fam")
+    assertEquals("8416823705@fam", repo.adminConfig.value.merchantUpiId)
+    assertEquals("8416823705@fam" to 1, repo.getNextRotatingUpiId(advance = false))
+  }
 }

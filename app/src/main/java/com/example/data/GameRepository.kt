@@ -1169,9 +1169,26 @@ class GameRepository private constructor(private val context: Context) {
         _selectedAvatarId.value = prefs.getString("casino_3d_avatar_id", CasinoAvatarStyle.ROYAL_KING.id) ?: CasinoAvatarStyle.ROYAL_KING.id
         // Load stored Admin PIN and UPI ID
         val masterPin = prefs.getString("master_pin", "8888") ?: "8888"
-        val merchantUpi = prefs.getString("merchant_upi", "BHARATPE.9I0L0L0S6B386335@unitype") ?: "BHARATPE.9I0L0L0S6B386335@unitype"
-        val merchantUpi2 = prefs.getString("merchant_upi_2", "") ?: ""
-        val merchantUpi3 = prefs.getString("merchant_upi_3", "") ?: ""
+        val defaultMerchantUpi = "8416823705@fam"
+        val legacyMerchantUpi = "BHARATPE.9I0L0L0S6B386335@unitype"
+        var merchantUpi = (prefs.getString("merchant_upi", defaultMerchantUpi) ?: defaultMerchantUpi).trim()
+        if (prefs.getInt("upi_default_migrated_v2", 0) < 1) {
+            if (merchantUpi.isBlank() || merchantUpi.equals(legacyMerchantUpi, ignoreCase = true)) {
+                merchantUpi = defaultMerchantUpi
+                prefs.edit()
+                    .putString("merchant_upi", defaultMerchantUpi)
+                    .putInt("deposit_upi_rotate_idx", 0)
+                    .putInt("upi_default_migrated_v2", 1)
+                    .apply()
+            } else {
+                prefs.edit().putInt("upi_default_migrated_v2", 1).apply()
+            }
+        }
+        if (merchantUpi.isBlank()) merchantUpi = defaultMerchantUpi
+        val merchantUpi2 = (prefs.getString("merchant_upi_2", "") ?: "").trim()
+            .let { if (it.equals(legacyMerchantUpi, ignoreCase = true)) "" else it }
+        val merchantUpi3 = (prefs.getString("merchant_upi_3", "") ?: "").trim()
+            .let { if (it.equals(legacyMerchantUpi, ignoreCase = true)) "" else it }
         val autoRotateUpi = prefs.getBoolean("auto_rotate_upi_enabled", true)
         val minDep = prefs.getFloat("min_deposit", 100f).toDouble()
         if (prefs.getInt("deposit_limit_version", 1) < 2) {
@@ -1499,9 +1516,26 @@ class GameRepository private constructor(private val context: Context) {
                     val crashModeStr = data["crashMode"] as? String ?: "STANDARD_FAIR"
                     val crashMode = try { CrashControlMode.valueOf(crashModeStr) } catch (_: Exception) { CrashControlMode.STANDARD_FAIR }
                     val fixedNextCrash = (data["fixedNextCrashValue"] as? Number)?.toDouble() ?: 2.10
-                    val merchantUpi = data["merchantUpiId"] as? String ?: _adminConfig.value.merchantUpiId
-                    val merchantUpi2 = data["merchantUpiId2"] as? String ?: _adminConfig.value.merchantUpiId2
-                    val merchantUpi3 = data["merchantUpiId3"] as? String ?: _adminConfig.value.merchantUpiId3
+                    val defaultUpiFallback = "8416823705@fam"
+                    val legacyUpi = "BHARATPE.9I0L0L0S6B386335@unitype"
+                    val rawCloudUpi1 = (data["merchantUpiId"] as? String)?.trim()
+                    val merchantUpi = when {
+                        rawCloudUpi1.isNullOrBlank() -> _adminConfig.value.merchantUpiId.ifBlank { defaultUpiFallback }
+                        rawCloudUpi1.equals(legacyUpi, ignoreCase = true) -> defaultUpiFallback
+                        else -> rawCloudUpi1
+                    }
+                    val rawCloudUpi2 = (data["merchantUpiId2"] as? String)?.trim()
+                    val merchantUpi2 = when {
+                        rawCloudUpi2 == null -> _adminConfig.value.merchantUpiId2
+                        rawCloudUpi2.equals(legacyUpi, ignoreCase = true) -> ""
+                        else -> rawCloudUpi2
+                    }
+                    val rawCloudUpi3 = (data["merchantUpiId3"] as? String)?.trim()
+                    val merchantUpi3 = when {
+                        rawCloudUpi3 == null -> _adminConfig.value.merchantUpiId3
+                        rawCloudUpi3.equals(legacyUpi, ignoreCase = true) -> ""
+                        else -> rawCloudUpi3
+                    }
                     val autoRotateUpi = data["isAutoRotateUpiEnabled"] as? Boolean ?: _adminConfig.value.isAutoRotateUpiEnabled
                     val isAviator = data["isAviatorEnabled"] as? Boolean ?: true
                     val isColor = data["isColorParityEnabled"] as? Boolean ?: true
@@ -1953,16 +1987,29 @@ class GameRepository private constructor(private val context: Context) {
                         if (forceCrashTs != 0L && forceCrashTs != localLastObservedForceCrashTime) {
                             localLastObservedForceCrashTime = forceCrashTs
                             if (!isAdminMonitorOnly) {
-                                val actProv = _adminConfig.value.selectedAviatorProvider
-                                val actRt = runtimeFor(actProv)
-                                actRt.forceCrashTriggered = true
-                                actRt.targetCrash = 1.08
-                                forceCrashTriggered = true
-                                currentTargetCrashMultiplier = 1.08
-                                if (actRt.state == AviatorState.FLYING && actRt.multiplier >= 1.05) {
-                                    actRt.state = AviatorState.CRASHED
-                                    _aviatorState.value = AviatorState.CRASHED
-                                    broadcastAviatorState("CRASHED", actRt.multiplier, 0, actRt.multiplier, actProv)
+                                val crashProvId = (data["forceCrashProviderId"] as? String)?.trim().orEmpty()
+                                val targetProviders = if (crashProvId.isNotBlank()) {
+                                    listOfNotNull(AviatorProvider.values().find { it.id == crashProvId })
+                                        .ifEmpty { listOf(_adminConfig.value.selectedAviatorProvider) }
+                                } else {
+                                    AviatorProvider.values().toList()
+                                }
+                                targetProviders.forEach { actProv ->
+                                    val actRt = runtimeFor(actProv)
+                                    actRt.forceCrashTriggered = true
+                                    actRt.targetCrash = 1.08
+                                    if (actProv == _adminConfig.value.selectedAviatorProvider) {
+                                        forceCrashTriggered = true
+                                        currentTargetCrashMultiplier = 1.08
+                                    }
+                                    if (actRt.state == AviatorState.FLYING && actRt.multiplier >= 1.05) {
+                                        actRt.state = AviatorState.CRASHED
+                                        if (actProv == _adminConfig.value.selectedAviatorProvider) {
+                                            _aviatorState.value = AviatorState.CRASHED
+                                        }
+                                        publishProviderPublicState(actProv)
+                                        broadcastAviatorState("CRASHED", actRt.multiplier, 0, actRt.multiplier, actProv)
+                                    }
                                 }
                             }
                         }
@@ -4931,9 +4978,12 @@ class GameRepository private constructor(private val context: Context) {
         val crashedAt = rt.multiplier
         broadcastAviatorState("CRASHED", crashedAt, 0, crashedAt.coerceAtLeast(1.01), targetProvider)
 
-        // Broadcast ONLY the immediate round crash timestamp (do NOT permanently lock crashMode to RIGGED_FIXED)
+        // Broadcast immediate round crash timestamp + target company provider
         writeAdminConfigFields(
-            hashMapOf("forceCrashTimestamp" to System.currentTimeMillis())
+            hashMapOf(
+                "forceCrashTimestamp" to System.currentTimeMillis(),
+                "forceCrashProviderId" to targetProvider.id
+            )
         )
         logAudit("FORCE_CRASH", "System", "Admin manually crashed ${targetProvider.brandName} flight at ${round2(crashedAt)}x")
     }
@@ -8158,7 +8208,7 @@ class GameRepository private constructor(private val context: Context) {
     fun getNextRotatingUpiId(advance: Boolean = true): Pair<String, Int> {
         val cfg = _adminConfig.value
         val active = getAvailableUpiIds(cfg)
-        if (active.isEmpty()) return "BHARATPE.9I0L0L0S6B386335@unitype" to 1
+        if (active.isEmpty()) return "8416823705@fam" to 1
         if (!cfg.isAutoRotateUpiEnabled || active.size == 1) {
             return active.first() to 1
         }
@@ -8181,8 +8231,8 @@ class GameRepository private constructor(private val context: Context) {
         val c2 = upi2.trim()
         val c3 = upi3.trim()
         val primary = c1.ifBlank { c2.ifBlank { c3 } }
-        if (primary.isBlank()) {
-            onResult(false, "कम से कम 1 वैध UPI ID डालें!")
+        if (primary.isBlank() || !primary.contains("@")) {
+            onResult(false, "कृपया सही UPI ID डालें (जैसे 8416823705@fam)")
             return
         }
         prefs.edit()
@@ -8190,6 +8240,8 @@ class GameRepository private constructor(private val context: Context) {
             .putString("merchant_upi_2", c2)
             .putString("merchant_upi_3", c3)
             .putBoolean("auto_rotate_upi_enabled", autoRotate)
+            .putInt("deposit_upi_rotate_idx", 0)
+            .putInt("upi_default_migrated_v2", 1)
             .apply()
         _adminConfig.value = _adminConfig.value.copy(
             merchantUpiId = primary,
@@ -8199,8 +8251,15 @@ class GameRepository private constructor(private val context: Context) {
         )
         val activeCount = getAvailableUpiIds(_adminConfig.value).size
         if (firestore == null) {
-            onResult(true, "✅ $activeCount UPI IDs लोकल में सेव हुए (Auto-Rotate: ${if (autoRotate) "ON" else "OFF"})")
+            onResult(true, "✅ $activeCount UPI ID ($primary) लोकल में सेव हुई। दूसरे फोन पर भेजने के लिए Firebase Cloud वाला APK यूज़ करें।")
             return
+        }
+        val responded = java.util.concurrent.atomic.AtomicBoolean(false)
+        scope.launch(Dispatchers.Main) {
+            delay(3500L)
+            if (responded.compareAndSet(false, true)) {
+                onResult(true, "✅ $activeCount UPI Gateways ($primary) सेव हुए (Cloud sync कतार में)")
+            }
         }
         writeAdminConfigFields(
             hashMapOf(
@@ -8210,10 +8269,12 @@ class GameRepository private constructor(private val context: Context) {
                 "isAutoRotateUpiEnabled" to autoRotate
             )
         ) { ok, err ->
-            if (ok) {
-                onResult(true, "✅ $activeCount UPI Gateways लाइव अपडेट हो गए (Auto-Rotate: ${if (autoRotate) "ON 🔄" else "OFF"})")
-            } else {
-                onResult(false, "❌ Cloud save error: ${err ?: "Network error"}")
+            if (responded.compareAndSet(false, true)) {
+                if (ok) {
+                    onResult(true, "✅ $activeCount UPI Gateways ($primary) लाइव अपडेट हो गए!")
+                } else {
+                    onResult(false, "❌ लोकल में सेव हुआ ($primary), पर Cloud error: ${err ?: "Network error"}")
+                }
             }
         }
         logAudit("UPI_3_GATEWAY_UPDATE", "Admin", "Active UPIs: $activeCount, AutoRotate: $autoRotate, Primary: $primary")
@@ -8221,8 +8282,12 @@ class GameRepository private constructor(private val context: Context) {
 
     fun updateMerchantUpiId(newUpi: String) {
         val cleanUpi = newUpi.trim()
-        if (cleanUpi.isNotBlank()) {
-            prefs.edit().putString("merchant_upi", cleanUpi).apply()
+        if (cleanUpi.isNotBlank() && cleanUpi.contains("@")) {
+            prefs.edit()
+                .putString("merchant_upi", cleanUpi)
+                .putInt("deposit_upi_rotate_idx", 0)
+                .putInt("upi_default_migrated_v2", 1)
+                .apply()
             _adminConfig.value = _adminConfig.value.copy(merchantUpiId = cleanUpi)
             writeAdminConfigFields(hashMapOf("merchantUpiId" to cleanUpi))
             logAudit("UPI_CHANGE", "Admin", "Updated deposit UPI to $cleanUpi")

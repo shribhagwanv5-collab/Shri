@@ -470,19 +470,19 @@ fun DepositTab(
     ) { repository.getAvailableUpiIds(adminConfig) }
 
     var activeUpiPair by remember { mutableStateOf(repository.getNextRotatingUpiId(advance = true)) }
+    var lastSyncedUpis by remember { mutableStateOf(availableUpis) }
 
-    LaunchedEffect(
-        adminConfig.merchantUpiId,
-        adminConfig.merchantUpiId2,
-        adminConfig.merchantUpiId3,
-        adminConfig.isAutoRotateUpiEnabled
-    ) {
-        if (activeUpiPair.first !in availableUpis || !adminConfig.isAutoRotateUpiEnabled) {
+    LaunchedEffect(availableUpis, adminConfig.isAutoRotateUpiEnabled) {
+        val listChanged = availableUpis != lastSyncedUpis
+        lastSyncedUpis = availableUpis
+        if (!adminConfig.isAutoRotateUpiEnabled || availableUpis.size <= 1) {
+            activeUpiPair = (availableUpis.firstOrNull() ?: "8416823705@fam") to 1
+        } else if (listChanged || activeUpiPair.first !in availableUpis) {
             activeUpiPair = repository.getNextRotatingUpiId(advance = false)
         }
     }
 
-    val activeUpiId = activeUpiPair.first.ifBlank { merchantUpiId }
+    val activeUpiId = activeUpiPair.first.ifBlank { merchantUpiId.ifBlank { "8416823705@fam" } }
     val activeUpiSlot = activeUpiPair.second
     val merchantPayeeName = if (isMiningOnly) "ANGPT%20MINING" else "51CLUB"
 
@@ -1594,15 +1594,18 @@ fun DepositTab(
         }
     }
 
-    // BharatPe QR Code Dialog
+    // Official Merchant UPI QR Zoom Dialog
     if (showQrDialog) {
+        val zoomPayload = "upi://pay?pa=$activeUpiId&pn=$merchantPayeeName&am=$depositAmount&cu=INR"
+        val zoomQrUrl = "https://api.qrserver.com/v1/create-qr-code/?size=500x500&margin=8&data=" +
+            java.net.URLEncoder.encode(zoomPayload, "UTF-8")
         AlertDialog(
             onDismissRequest = { showQrDialog = false },
             title = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Default.QrCodeScanner, contentDescription = null, tint = GoldPrimary)
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("BharatPe Merchant QR", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    Text("Official Merchant UPI QR", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                 }
             },
             text = {
@@ -1631,36 +1634,41 @@ fun DepositTab(
                         )
                     }
 
-                    // Stylized Canvas QR Code
+                    // Live Dynamic UPI QR Code with Canvas Fallback
                     Surface(
                         color = Color.White,
                         shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.size(200.dp)
+                        modifier = Modifier.size(210.dp)
                     ) {
-                        Canvas(modifier = Modifier.fillMaxSize().padding(16.dp)) {
-                            val w = size.width
-                            val h = size.height
-                            // Corner markers
-                            drawRect(Color.Black, Offset(0f, 0f), Size(w * 0.28f, h * 0.28f))
-                            drawRect(Color.White, Offset(w * 0.05f, h * 0.05f), Size(w * 0.18f, h * 0.18f))
-                            drawRect(Color.Black, Offset(w * 0.08f, h * 0.08f), Size(w * 0.12f, h * 0.12f))
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Canvas(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+                                val w = size.width
+                                val h = size.height
+                                drawRect(Color.Black, Offset(0f, 0f), Size(w * 0.28f, h * 0.28f))
+                                drawRect(Color.White, Offset(w * 0.05f, h * 0.05f), Size(w * 0.18f, h * 0.18f))
+                                drawRect(Color.Black, Offset(w * 0.08f, h * 0.08f), Size(w * 0.12f, h * 0.12f))
 
-                            drawRect(Color.Black, Offset(w * 0.72f, 0f), Size(w * 0.28f, h * 0.28f))
-                            drawRect(Color.White, Offset(w * 0.77f, h * 0.05f), Size(w * 0.18f, h * 0.18f))
-                            drawRect(Color.Black, Offset(w * 0.80f, h * 0.08f), Size(w * 0.12f, h * 0.12f))
+                                drawRect(Color.Black, Offset(w * 0.72f, 0f), Size(w * 0.28f, h * 0.28f))
+                                drawRect(Color.White, Offset(w * 0.77f, h * 0.05f), Size(w * 0.18f, h * 0.18f))
+                                drawRect(Color.Black, Offset(w * 0.80f, h * 0.08f), Size(w * 0.12f, h * 0.12f))
 
-                            drawRect(Color.Black, Offset(0f, h * 0.72f), Size(w * 0.28f, h * 0.28f))
-                            drawRect(Color.White, Offset(w * 0.05f, h * 0.77f), Size(w * 0.18f, h * 0.18f))
-                            drawRect(Color.Black, Offset(w * 0.08f, h * 0.08f), Size(w * 0.12f, h * 0.12f))
+                                drawRect(Color.Black, Offset(0f, h * 0.72f), Size(w * 0.28f, h * 0.28f))
+                                drawRect(Color.White, Offset(w * 0.05f, h * 0.77f), Size(w * 0.18f, h * 0.18f))
+                                drawRect(Color.Black, Offset(w * 0.08f, h * 0.80f), Size(w * 0.12f, h * 0.12f))
 
-                            // Grid pattern
-                            for (r in 4..12) {
-                                for (c in 4..12) {
-                                    if ((r * 7 + c * 13) % 3 == 0) {
-                                        drawRect(Color.Black, Offset(w * (c / 16f), h * (r / 16f)), Size(w * 0.05f, h * 0.05f))
+                                for (r in 4..12) {
+                                    for (c in 4..12) {
+                                        if ((r * 7 + c * 13) % 3 == 0) {
+                                            drawRect(Color.Black, Offset(w * (c / 16f), h * (r / 16f)), Size(w * 0.05f, h * 0.05f))
+                                        }
                                     }
                                 }
                             }
+                            AsyncImage(
+                                model = zoomQrUrl,
+                                contentDescription = "Zoomed Merchant UPI QR Code",
+                                modifier = Modifier.fillMaxSize().padding(8.dp)
+                            )
                         }
                     }
 

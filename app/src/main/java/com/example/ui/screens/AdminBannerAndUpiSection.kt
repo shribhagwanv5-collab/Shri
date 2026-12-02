@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -136,8 +137,8 @@ fun AdminThreeUpiGatewayCard(
             OutlinedTextField(
                 value = upi1,
                 onValueChange = { upi1 = it },
-                label = { Text("Merchant UPI ID #1 (Primary / BharatPe / PhonePe)") },
-                placeholder = { Text("example1@ybl") },
+                label = { Text("Merchant UPI ID #1 (Primary UPI)") },
+                placeholder = { Text("8416823705@fam") },
                 leadingIcon = {
                     Surface(color = GoldPrimary, shape = CircleShape, modifier = Modifier.size(24.dp)) {
                         Box(contentAlignment = Alignment.Center) {
@@ -147,7 +148,9 @@ fun AdminThreeUpiGatewayCard(
                 },
                 singleLine = true,
                 colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = NeonGreen),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("admin_upi_input_1")
             )
 
             OutlinedTextField(
@@ -198,6 +201,13 @@ fun AdminThreeUpiGatewayCard(
                 modifier = Modifier.fillMaxWidth()
             )
 
+            Text(
+                text = "Live Active UPI #1: ${config.merchantUpiId}",
+                color = GoldLight,
+                fontWeight = FontWeight.Bold,
+                fontSize = 11.sp
+            )
+
             if (statusMsg != null) {
                 Text(
                     text = statusMsg ?: "",
@@ -228,6 +238,7 @@ fun AdminThreeUpiGatewayCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(48.dp)
+                    .testTag("admin_save_upi_gateways_btn")
             ) {
                 Icon(Icons.Default.Save, contentDescription = null, tint = DarkBackground)
                 Spacer(modifier = Modifier.width(8.dp))

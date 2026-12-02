@@ -36,9 +36,25 @@ jobs:
           fi
 
       - name: Prepare environment
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
         run: |
           if [ ! -f .env ] && [ -f .env.example ]; then
             cp .env.example .env
+          fi
+          if [ ! -f app/google-services.json ]; then
+            if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+              printf '%s\n' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+              echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON secret."
+            elif [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
+              echo "$GOOGLE_SERVICES_JSON_BASE64" | base64 -d > app/google-services.json
+              echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON_BASE64 secret."
+            else
+              echo "::warning::app/google-services.json is not in GitHub repo or Secrets. Firebase AI & Firestore will require adding GOOGLE_SERVICES_JSON secret (or exporting APK directly from AI Studio)."
+              echo "### ⚠️ Firebase Config Missing on GitHub" >> "$GITHUB_STEP_SUMMARY"
+              echo "AI Studio does not push \`app/google-services.json\` to GitHub. Add \`GOOGLE_SERVICES_JSON\` in GitHub Repository Secrets (Settings -> Secrets and variables -> Actions) for Firebase AI & Firestore to work in GitHub builds." >> "$GITHUB_STEP_SUMMARY"
+            fi
           fi
           mkdir -p release-out
 

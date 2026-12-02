@@ -71,14 +71,12 @@ fun ensureFirebaseInitialized(context: Context): Boolean {
                 lastFirebaseInitError = null
                 true
             } else {
-                val appId = readStringResourceDirectOrByName(appCtx, R.string.google_app_id, "google_app_id")
-                val apiKey = readStringResourceDirectOrByName(appCtx, R.string.google_api_key, "google_api_key")
-                val projectId = readStringResourceDirectOrByName(appCtx, R.string.project_id, "project_id")
-                val gcmSenderId = readStringResourceDirectOrByName(appCtx, R.string.gcm_defaultSenderId, "gcm_defaultSenderId")
-                val storageBucket = readStringResourceDirectOrByName(appCtx, R.string.google_storage_bucket, "google_storage_bucket")
+                val appId = readStringResourceSafe(appCtx, "google_app_id")
+                val apiKey = readStringResourceSafe(appCtx, "google_api_key")
+                val projectId = readStringResourceSafe(appCtx, "project_id")
+                val gcmSenderId = readStringResourceSafe(appCtx, "gcm_defaultSenderId")
+                val storageBucket = readStringResourceSafe(appCtx, "google_storage_bucket")
                 val databaseUrl = readStringResourceSafe(appCtx, "firebase_database_url")
-                // Keep direct references to remaining Firebase resources so R8 resource shrinking never drops them
-                readStringResourceDirectOrByName(appCtx, R.string.default_web_client_id, "default_web_client_id")
                 readStringResourceDirectOrByName(appCtx, R.string.firestore_database_id, "firestore_database_id")
                 if (appId.isNotBlank() && apiKey.isNotBlank()) {
                     val optionsBuilder = FirebaseOptions.Builder()

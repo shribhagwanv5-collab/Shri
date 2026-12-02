@@ -1139,6 +1139,85 @@ class ExampleRobolectricTest {
       mapHist[com.example.model.AviatorProvider.SPRIBE]?.firstOrNull()?.multiplier !=
         mapHist[com.example.model.AviatorProvider.TURBO_JETX]?.firstOrNull()?.multiplier
     )
+
+    // Verify all 5 companies have dedicated separate AppScreen pages & isolated bet/state engines
+    assertEquals(
+      com.example.model.AviatorProvider.values().size,
+      com.example.model.AviatorProvider.values().map { it.toAppScreen() }.toSet().size
+    )
+    assertEquals(true, com.example.ui.components.matchesGameScreen(AppScreen.AVIATOR_JETX, "Turbo JetX Bet"))
+    assertEquals(false, com.example.ui.components.matchesGameScreen(AppScreen.AVIATOR, "Turbo JetX Bet"))
+    assertEquals(false, com.example.ui.components.matchesGameScreen(AppScreen.AVIATOR_SPACEMAN, "SmartSoft Balloon X"))
+
+    repo.setAviatorProvider(com.example.model.AviatorProvider.SPRIBE)
+    repo.setAviatorAutoCashout(
+      panelIndex = 1,
+      targetMultiplier = 3.50,
+      targetProvider = com.example.model.AviatorProvider.TURBO_JETX
+    )
+    assertEquals(
+      3.50,
+      repo.providerPublicStates.value[com.example.model.AviatorProvider.TURBO_JETX]?.autoCashout1 ?: 0.0,
+      0.01
+    )
+    assertEquals(
+      null,
+      repo.providerPublicStates.value[com.example.model.AviatorProvider.SPRIBE]?.autoCashout1
+    )
+
+    val betMobile = "9876540011"
+    assertEquals(true, repo.loginWithMobile(betMobile, "JetX Tester").isSuccess)
+    repo.adminAdjustBalance(betMobile, 2000.0, true, "DEPOSIT", "Seed")
+    repo.setAdminMonitorMode(false)
+    val jetXBefore = repo.providerPublicStates.value[com.example.model.AviatorProvider.TURBO_JETX]!!
+    val jetXAccepted = if (jetXBefore.state == com.example.model.AviatorState.WAITING_BETS) {
+      repo.placeAviatorBet(
+        amount = 100.0,
+        panelIndex = 1,
+        targetProvider = com.example.model.AviatorProvider.TURBO_JETX
+      )
+    } else {
+      repo.queueNextRoundAviatorBet(
+        amount = 100.0,
+        panelIndex = 1,
+        targetProvider = com.example.model.AviatorProvider.TURBO_JETX
+      )
+    }
+    assertEquals(true, jetXAccepted)
+    val jetXPub = repo.providerPublicStates.value[com.example.model.AviatorProvider.TURBO_JETX]!!
+    val spribePub = repo.providerPublicStates.value[com.example.model.AviatorProvider.SPRIBE]!!
+    assertEquals(true, jetXPub.activeBet1 == 100.0 || jetXPub.queuedBet1 == 100.0)
+    assertEquals(null, spribePub.activeBet1)
+    assertEquals(null, spribePub.queuedBet1)
+  }
+
+  @Test
+  fun utrOcrScannerExtracts12DigitUtrAndSkipsPhoneNumbers() {
+    val phonePeReceipt = """
+      Transaction Successful
+      PhonePe
+      Paid to +91 9876543210
+      UTR
+      6123 4567 8901
+    """.trimIndent()
+    assertEquals("612345678901", com.example.util.UtrOcrScanner.extractBestUtrFromText(phonePeReceipt))
+    assertEquals("PhonePe", com.example.util.UtrOcrScanner.detectPaymentAppFromText(phonePeReceipt))
+
+    val gpayReceipt = """
+      Google Pay
+      UPI transaction ID
+      431289123456
+      Paid ₹500 to +919811223344
+    """.trimIndent()
+    assertEquals("431289123456", com.example.util.UtrOcrScanner.extractBestUtrFromText(gpayReceipt))
+    assertEquals("Google Pay", com.example.util.UtrOcrScanner.detectPaymentAppFromText(gpayReceipt))
+
+    val paytmReceipt = """
+      Paytm Payments Bank
+      UPI Ref No: 509876543210
+    """.trimIndent()
+    assertEquals("509876543210", com.example.util.UtrOcrScanner.extractBestUtrFromText(paytmReceipt))
+    assertEquals("Paytm", com.example.util.UtrOcrScanner.detectPaymentAppFromText(paytmReceipt))
   }
 
   @Test

@@ -1,9 +1,15 @@
 package com.example
 
+import com.example.model.AviatorProvider
+
 enum class AppScreen(val title: String) {
     AUTH("Login / Register"),
     HOME("51CLUB"),
-    AVIATOR("Aviator Crash"),
+    AVIATOR("Spribe Aviator"),
+    AVIATOR_JETX("Turbo JetX"),
+    AVIATOR_SPACEMAN("Pragmatic Spaceman"),
+    AVIATOR_BALLOON_X("SmartSoft Balloon X"),
+    AVIATOR_BET_CRASH("1xBet / Bet365 Crash"),
     COLOR_PARITY("Color Prediction"),
     SPIN("51CLUB Lucky Spin"),
     TEEN_PATTI("Teen Patti 3-Card Poker"),
@@ -67,3 +73,21 @@ enum class AppScreen(val title: String) {
     CCTV_CAMERA("CCTV Camera Folder"),
     ADMIN_PANEL("Admin Control Panel")
 }
+
+fun AviatorProvider.toAppScreen(): AppScreen = when (this) {
+    AviatorProvider.SPRIBE -> AppScreen.AVIATOR
+    AviatorProvider.TURBO_JETX -> AppScreen.AVIATOR_JETX
+    AviatorProvider.PRAGMATIC_SPACEMAN -> AppScreen.AVIATOR_SPACEMAN
+    AviatorProvider.SMARTSOFT_BALLOON -> AppScreen.AVIATOR_BALLOON_X
+    AviatorProvider.BET_CRASH -> AppScreen.AVIATOR_BET_CRASH
+}
+
+fun AppScreen.toAviatorProviderOrNull(): AviatorProvider? = when (this) {
+    AppScreen.AVIATOR -> AviatorProvider.SPRIBE
+    AppScreen.AVIATOR_JETX -> AviatorProvider.TURBO_JETX
+    AppScreen.AVIATOR_SPACEMAN -> AviatorProvider.PRAGMATIC_SPACEMAN
+    AppScreen.AVIATOR_BALLOON_X -> AviatorProvider.SMARTSOFT_BALLOON
+    AppScreen.AVIATOR_BET_CRASH -> AviatorProvider.BET_CRASH
+    else -> null
+}
+

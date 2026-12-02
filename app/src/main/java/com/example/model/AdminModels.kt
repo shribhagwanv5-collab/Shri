@@ -583,6 +583,26 @@ enum class AviatorProvider(
     )
 }
 
+data class ProviderPublicState(
+    val provider: AviatorProvider,
+    val state: AviatorState = AviatorState.WAITING_BETS,
+    val multiplier: Double = 1.00,
+    val countdown: Int = 5,
+    val targetCrash: Double = 2.10,
+    val onlinePlayers: Int = 1436,
+    val simulatedBets: List<LiveBet> = emptyList(),
+    val activeBet1: Double? = null,
+    val activeBet2: Double? = null,
+    val wonAmount1: Double? = null,
+    val wonAmount2: Double? = null,
+    val cashoutMult1: Double? = null,
+    val cashoutMult2: Double? = null,
+    val queuedBet1: Double? = null,
+    val queuedBet2: Double? = null,
+    val autoCashout1: Double? = null,
+    val autoCashout2: Double? = null
+)
+
 data class AviatorLiveBetRecord(
     val betId: String,
     val userId: String,

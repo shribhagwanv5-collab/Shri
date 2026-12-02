@@ -259,7 +259,11 @@ fun MainAppRoot(repository: GameRepository) {
                     AppScreen.USER_STATS, AppScreen.CHANGE_AVATAR, AppScreen.TOP_UP_COUPONS, AppScreen.SETTINGS, AppScreen.LANGUAGE, AppScreen.VIP_LEVEL, AppScreen.PROMOTION_AGENCY
                 )
                 val isSpecificGameDisabled = when (currentScreen) {
-                    AppScreen.AVIATOR -> !adminConfig.isAviatorEnabled
+                    AppScreen.AVIATOR,
+                    AppScreen.AVIATOR_JETX,
+                    AppScreen.AVIATOR_SPACEMAN,
+                    AppScreen.AVIATOR_BALLOON_X,
+                    AppScreen.AVIATOR_BET_CRASH -> !adminConfig.isAviatorEnabled
                     AppScreen.COLOR_PARITY -> !adminConfig.isColorParityEnabled
                     AppScreen.SPIN -> !adminConfig.isSpinEnabled
                     AppScreen.TEEN_PATTI -> !adminConfig.isTeenPattiEnabled
@@ -329,9 +333,20 @@ fun MainAppRoot(repository: GameRepository) {
                     val renderCurrentScreen: @Composable () -> Unit = {
                         when (currentScreen) {
                     AppScreen.AUTH, AppScreen.HOME -> {}
-                    AppScreen.AVIATOR -> {
+                    AppScreen.AVIATOR,
+                    AppScreen.AVIATOR_JETX,
+                    AppScreen.AVIATOR_SPACEMAN,
+                    AppScreen.AVIATOR_BALLOON_X,
+                    AppScreen.AVIATOR_BET_CRASH -> {
+                        val pageProvider = currentScreen.toAviatorProviderOrNull()
+                            ?: com.example.model.AviatorProvider.SPRIBE
                         AviatorScreen(
                             repository = repository,
+                            provider = pageProvider,
+                            onSelectProviderPage = { nextProvider ->
+                                repository.setAviatorProvider(nextProvider)
+                                currentScreen = nextProvider.toAppScreen()
+                            },
                             onBack = { currentScreen = AppScreen.HOME },
                             onNavigateToWallet = { currentScreen = AppScreen.WALLET_DEPOSIT }
                         )
@@ -867,7 +882,7 @@ fun GamerBottomBar(
             )
 
             NavigationBarItem(
-                selected = currentScreen == AppScreen.AVIATOR,
+                selected = currentScreen.toAviatorProviderOrNull() != null,
                 onClick = { onSelect(AppScreen.AVIATOR) },
                 icon = { Icon(Icons.Default.FlightTakeoff, contentDescription = strings.navAviator) },
                 label = { Text(strings.navAviator, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1) },

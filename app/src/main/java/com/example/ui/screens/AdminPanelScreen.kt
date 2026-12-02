@@ -264,13 +264,15 @@ fun AdminPanelScreen(
                     modifier = Modifier.size(16.dp)
                 )
                 Spacer(modifier = Modifier.width(6.dp))
+                val syncBannerText = when {
+                    cloudSyncError != null && cloudSyncError!!.contains("Missing Firebase config", ignoreCase = true) ->
+                        "⚠️ Firebase config missing: Is APK build me google-services.json apply nahi hua (Secret format ya package_name mismatch check karein, ya AI Studio APK use karein)."
+                    cloudSyncError != null -> "⚠️ Cloud Sync Error: $cloudSyncError (Refresh 🔄 dabayein)"
+                    isMiningOnly -> "लाइव सिंक चालू: दूसरे फ़ोन के Mining Plans, Rigs, Banners व Balance यहाँ से तुरंत कंट्रोल करें!"
+                    else -> "लाइव सिंक चालू: दूसरे फ़ोन के 51CLUB गेम्स, Aviator, WinGo, Banners व Balance यहाँ से तुरंत कंट्रोल करें!"
+                }
                 Text(
-                    text = cloudSyncError?.let { "⚠️ Cloud Sync Error: $it (Refresh 🔄 dabayein)" }
-                        ?: if (isMiningOnly) {
-                            "लाइव सिंक चालू: दूसरे फ़ोन के Mining Plans, Rigs, Banners व Balance यहाँ से तुरंत कंट्रोल करें!"
-                        } else {
-                            "लाइव सिंक चालू: दूसरे फ़ोन के 51CLUB गेम्स, Aviator, WinGo, Banners व Balance यहाँ से तुरंत कंट्रोल करें!"
-                        },
+                    text = syncBannerText,
                     color = TextPrimary,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Medium
@@ -3537,6 +3539,8 @@ fun AviatorControlTab(
     val context = LocalContext.current
     val liveBets by repository.liveAviatorBets.collectAsState()
     val crashHistory by repository.crashHistory.collectAsState()
+    val providerHistories by repository.providerCrashHistories.collectAsState()
+    val providerPublicStates by repository.providerPublicStates.collectAsState()
     val cycleStep by repository.aviator3Crash1HighStep.collectAsState()
     var fixedCrashInput by remember(config.fixedNextCrashValue) {
         mutableStateOf(config.fixedNextCrashValue.toString())
@@ -4426,6 +4430,49 @@ fun AviatorControlTab(
                                             fontSize = 10.sp,
                                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                         )
+                                    }
+                                }
+
+                                Spacer(modifier = Modifier.height(6.dp))
+
+                                val pPublic = providerPublicStates[provider]
+                                val pHist = providerHistories[provider].orEmpty().take(4)
+                                val liveTag = when (pPublic?.state) {
+                                    AviatorState.FLYING -> "FLY ${String.format(Locale.US, "%.2f", pPublic.multiplier)}x"
+                                    AviatorState.CRASHED -> "CRASHED ${String.format(Locale.US, "%.2f", pPublic.multiplier)}x"
+                                    else -> "BETTING ${pPublic?.countdown ?: 6}s"
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Surface(
+                                        color = pColor.copy(alpha = 0.22f),
+                                        shape = RoundedCornerShape(6.dp)
+                                    ) {
+                                        Text(
+                                            text = liveTag,
+                                            color = pColor,
+                                            fontWeight = FontWeight.Black,
+                                            fontSize = 9.sp,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                    pHist.forEach { item ->
+                                        val pillColor = if (item.multiplier >= 2.0) NeonGreen else NeonRed
+                                        Surface(
+                                            color = pillColor.copy(alpha = 0.14f),
+                                            shape = RoundedCornerShape(6.dp)
+                                        ) {
+                                            Text(
+                                                text = "${String.format(Locale.US, "%.2f", item.multiplier)}x",
+                                                color = pillColor,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 9.sp,
+                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                            )
+                                        }
                                     }
                                 }
 
@@ -6257,6 +6304,8 @@ fun UsersControlTab(
                             )
                             Text(
                                 text = when {
+                                    cloudSyncError != null && cloudSyncError!!.contains("Missing Firebase config", ignoreCase = true) ->
+                                        "⚠️ Cloud sync band hai (Is APK build me google-services.json apply nahi hua). Secret format / package_name update karke naya release banayein ya AI Studio APK use karein."
                                     cloudSyncError != null -> "⚠️ $cloudSyncError"
                                     !isCloudConnected -> "⏳ Firestore se live players load ho rahe hain..."
                                     realUserCount == 0 -> "✅ Cloud Live • Naye player signup/login hote hi sabhi naam yahan dikhenge"

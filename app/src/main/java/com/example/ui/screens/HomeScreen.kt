@@ -118,14 +118,15 @@ fun HomeScreen(
     val favoriteRoutes by (repository?.favoriteGameRoutes ?: remember { MutableStateFlow(emptySet<String>()) }).collectAsState()
     val hapticsEnabled by (repository?.hapticsEnabled ?: remember { MutableStateFlow(true) }).collectAsState()
     val providerCrashHistories by (repository?.providerCrashHistories ?: remember { MutableStateFlow(emptyMap()) }).collectAsState()
+    val providerLiveSnapshots by (repository?.providerLiveSnapshots ?: remember { MutableStateFlow(emptyMap()) }).collectAsState()
 
     val allFeaturedGames = remember(adminConfig) {
         listOf(
             FeaturedGameItem(AppScreen.AVIATOR, "CRASH", "Spribe Aviator (Official)", "Classic Red Airplane • Instant Cashout • Live Radar", "HOT 🔥", NeonRed, Icons.Default.FlightTakeoff, listOf(Color(0xFF880E4F), Color(0xFFC2185B)), "game_aviator_card", GameLogoType.SPRIBE_AVIATOR, "1,480 Players Live", adminConfig.isAviatorEnabled, AviatorProvider.SPRIBE),
-            FeaturedGameItem(AppScreen.AVIATOR, "CRASH", "Turbo JetX (SmartSoft)", "Supersonic Jet Fighter • Galaxy Boost Multiplier", "JETX ⚡", Color(0xFFFFB300), Icons.Default.FlightTakeoff, listOf(Color(0xFF795548), Color(0xFFFF8F00)), "game_aviator_jetx_card", GameLogoType.TURBO_JETX, "1,120 Players Live", adminConfig.isAviatorEnabled, AviatorProvider.TURBO_JETX),
-            FeaturedGameItem(AppScreen.AVIATOR, "CRASH", "Pragmatic Spaceman", "Astronaut Spacewalk • Celestial Planets Multiplier", "SPACE 🚀", Color(0xFF7C4DFF), Icons.Default.FlightTakeoff, listOf(Color(0xFF311B92), Color(0xFF651FFF)), "game_aviator_spaceman_card", GameLogoType.PRAGMATIC_SPACEMAN, "960 Players Live", adminConfig.isAviatorEnabled, AviatorProvider.PRAGMATIC_SPACEMAN),
-            FeaturedGameItem(AppScreen.AVIATOR, "CRASH", "SmartSoft Balloon X", "High-Altitude Hot-Air Balloon • Rapid Multiplier", "FLY 🎈", Color(0xFF00B0FF), Icons.Default.FlightTakeoff, listOf(Color(0xFF01579B), Color(0xFF0091EA)), "game_aviator_balloonx_card", GameLogoType.SMARTSOFT_BALLOON, "840 Players Live", adminConfig.isAviatorEnabled, AviatorProvider.SMARTSOFT_BALLOON),
-            FeaturedGameItem(AppScreen.AVIATOR, "CRASH", "1xBet / Bet365 Crash", "High-Octane Rocket • Hyper-Speed Cashout Tables", "ROCKET 💎", NeonGreen, Icons.Default.FlightTakeoff, listOf(Color(0xFF004D40), Color(0xFF00C853)), "game_aviator_betcrash_card", GameLogoType.SPRIBE_AVIATOR, "1,290 Players Live", adminConfig.isAviatorEnabled, AviatorProvider.BET_CRASH),
+            FeaturedGameItem(AppScreen.AVIATOR_JETX, "CRASH", "Turbo JetX (SmartSoft)", "Supersonic Jet Fighter • Galaxy Boost Multiplier", "JETX ⚡", Color(0xFFFFB300), Icons.Default.FlightTakeoff, listOf(Color(0xFF795548), Color(0xFFFF8F00)), "game_aviator_jetx_card", GameLogoType.TURBO_JETX, "1,120 Players Live", adminConfig.isAviatorEnabled, AviatorProvider.TURBO_JETX),
+            FeaturedGameItem(AppScreen.AVIATOR_SPACEMAN, "CRASH", "Pragmatic Spaceman", "Astronaut Spacewalk • Celestial Planets Multiplier", "SPACE 🚀", Color(0xFF7C4DFF), Icons.Default.FlightTakeoff, listOf(Color(0xFF311B92), Color(0xFF651FFF)), "game_aviator_spaceman_card", GameLogoType.PRAGMATIC_SPACEMAN, "960 Players Live", adminConfig.isAviatorEnabled, AviatorProvider.PRAGMATIC_SPACEMAN),
+            FeaturedGameItem(AppScreen.AVIATOR_BALLOON_X, "CRASH", "SmartSoft Balloon X", "High-Altitude Hot-Air Balloon • Rapid Multiplier", "FLY 🎈", Color(0xFF00B0FF), Icons.Default.FlightTakeoff, listOf(Color(0xFF01579B), Color(0xFF0091EA)), "game_aviator_balloonx_card", GameLogoType.SMARTSOFT_BALLOON, "840 Players Live", adminConfig.isAviatorEnabled, AviatorProvider.SMARTSOFT_BALLOON),
+            FeaturedGameItem(AppScreen.AVIATOR_BET_CRASH, "CRASH", "1xBet / Bet365 Crash", "High-Octane Rocket • Hyper-Speed Cashout Tables", "ROCKET 💎", NeonGreen, Icons.Default.FlightTakeoff, listOf(Color(0xFF004D40), Color(0xFF00C853)), "game_aviator_betcrash_card", GameLogoType.SPRIBE_AVIATOR, "1,290 Players Live", adminConfig.isAviatorEnabled, AviatorProvider.BET_CRASH),
             FeaturedGameItem(AppScreen.COLOR_PARITY, "CASINO", "Color Prediction (Parity)", "Red • Green • Violet • 30-Second Fast Rounds", "2X / 9X", NeonGreen, Icons.Default.ColorLens, listOf(Color(0xFF004D40), Color(0xFF00796B)), "game_color_card", GameLogoType.COLOR_PARITY, "620 Players Live", adminConfig.isColorParityEnabled),
             FeaturedGameItem(AppScreen.SPIN, "CASINO", "51CLUB Lucky Spin", "Mega Multiplier Wheel • Up to 10x Instant Jackpot", "10X WIN", GoldPrimary, Icons.Default.Casino, listOf(Color(0xFF3E2723), Color(0xFF5D4037)), "game_spin_card", GameLogoType.GANESH_SPIN, "340 Players Live", adminConfig.isSpinEnabled),
             FeaturedGameItem(AppScreen.TEEN_PATTI, "CASINO", "Teen Patti Royal", "Classic 3-Card Indian Poker • Chaal & Blind", "HOT 🔥", NeonRed, Icons.Default.Style, listOf(Color(0xFF311B92), Color(0xFF512DA8)), "game_teen_patti_card", GameLogoType.TEEN_PATTI, "890 Players Live", adminConfig.isTeenPattiEnabled),
@@ -826,10 +827,10 @@ fun HomeScreen(
                 val liveGamesList = remember(adminConfig) {
                     listOf(
                         LiveGameHeroData("Spribe Aviator", "स्प्राइब एविएटर", "HOT 🔥", NeonRed, "1.4k Live", AppScreen.AVIATOR, GameLogoType.SPRIBE_AVIATOR, adminConfig.isAviatorEnabled, AviatorProvider.SPRIBE),
-                        LiveGameHeroData("Turbo JetX", "टर्बो जेटएक्स", "JETX ⚡", Color(0xFFFFB300), "1.1k Live", AppScreen.AVIATOR, GameLogoType.TURBO_JETX, adminConfig.isAviatorEnabled, AviatorProvider.TURBO_JETX),
-                        LiveGameHeroData("Pragmatic Spaceman", "स्पेसमैन", "SPACE 🚀", Color(0xFF7C4DFF), "960 Live", AppScreen.AVIATOR, GameLogoType.PRAGMATIC_SPACEMAN, adminConfig.isAviatorEnabled, AviatorProvider.PRAGMATIC_SPACEMAN),
-                        LiveGameHeroData("Balloon X Crash", "बैलून एक्स", "FLY 🎈", Color(0xFF00B0FF), "840 Live", AppScreen.AVIATOR, GameLogoType.SMARTSOFT_BALLOON, adminConfig.isAviatorEnabled, AviatorProvider.SMARTSOFT_BALLOON),
-                        LiveGameHeroData("1xBet Crash", "1एक्सबेट क्रैश", "ROCKET 💎", NeonGreen, "1.3k Live", AppScreen.AVIATOR, GameLogoType.SPRIBE_AVIATOR, adminConfig.isAviatorEnabled, AviatorProvider.BET_CRASH),
+                        LiveGameHeroData("Turbo JetX", "टर्बो जेटएक्स", "JETX ⚡", Color(0xFFFFB300), "1.1k Live", AppScreen.AVIATOR_JETX, GameLogoType.TURBO_JETX, adminConfig.isAviatorEnabled, AviatorProvider.TURBO_JETX),
+                        LiveGameHeroData("Pragmatic Spaceman", "स्पेसमैन", "SPACE 🚀", Color(0xFF7C4DFF), "960 Live", AppScreen.AVIATOR_SPACEMAN, GameLogoType.PRAGMATIC_SPACEMAN, adminConfig.isAviatorEnabled, AviatorProvider.PRAGMATIC_SPACEMAN),
+                        LiveGameHeroData("Balloon X Crash", "बैलून एक्स", "FLY 🎈", Color(0xFF00B0FF), "840 Live", AppScreen.AVIATOR_BALLOON_X, GameLogoType.SMARTSOFT_BALLOON, adminConfig.isAviatorEnabled, AviatorProvider.SMARTSOFT_BALLOON),
+                        LiveGameHeroData("1xBet Crash", "1एक्सबेट क्रैश", "ROCKET 💎", NeonGreen, "1.3k Live", AppScreen.AVIATOR_BET_CRASH, GameLogoType.SPRIBE_AVIATOR, adminConfig.isAviatorEnabled, AviatorProvider.BET_CRASH),
                         LiveGameHeroData("Royal 13-Card Rummy", "रॉयल रम्मी", "2.8X 🃏", Color(0xFF00E676), "2.4k Live", AppScreen.ROYAL_RUMMY, GameLogoType.ROYAL_RUMMY, adminConfig.isRoyalRummyEnabled),
                         LiveGameHeroData("Pool Champs 8-Ball", "पूल चैम्प्स", "6X 🎱", Color(0xFF00B0FF), "1.2k Live", AppScreen.POOL_CHAMPS, GameLogoType.POOL_CHAMPS, adminConfig.isPoolChampsEnabled),
                         LiveGameHeroData("Snakes & Ladders", "सांप सीढ़ी", "2.5X 🐍", Color(0xFF76FF03), "960 Live", AppScreen.SNAKES_NUMBERS, GameLogoType.SNAKES_NUMBERS, adminConfig.isSnakesNumbersEnabled),
@@ -895,13 +896,16 @@ fun HomeScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
+                                    val livePair = game.aviatorProvider?.let { providerLiveSnapshots[it] }
                                     val latestMult = game.aviatorProvider?.let {
                                         providerCrashHistories[it]?.firstOrNull()?.multiplier
                                     }
-                                    val displayTag = if (latestMult != null) {
-                                        "${String.format(java.util.Locale.US, "%.2f", latestMult)}x"
-                                    } else {
-                                        game.tag
+                                    val displayTag = when {
+                                        livePair != null && livePair.first == com.example.model.AviatorState.FLYING ->
+                                            "${String.format(java.util.Locale.US, "%.2f", livePair.second)}x"
+                                        latestMult != null ->
+                                            "${String.format(java.util.Locale.US, "%.2f", latestMult)}x"
+                                        else -> game.tag
                                     }
                                     Surface(
                                         color = game.tagColor.copy(alpha = 0.16f),
@@ -1160,6 +1164,7 @@ fun HomeScreen(
             ) { game ->
                 val isFav = game.screen.name in favoriteRoutes
                 val provHistory = game.aviatorProvider?.let { providerCrashHistories[it] }.orEmpty()
+                val provSnapshot = game.aviatorProvider?.let { providerLiveSnapshots[it] }
                 val dynamicSubtitle = if (provHistory.isNotEmpty()) {
                     val recentPills = provHistory.take(3).joinToString(" • ") {
                         "${String.format(java.util.Locale.US, "%.2f", it.multiplier)}x"
@@ -1168,9 +1173,13 @@ fun HomeScreen(
                 } else {
                     game.subtitle
                 }
-                val dynamicTag = provHistory.firstOrNull()?.let {
-                    "${String.format(java.util.Locale.US, "%.2f", it.multiplier)}x"
-                } ?: game.tag
+                val dynamicTag = when {
+                    provSnapshot != null && provSnapshot.first == com.example.model.AviatorState.FLYING ->
+                        "LIVE ${String.format(java.util.Locale.US, "%.2f", provSnapshot.second)}x"
+                    provHistory.isNotEmpty() ->
+                        "${String.format(java.util.Locale.US, "%.2f", provHistory.first().multiplier)}x"
+                    else -> game.tag
+                }
                 GameFeatureCard(
                     title = game.title,
                     subtitle = dynamicSubtitle,

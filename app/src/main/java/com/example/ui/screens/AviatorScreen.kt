@@ -16,7 +16,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Cloud
-import androidx.compose.material.icons.filled.FlightTakeoff
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -40,6 +39,8 @@ import com.example.model.AviatorHistoryItem
 import com.example.model.AviatorProvider
 import com.example.model.AviatorState
 import com.example.model.LiveBet
+import com.example.model.ProviderPublicState
+import com.example.toAppScreen
 import com.example.ui.components.GameLogoBadge
 import com.example.ui.components.GameLogoType
 import com.example.ui.components.InGameBetHistorySection
@@ -51,43 +52,53 @@ fun AviatorScreen(
     repository: GameRepository,
     onBack: () -> Unit,
     onNavigateToWallet: () -> Unit,
+    provider: AviatorProvider? = null,
+    onSelectProviderPage: ((AviatorProvider) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    val state by repository.aviatorState.collectAsState()
-    val countdown by repository.aviatorCountdown.collectAsState()
-
-    // Dual Bet States (Bet 1 and Bet 2)
-    val myBet1 by repository.myActiveAviatorBet.collectAsState()
-    val wonAmount1 by repository.myAviatorWonAmount.collectAsState()
-    val cashoutMult1 by repository.myAviatorCashoutMult1.collectAsState()
-    val queuedBet1 by repository.myQueuedAviatorBet1.collectAsState()
-    val autoCashout1 by repository.aviatorAutoCashout1.collectAsState()
-
-    val myBet2 by repository.myActiveAviatorBet2.collectAsState()
-    val wonAmount2 by repository.myAviatorWonAmount2.collectAsState()
-    val cashoutMult2 by repository.myAviatorCashoutMult2.collectAsState()
-    val queuedBet2 by repository.myQueuedAviatorBet2.collectAsState()
-    val autoCashout2 by repository.aviatorAutoCashout2.collectAsState()
-
-    val crashHistory by repository.crashHistory.collectAsState()
-    val simulatedBets by repository.simulatedLobbyBets.collectAsState()
-    val onlinePlayers by repository.aviatorOnlinePlayers.collectAsState()
-    val currentUser by repository.currentUser.collectAsState()
     val adminConfig by repository.adminConfig.collectAsState()
+    val activeProvider = provider ?: adminConfig.selectedAviatorProvider
 
-    val activeProvider = adminConfig.selectedAviatorProvider
+    val providerStatesMap by repository.providerPublicStates.collectAsState()
+    val pubState = providerStatesMap[activeProvider] ?: ProviderPublicState(provider = activeProvider)
+    val state = pubState.state
+    val countdown = pubState.countdown
+
+    // Dual Bet States (Bet 1 and Bet 2) scoped strictly to this company
+    val myBet1 = pubState.activeBet1
+    val wonAmount1 = pubState.wonAmount1
+    val cashoutMult1 = pubState.cashoutMult1
+    val queuedBet1 = pubState.queuedBet1
+    val autoCashout1 = pubState.autoCashout1
+
+    val myBet2 = pubState.activeBet2
+    val wonAmount2 = pubState.wonAmount2
+    val cashoutMult2 = pubState.cashoutMult2
+    val queuedBet2 = pubState.queuedBet2
+    val autoCashout2 = pubState.autoCashout2
+
+    val providerHistories by repository.providerCrashHistories.collectAsState()
+    val crashHistory = providerHistories[activeProvider].orEmpty()
+    val simulatedBets = pubState.simulatedBets
+    val onlinePlayers = pubState.onlinePlayers
+    val currentUser by repository.currentUser.collectAsState()
+    val multiplierFlow = remember(activeProvider) { repository.aviatorMultiplierFlowFor(activeProvider) }
+
     val providerThemeColor = Color(activeProvider.themeColorHex)
     val providerAccentColor = Color(activeProvider.accentColorHex)
 
     // User-selected bet inputs for Option 1 and Option 2
-    var betAmount1 by remember { mutableStateOf(50.0) }
-    var betAmount2 by remember { mutableStateOf(100.0) }
-    var snackbarMessage by remember { mutableStateOf<String?>(null) }
+    var betAmount1 by remember(activeProvider) { mutableStateOf(50.0) }
+    var betAmount2 by remember(activeProvider) { mutableStateOf(100.0) }
+    var snackbarMessage by remember(activeProvider) { mutableStateOf<String?>(null) }
     var betsTab by remember { mutableStateOf(0) }
     var selectedHistoryItem by remember { mutableStateOf<AviatorHistoryItem?>(null) }
 
     LaunchedEffect(activeProvider) {
         selectedHistoryItem = null
+        if (provider != null && adminConfig.selectedAviatorProvider != provider) {
+            repository.setAviatorProvider(provider)
+        }
     }
 
     val walletBalance = currentUser?.wallet?.totalBalance ?: 0.0
@@ -213,9 +224,9 @@ fun AviatorScreen(
                 }
 
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(AviatorProvider.entries) { provider ->
-                        val isSelected = provider == activeProvider
-                        val pColor = Color(provider.themeColorHex)
+                    items(AviatorProvider.entries) { itemProvider ->
+                        val isSelected = itemProvider == activeProvider
+                        val pColor = Color(itemProvider.themeColorHex)
                         Surface(
                             color = if (isSelected) pColor.copy(alpha = 0.25f) else DarkSurface,
                             shape = RoundedCornerShape(6.dp),
@@ -223,15 +234,21 @@ fun AviatorScreen(
                                 1.dp,
                                 if (isSelected) pColor else DarkBorder.copy(alpha = 0.6f)
                             ),
-                            modifier = Modifier.clickable {
-                                repository.setAviatorProvider(provider)
-                            }
+                            modifier = Modifier
+                                .testTag("provider_page_chip_${itemProvider.id}")
+                                .clickable {
+                                    if (onSelectProviderPage != null) {
+                                        onSelectProviderPage(itemProvider)
+                                    } else {
+                                        repository.setAviatorProvider(itemProvider)
+                                    }
+                                }
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
                             ) {
-                                val logoType = when (provider) {
+                                val logoType = when (itemProvider) {
                                     AviatorProvider.SPRIBE -> GameLogoType.SPRIBE_AVIATOR
                                     AviatorProvider.TURBO_JETX -> GameLogoType.TURBO_JETX
                                     AviatorProvider.PRAGMATIC_SPACEMAN -> GameLogoType.PRAGMATIC_SPACEMAN
@@ -241,7 +258,7 @@ fun AviatorScreen(
                                 GameLogoBadge(type = logoType, size = 14.dp)
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text(
-                                    text = provider.brandName,
+                                    text = itemProvider.brandName,
                                     fontWeight = if (isSelected) FontWeight.Black else FontWeight.Bold,
                                     color = if (isSelected) pColor else TextSecondary,
                                     fontSize = 10.sp
@@ -253,11 +270,11 @@ fun AviatorScreen(
             }
         }
 
-        // Top Spribe-Style Multiplier Result History Bar (हमेशा ऊपर दिखने वाले पिछले परिणाम)
+        // Top Company-Specific Multiplier Result History Bar (हमेशा ऊपर दिखने वाले पिछले परिणाम)
         val topResults = crashHistory.take(20)
         Surface(
             color = Color(0xFF090D15),
-            border = BorderStroke(0.8.dp, DarkBorder),
+            border = BorderStroke(0.8.dp, providerThemeColor.copy(alpha = 0.35f)),
             modifier = Modifier.fillMaxWidth()
         ) {
             Row(
@@ -267,9 +284,9 @@ fun AviatorScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Surface(
-                    color = Color(0xFF1B2333),
+                    color = providerThemeColor.copy(alpha = 0.14f),
                     shape = RoundedCornerShape(6.dp),
-                    border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.5f))
+                    border = BorderStroke(1.dp, providerThemeColor.copy(alpha = 0.6f))
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
@@ -279,11 +296,11 @@ fun AviatorScreen(
                             modifier = Modifier
                                 .size(6.dp)
                                 .clip(CircleShape)
-                                .background(NeonGreen)
+                                .background(providerThemeColor)
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
-                            text = "${activeProvider.brandName.split(" ").last().uppercase()} RESULTS",
+                            text = providerHistoryLabel(activeProvider),
                             color = providerThemeColor,
                             fontSize = 9.sp,
                             fontWeight = FontWeight.Black
@@ -334,8 +351,7 @@ fun AviatorScreen(
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Isolated Flight Viewport (only this composable recomposes with live multiplier!)
-            item(key = "flight_viewport") {
+            item(key = "flight_viewport_${activeProvider.id}") {
                 AviatorFlightViewport(
                     state = state,
                     countdown = countdown,
@@ -343,7 +359,7 @@ fun AviatorScreen(
                     providerThemeColor = providerThemeColor,
                     providerAccentColor = providerAccentColor,
                     electricBlue = electricBlue,
-                    multiplierFlow = repository.aviatorMultiplier
+                    multiplierFlow = multiplierFlow
                 )
             }
 
@@ -397,7 +413,7 @@ fun AviatorScreen(
 
                     // Panel 1: BET OPTION 1
                     AviatorBetOptionCard(
-                        panelTitle = "BET OPTION 1 (दांव 1)",
+                        panelTitle = "${activeProvider.brandName.uppercase()} • BET 1",
                         panelIndex = 1,
                         currentBetAmount = betAmount1,
                         onAmountChange = { betAmount1 = it },
@@ -406,13 +422,13 @@ fun AviatorScreen(
                         cashoutMult = cashoutMult1,
                         queuedBet = queuedBet1,
                         autoCashoutTarget = autoCashout1,
-                        onAutoCashoutChange = { repository.setAviatorAutoCashout(1, it) },
+                        onAutoCashoutChange = { repository.setAviatorAutoCashout(1, it, activeProvider) },
                         state = state,
-                        multiplierFlow = repository.aviatorMultiplier,
+                        multiplierFlow = multiplierFlow,
                         walletBalance = walletBalance,
-                        accentColor = GoldPrimary,
+                        accentColor = providerThemeColor,
                         onPlaceBet = { amt ->
-                            val success = repository.placeAviatorBet(amt, panelIndex = 1)
+                            val success = repository.placeAviatorBet(amt, panelIndex = 1, targetProvider = activeProvider)
                             snackbarMessage = if (!success) {
                                 "Insufficient balance! Please deposit to play."
                             } else {
@@ -420,35 +436,35 @@ fun AviatorScreen(
                             }
                         },
                         onQueueBet = { amt ->
-                            val ok = repository.queueNextRoundAviatorBet(amt, panelIndex = 1)
+                            val ok = repository.queueNextRoundAviatorBet(amt, panelIndex = 1, targetProvider = activeProvider)
                             snackbarMessage = if (ok) {
-                                "⏳ Bet 1 (₹${amt.toInt()}) queued for next round!"
+                                "⏳ Bet 1 (₹${amt.toInt()}) queued for next ${activeProvider.brandName} round!"
                             } else {
                                 "Insufficient balance! Please deposit to play."
                             }
                         },
                         onCancelBet = {
-                            if (repository.cancelAviatorBet(panelIndex = 1)) {
+                            if (repository.cancelAviatorBet(panelIndex = 1, targetProvider = activeProvider)) {
                                 snackbarMessage = "Bet 1 cancelled & refunded."
                             }
                         },
                         onCancelQueuedBet = {
-                            repository.cancelQueuedAviatorBet(panelIndex = 1)
+                            repository.cancelQueuedAviatorBet(panelIndex = 1, targetProvider = activeProvider)
                             snackbarMessage = "Queued Bet 1 cancelled."
                         },
                         onCashOut = {
-                            val win = repository.cashOutAviator(panelIndex = 1)
+                            val win = repository.cashOutAviator(panelIndex = 1, targetProvider = activeProvider)
                             snackbarMessage = if (win != null) {
                                 "Bet 1 Cashed out ₹${String.format(java.util.Locale.US, "%.2f", win)} successfully!"
                             } else {
-                                "💥 Plane flew away before cashout!"
+                                "💥 ${providerCrashedBannerText(activeProvider)} Before cashout!"
                             }
                         }
                     )
 
                     // Panel 2: BET OPTION 2
                     AviatorBetOptionCard(
-                        panelTitle = "BET OPTION 2 (दांव 2)",
+                        panelTitle = "${activeProvider.brandName.uppercase()} • BET 2",
                         panelIndex = 2,
                         currentBetAmount = betAmount2,
                         onAmountChange = { betAmount2 = it },
@@ -457,13 +473,13 @@ fun AviatorScreen(
                         cashoutMult = cashoutMult2,
                         queuedBet = queuedBet2,
                         autoCashoutTarget = autoCashout2,
-                        onAutoCashoutChange = { repository.setAviatorAutoCashout(2, it) },
+                        onAutoCashoutChange = { repository.setAviatorAutoCashout(2, it, activeProvider) },
                         state = state,
-                        multiplierFlow = repository.aviatorMultiplier,
+                        multiplierFlow = multiplierFlow,
                         walletBalance = walletBalance,
-                        accentColor = Color(0xFF00E5FF),
+                        accentColor = providerAccentColor,
                         onPlaceBet = { amt ->
-                            val success = repository.placeAviatorBet(amt, panelIndex = 2)
+                            val success = repository.placeAviatorBet(amt, panelIndex = 2, targetProvider = activeProvider)
                             snackbarMessage = if (!success) {
                                 "Insufficient balance! Please deposit to play."
                             } else {
@@ -471,28 +487,28 @@ fun AviatorScreen(
                             }
                         },
                         onQueueBet = { amt ->
-                            val ok = repository.queueNextRoundAviatorBet(amt, panelIndex = 2)
+                            val ok = repository.queueNextRoundAviatorBet(amt, panelIndex = 2, targetProvider = activeProvider)
                             snackbarMessage = if (ok) {
-                                "⏳ Bet 2 (₹${amt.toInt()}) queued for next round!"
+                                "⏳ Bet 2 (₹${amt.toInt()}) queued for next ${activeProvider.brandName} round!"
                             } else {
                                 "Insufficient balance! Please deposit to play."
                             }
                         },
                         onCancelBet = {
-                            if (repository.cancelAviatorBet(panelIndex = 2)) {
+                            if (repository.cancelAviatorBet(panelIndex = 2, targetProvider = activeProvider)) {
                                 snackbarMessage = "Bet 2 cancelled & refunded."
                             }
                         },
                         onCancelQueuedBet = {
-                            repository.cancelQueuedAviatorBet(panelIndex = 2)
+                            repository.cancelQueuedAviatorBet(panelIndex = 2, targetProvider = activeProvider)
                             snackbarMessage = "Queued Bet 2 cancelled."
                         },
                         onCashOut = {
-                            val win = repository.cashOutAviator(panelIndex = 2)
+                            val win = repository.cashOutAviator(panelIndex = 2, targetProvider = activeProvider)
                             snackbarMessage = if (win != null) {
                                 "Bet 2 Cashed out ₹${String.format(java.util.Locale.US, "%.2f", win)} successfully!"
                             } else {
-                                "💥 Plane flew away before cashout!"
+                                "💥 ${providerCrashedBannerText(activeProvider)} Before cashout!"
                             }
                         }
                     )
@@ -660,8 +676,8 @@ fun AviatorScreen(
                                 wonAmount = wonAmount1,
                                 cashoutMult = cashoutMult1,
                                 state = state,
-                                multiplierFlow = repository.aviatorMultiplier,
-                                tagColor = GoldPrimary
+                                multiplierFlow = multiplierFlow,
+                                tagColor = providerThemeColor
                             )
                         }
 
@@ -673,8 +689,8 @@ fun AviatorScreen(
                                 wonAmount = wonAmount2,
                                 cashoutMult = cashoutMult2,
                                 state = state,
-                                multiplierFlow = repository.aviatorMultiplier,
-                                tagColor = Color(0xFF00E5FF)
+                                multiplierFlow = multiplierFlow,
+                                tagColor = providerAccentColor
                             )
                         }
 
@@ -771,9 +787,9 @@ fun AviatorScreen(
                 }
             }
 
-            item(key = "in_game_history") {
+            item(key = "in_game_history_${activeProvider.id}") {
                 InGameBetHistorySection(
-                    screen = AppScreen.AVIATOR,
+                    screen = activeProvider.toAppScreen(),
                     repository = repository
                 )
             }
@@ -891,7 +907,7 @@ fun AviatorFlightViewport(
             width = 1.6.dp,
             brush = Brush.verticalGradient(
                 listOf(
-                    if (state == AviatorState.CRASHED) NeonRed else ChampagneGold.copy(alpha = 0.85f),
+                    if (state == AviatorState.CRASHED) NeonRed else providerThemeColor.copy(alpha = 0.85f),
                     activeLineColor.copy(alpha = 0.45f),
                     DarkBorder
                 )
@@ -900,18 +916,17 @@ fun AviatorFlightViewport(
         modifier = Modifier
             .fillMaxWidth()
             .height(254.dp)
+            .testTag("aviator_arena_${activeProvider.id}")
     ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(LuxuryBrushes.obsidianSpotlightGradient)
+                .background(Brush.verticalGradient(providerArenaGradientColors(activeProvider)))
         ) {
             BoxWithConstraints(
                 modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.Center
             ) {
-                val boxW = maxWidth
-                val boxH = maxHeight
                 val hoverY = if (state == AviatorState.FLYING) hoverPulse else 0f
                 val tipFractionX = smoothProgress.coerceIn(0.05f, 1.12f)
                 val tipFractionY = (0.90f - smoothProgress * 0.72f).coerceIn(-0.15f, 0.90f)
@@ -924,29 +939,12 @@ fun AviatorFlightViewport(
                     val w = size.width
                     val h = size.height
 
-                    // Gold luxury cockpit telemetry grid & radar rings
-                    for (i in 1..4) {
-                        val y = h * (i / 5f)
-                        drawLine(
-                            color = ChampagneGold.copy(alpha = 0.08f),
-                            start = Offset(0f, y),
-                            end = Offset(w, y),
-                            strokeWidth = 0.8.dp.toPx()
-                        )
-                        val x = w * (i / 5f)
-                        drawLine(
-                            color = ChampagneGold.copy(alpha = 0.05f),
-                            start = Offset(x, 0f),
-                            end = Offset(x, h),
-                            strokeWidth = 0.8.dp.toPx()
-                        )
-                    }
-
-                    drawCircle(
-                        color = ChampagneGold.copy(alpha = 0.12f),
-                        radius = h * 0.68f,
-                        center = Offset(w * 0.1f, h * 0.92f),
-                        style = Stroke(width = 1.dp.toPx())
+                    // Company-specific themed backdrop (Radar / Mach Jet / Space Planet / Clouds / Cyber Matrix)
+                    drawProviderArenaBackdrop(
+                        provider = activeProvider,
+                        themeColor = providerThemeColor,
+                        accentColor = providerAccentColor,
+                        pulsePhase = hoverPulse
                     )
 
                     if (state == AviatorState.FLYING) {
@@ -968,7 +966,7 @@ fun AviatorFlightViewport(
                             brush = Brush.verticalGradient(
                                 colors = listOf(
                                     activeLineColor.copy(alpha = 0.40f),
-                                    ChampagneGold.copy(alpha = 0.10f),
+                                    providerThemeColor.copy(alpha = 0.14f),
                                     Color.Transparent
                                 )
                             )
@@ -981,7 +979,7 @@ fun AviatorFlightViewport(
                             style = Stroke(width = 9.dp.toPx())
                         )
 
-                        // Crisp inner laser trajectory
+                        // Crisp inner trajectory
                         drawPath(
                             path = flightPath,
                             color = activeLineColor,
@@ -991,7 +989,7 @@ fun AviatorFlightViewport(
                         val tipColor = when {
                             isJackpotPhase -> Color(0xFFE040FB)
                             isBluePhase -> Color(0xFF00E5FF)
-                            else -> GoldCream
+                            else -> providerAccentColor
                         }
                         drawCircle(
                             brush = Brush.radialGradient(
@@ -1002,30 +1000,26 @@ fun AviatorFlightViewport(
                             radius = 26.dp.toPx(),
                             center = Offset(endX, endY)
                         )
-                        drawCircle(
-                            color = tipColor,
-                            radius = 7.dp.toPx(),
-                            center = Offset(endX, endY)
+                        drawProviderCraft(
+                            provider = activeProvider,
+                            center = Offset(endX, endY),
+                            isCrashed = false,
+                            themeColor = providerThemeColor,
+                            accentColor = providerAccentColor,
+                            hoverPulse = hoverPulse
+                        )
+                    } else if (state == AviatorState.CRASHED) {
+                        val crashX = (w * 0.88f).coerceAtMost(w - 28.dp.toPx())
+                        val crashY = h * 0.18f
+                        drawProviderCraft(
+                            provider = activeProvider,
+                            center = Offset(crashX, crashY),
+                            isCrashed = true,
+                            themeColor = providerThemeColor,
+                            accentColor = providerAccentColor,
+                            hoverPulse = 0f
                         )
                     }
-                }
-
-                // Flying Plane Icon moving along curve tip
-                if (state == AviatorState.FLYING || state == AviatorState.CRASHED) {
-                    val planeX = (boxW * tipFractionX) - 18.dp
-                    val planeY = (boxH * tipFractionY) - 18.dp
-                    Icon(
-                        imageVector = Icons.Default.FlightTakeoff,
-                        contentDescription = "Aviator Plane",
-                        tint = if (state == AviatorState.CRASHED) NeonRed else GoldCream,
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .offset(x = planeX, y = planeY)
-                            .size(36.dp)
-                            .graphicsLayer {
-                                rotationZ = if (state == AviatorState.CRASHED) -22f else -10f
-                            }
-                    )
                 }
 
                 Box(
@@ -1036,11 +1030,11 @@ fun AviatorFlightViewport(
                     Surface(
                         color = DarkBackground.copy(alpha = 0.85f),
                         shape = RoundedCornerShape(8.dp),
-                        border = BorderStroke(1.dp, ChampagneGold.copy(alpha = 0.6f))
+                        border = BorderStroke(1.dp, providerThemeColor.copy(alpha = 0.7f))
                     ) {
                         Text(
-                            text = "${activeProvider.brandName} • 4K VIP",
-                            color = GoldCream,
+                            text = providerVehicleTitle(activeProvider),
+                            color = providerAccentColor,
                             fontWeight = FontWeight.Black,
                             fontSize = 10.sp,
                             letterSpacing = 0.5.sp,
@@ -1055,19 +1049,21 @@ fun AviatorFlightViewport(
                 ) {
                     when (state) {
                         AviatorState.WAITING_BETS -> {
-                            Icon(
-                                imageVector = Icons.Default.FlightTakeoff,
-                                contentDescription = null,
-                                tint = GoldPrimary,
-                                modifier = Modifier.size(34.dp)
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
+                            val badgeLogo = when (activeProvider) {
+                                AviatorProvider.SPRIBE -> GameLogoType.SPRIBE_AVIATOR
+                                AviatorProvider.TURBO_JETX -> GameLogoType.TURBO_JETX
+                                AviatorProvider.PRAGMATIC_SPACEMAN -> GameLogoType.PRAGMATIC_SPACEMAN
+                                AviatorProvider.SMARTSOFT_BALLOON -> GameLogoType.SMARTSOFT_BALLOON
+                                AviatorProvider.BET_CRASH -> GameLogoType.SPRIBE_AVIATOR
+                            }
+                            GameLogoBadge(type = badgeLogo, size = 38.dp)
+                            Spacer(modifier = Modifier.height(6.dp))
                             Text(
-                                text = "NEXT ROUND IN",
+                                text = "NEXT ${activeProvider.brandName.uppercase()} ROUND",
                                 style = MaterialTheme.typography.labelSmall.copy(
-                                    color = ChampagneGold,
+                                    color = providerAccentColor,
                                     fontWeight = FontWeight.Bold,
-                                    letterSpacing = 1.6.sp
+                                    letterSpacing = 1.4.sp
                                 )
                             )
                             Spacer(modifier = Modifier.height(2.dp))
@@ -1082,7 +1078,7 @@ fun AviatorFlightViewport(
                             Spacer(modifier = Modifier.height(6.dp))
                             LinearProgressIndicator(
                                 progress = { (countdown.coerceIn(0, 5) / 5f) },
-                                color = GoldPrimary,
+                                color = providerThemeColor,
                                 trackColor = DarkSurfaceVariant,
                                 modifier = Modifier
                                     .width(150.dp)
@@ -1111,7 +1107,7 @@ fun AviatorFlightViewport(
                         }
                         AviatorState.CRASHED -> {
                             Text(
-                                text = "FLEW AWAY!",
+                                text = providerCrashedBannerText(activeProvider),
                                 fontFamily = PlayfairDisplayFontFamily,
                                 style = MaterialTheme.typography.titleLarge.copy(
                                     fontWeight = FontWeight.Black,

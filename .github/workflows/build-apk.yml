@@ -43,19 +43,97 @@ jobs:
           if [ ! -f .env ] && [ -f .env.example ]; then
             cp .env.example .env
           fi
-          if [ ! -f app/google-services.json ]; then
-            if [ -n "$GOOGLE_SERVICES_JSON" ]; then
-              printf '%s\n' "$GOOGLE_SERVICES_JSON" > app/google-services.json
-              echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON secret."
-            elif [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
-              echo "$GOOGLE_SERVICES_JSON_BASE64" | base64 -d > app/google-services.json
-              echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON_BASE64 secret."
-            else
-              echo "::warning::app/google-services.json is not in GitHub repo or Secrets. Firebase AI & Firestore will require adding GOOGLE_SERVICES_JSON secret (or exporting APK directly from AI Studio)."
-              echo "### ⚠️ Firebase Config Missing on GitHub" >> "$GITHUB_STEP_SUMMARY"
-              echo "AI Studio does not push \`app/google-services.json\` to GitHub. Add \`GOOGLE_SERVICES_JSON\` in GitHub Repository Secrets (Settings -> Secrets and variables -> Actions) for Firebase AI & Firestore to work in GitHub builds." >> "$GITHUB_STEP_SUMMARY"
-            fi
-          fi
+          python3 - <<'PY'
+          import base64
+          import json
+          import os
+          import sys
+
+          def try_parse_json_or_b64(text: str):
+              s = (text or "").lstrip("\ufeff").strip()
+              if not s:
+                  return None, "empty"
+              # 1. Direct JSON (or double-encoded JSON string)
+              try:
+                  obj = json.loads(s)
+                  if isinstance(obj, str):
+                      obj = json.loads(obj)
+                  if isinstance(obj, dict):
+                      return obj, "raw-json"
+              except Exception:
+                  pass
+              # 2. Base64-encoded JSON (even if placed in GOOGLE_SERVICES_JSON)
+              try:
+                  compact = "".join(s.split())
+                  compact += "=" * (-len(compact) % 4)
+                  decoded = base64.b64decode(compact, validate=False).decode("utf-8-sig").strip()
+                  obj = json.loads(decoded)
+                  if isinstance(obj, str):
+                      obj = json.loads(obj)
+                  if isinstance(obj, dict):
+                      return obj, "base64"
+              except Exception:
+                  pass
+              return None, "invalid"
+
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          def write_summary(msg: str):
+              print(msg)
+              if summary_path:
+                  with open(summary_path, "a", encoding="utf-8") as f:
+                      f.write(msg + "\n")
+
+          raw_json = os.environ.get("GOOGLE_SERVICES_JSON", "")
+          raw_b64 = os.environ.get("GOOGLE_SERVICES_JSON_BASE64", "")
+          dest = "app/google-services.json"
+
+          chosen_data = None
+          chosen_src = None
+          for label, val in [("GOOGLE_SERVICES_JSON", raw_json), ("GOOGLE_SERVICES_JSON_BASE64", raw_b64)]:
+              if val and val.strip():
+                  parsed, fmt = try_parse_json_or_b64(val)
+                  if parsed is None:
+                      write_summary(f"### ❌ Invalid `{label}` Secret\nSecret `{label}` is set (length={len(val.strip())}), but could not be parsed as valid JSON or Base64 JSON.")
+                      sys.exit(1)
+                  chosen_data = parsed
+                  chosen_src = f"{label} ({fmt})"
+                  break
+
+          if chosen_data is None:
+              if os.path.exists(dest):
+                  with open(dest, "r", encoding="utf-8-sig") as f:
+                      parsed, fmt = try_parse_json_or_b64(f.read())
+                  if parsed is not None:
+                      chosen_data = parsed
+                      chosen_src = f"repo file ({fmt})"
+              if chosen_data is None:
+                  write_summary("### ❌ Missing Firebase `app/google-services.json`\nNeither `GOOGLE_SERVICES_JSON` nor `GOOGLE_SERVICES_JSON_BASE64` secret was available in this workflow run.")
+                  sys.exit(1)
+
+          clients = chosen_data.get("client") or []
+          pkgs = sorted({
+              c.get("client_info", {}).get("android_client_info", {}).get("package_name", "")
+              for c in clients
+              if isinstance(c, dict)
+          } - {""})
+          required = ["com.aistudio.ganeshgames.v2", "com.aistudio.ganeshadmin.v3"]
+          missing = [p for p in required if p not in pkgs]
+
+          if missing:
+              write_summary(
+                  "### ❌ `google-services.json` Package Mismatch\n"
+                  f"- Source: `{chosen_src}`\n"
+                  f"- Packages present in secret: `{pkgs}`\n"
+                  f"- Required packages missing: `{missing}`\n\n"
+                  "Please update `GOOGLE_SERVICES_JSON` in GitHub Repository Secrets using the latest `app/google-services.json` from AI Studio (which includes both `com.aistudio.ganeshgames.v2` and `com.aistudio.ganeshadmin.v3`)."
+              )
+              sys.exit(1)
+
+          with open(dest, "w", encoding="utf-8") as f:
+              json.dump(chosen_data, f, indent=2)
+              f.write("\n")
+          print(f"Configured {dest} from {chosen_src}; verified packages: {pkgs}")
+          PY
           mkdir -p release-out
 
       - name: Build Signed Release APK & AAB (No Debug Mode)
@@ -96,6 +174,22 @@ jobs:
           cp app/build/outputs/apk/release/app-release.apk release-out/51CLUB-v3.6-release.apk
           cp app/build/outputs/bundle/release/app-release.aab release-out/51CLUB-v3.6-release.aab
 
+          python3 - <<'PY'
+          import sys, zipfile, xml.etree.ElementTree as ET
+          vals = {e.attrib["name"]: (e.text or "") for e in ET.parse("app/build/generated/res/processReleaseGoogleServices/values/values.xml").getroot().findall("string")}
+          app_id = vals.get("google_app_id", "")
+          api_key = vals.get("google_api_key", "")
+          with zipfile.ZipFile("release-out/51CLUB-v3.6-release.apk", "r") as z:
+              arsc = z.read("resources.arsc")
+          has_key = b"google_app_id" in arsc or "google_app_id".encode("utf-16le") in arsc
+          has_val = bool(app_id) and (app_id.encode("utf-8") in arsc or app_id.encode("utf-16le") in arsc)
+          has_api = bool(api_key) and (api_key.encode("utf-8") in arsc or api_key.encode("utf-16le") in arsc)
+          if not (has_key and has_val and has_api):
+              print(f"ERROR: 51CLUB-v3.6-release.apk missing Firebase config (has_key={has_key}, has_val={has_val}, has_api={has_api})", file=sys.stderr)
+              sys.exit(1)
+          print("Verified Firebase config bundled in 51CLUB-v3.6-release.apk")
+          PY
+
           if ! gradle :app:assembleRelease -PbuildAdminApp=true --no-daemon --no-configuration-cache --stacktrace -Dorg.gradle.jvmargs="-Xmx2560m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8" -Dorg.gradle.workers.max=2 2>&1 | tee /tmp/gradle-admin.log; then
             echo "### ❌ 51CLUB Admin Release Build Error" >> "$GITHUB_STEP_SUMMARY"
             echo '```' >> "$GITHUB_STEP_SUMMARY"
@@ -104,6 +198,22 @@ jobs:
             exit 1
           fi
           cp app/build/outputs/apk/release/app-release.apk release-out/51CLUB-Admin-v3.6-release.apk
+
+          python3 - <<'PY'
+          import sys, zipfile, xml.etree.ElementTree as ET
+          vals = {e.attrib["name"]: (e.text or "") for e in ET.parse("app/build/generated/res/processReleaseGoogleServices/values/values.xml").getroot().findall("string")}
+          app_id = vals.get("google_app_id", "")
+          api_key = vals.get("google_api_key", "")
+          with zipfile.ZipFile("release-out/51CLUB-Admin-v3.6-release.apk", "r") as z:
+              arsc = z.read("resources.arsc")
+          has_key = b"google_app_id" in arsc or "google_app_id".encode("utf-16le") in arsc
+          has_val = bool(app_id) and (app_id.encode("utf-8") in arsc or app_id.encode("utf-16le") in arsc)
+          has_api = bool(api_key) and (api_key.encode("utf-8") in arsc or api_key.encode("utf-16le") in arsc)
+          if not (has_key and has_val and has_api):
+              print(f"ERROR: 51CLUB-Admin-v3.6-release.apk missing Firebase config (has_key={has_key}, has_val={has_val}, has_api={has_api})", file=sys.stderr)
+              sys.exit(1)
+          print("Verified Firebase config bundled in 51CLUB-Admin-v3.6-release.apk")
+          PY
           rm -f "$KEYSTORE_PATH"
 
       - name: Upload 51CLUB Game APK Artifact

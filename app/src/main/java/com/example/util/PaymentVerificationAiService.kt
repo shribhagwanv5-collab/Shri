@@ -155,11 +155,12 @@ class FirebaseAiPaymentVerificationService : PaymentVerificationAiService {
         }
 
         if (!appReady) {
+            val detail = lastFirebaseInitError?.takeIf { it.isNotBlank() }
             return PaymentVerificationResult(
                 status = VerificationStatus.NEEDS_ADMIN_REVIEW,
                 summaryHeadline = "Screenshot Saved for Admin Review",
                 details = "Firebase AI service is not initialized on this build. Your receipt screenshot can be submitted for quick Admin approval.",
-                errorMessage = "FirebaseApp not initialized"
+                errorMessage = if (detail != null) "FirebaseApp not initialized ($detail)" else "FirebaseApp not initialized"
             )
         }
 

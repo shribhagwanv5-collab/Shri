@@ -21,6 +21,7 @@
 #-renamesourcefileattribute SourceFile
 
 -dontwarn okhttp3.**
+-dontwarn com.squareup.okhttp.**
 -dontwarn okio.**
 -dontwarn org.conscrypt.**
 -dontwarn org.bouncycastle.**
@@ -38,12 +39,15 @@
 -keep class com.google.firebase.FirebaseOptions { *; }
 -keep class com.google.firebase.FirebaseOptions$Builder { *; }
 -keep class com.google.firebase.components.** { *; }
+-keep class * implements com.google.firebase.components.ComponentRegistrar { *; }
+-keepnames class * implements com.google.firebase.components.ComponentRegistrar
 -keep class com.google.firebase.ai.** { *; }
 -keep class com.google.firebase.appcheck.** { *; }
 -keep class com.google.firebase.firestore.** { *; }
 -keep class com.google.firestore.** { *; }
 -keep class com.google.protobuf.** { *; }
--keep class io.grpc.** { *; }
+-keep class io.grpc.okhttp.OkHttpChannelProvider { *; }
+-keep class io.grpc.internal.DnsNameResolverProvider { *; }
 -keep class * extends io.grpc.ManagedChannelProvider { *; }
 -keep class * extends io.grpc.NameResolverProvider { *; }
 -keep class * extends io.grpc.LoadBalancerProvider { *; }
@@ -52,3 +56,4 @@
 -keep class androidx.credentials.** { *; }
 -keep class com.google.android.libraries.identity.googleid.** { *; }
 -keep class androidx.biometric.** { *; }
+

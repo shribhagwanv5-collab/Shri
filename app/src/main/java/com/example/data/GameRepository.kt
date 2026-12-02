@@ -54,7 +54,12 @@ class GameRepository private constructor(private val context: Context) {
         try {
             val initialized = com.example.util.ensureFirebaseInitialized(context)
             if (!initialized) {
-                firestoreInitError = "FirebaseApp initialize nahi ho paya"
+                val detail = com.example.util.lastFirebaseInitError
+                firestoreInitError = if (!detail.isNullOrBlank()) {
+                    "FirebaseApp initialize nahi ho paya ($detail)"
+                } else {
+                    "FirebaseApp initialize nahi ho paya"
+                }
                 Log.e("GameRepo", firestoreInitError!!)
                 return@lazy null
             }

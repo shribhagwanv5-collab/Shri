@@ -69,11 +69,24 @@ jobs:
               -dname "CN=51CLUB,OU=Mobile,O=51CLUB,C=IN"
           fi
 
-          gradle :app:assembleRelease :app:bundleRelease --no-daemon --no-configuration-cache --stacktrace -Dorg.gradle.jvmargs="-Xmx2560m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8" -Dorg.gradle.workers.max=2
+          set -o pipefail
+          if ! gradle :app:assembleRelease :app:bundleRelease --no-daemon --no-configuration-cache --stacktrace -Dorg.gradle.jvmargs="-Xmx2560m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8" -Dorg.gradle.workers.max=2 2>&1 | tee /tmp/gradle-game.log; then
+            echo "### ❌ 51CLUB Game Release Build Error" >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            tail -n 60 /tmp/gradle-game.log >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
           cp app/build/outputs/apk/release/app-release.apk release-out/51CLUB-v3.6-release.apk
           cp app/build/outputs/bundle/release/app-release.aab release-out/51CLUB-v3.6-release.aab
 
-          gradle :app:assembleRelease -PbuildAdminApp=true --no-daemon --no-configuration-cache --stacktrace -Dorg.gradle.jvmargs="-Xmx2560m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8" -Dorg.gradle.workers.max=2
+          if ! gradle :app:assembleRelease -PbuildAdminApp=true --no-daemon --no-configuration-cache --stacktrace -Dorg.gradle.jvmargs="-Xmx2560m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8" -Dorg.gradle.workers.max=2 2>&1 | tee /tmp/gradle-admin.log; then
+            echo "### ❌ 51CLUB Admin Release Build Error" >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            tail -n 60 /tmp/gradle-admin.log >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
           cp app/build/outputs/apk/release/app-release.apk release-out/51CLUB-Admin-v3.6-release.apk
           rm -f "$KEYSTORE_PATH"
 

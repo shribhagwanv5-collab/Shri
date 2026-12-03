@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.content.Intent
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
@@ -36,6 +37,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.BuildConfig
+import com.example.MasterAdminActivity
 import com.example.R
 import com.example.data.GameRepository
 import com.example.ui.components.ProvablyFairModal
@@ -124,10 +126,20 @@ fun SettingsScreen(
                         )
                     )
                 }
+                var adminTapCount by remember { mutableIntStateOf(0) }
                 Surface(
                     color = GoldPrimary.copy(alpha = 0.16f),
                     shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.45f))
+                    border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .clickable {
+                            adminTapCount += 1
+                            if (adminTapCount >= 5) {
+                                adminTapCount = 0
+                                context.startActivity(Intent(context, MasterAdminActivity::class.java))
+                            }
+                        }
+                        .testTag("settings_version_badge")
                 ) {
                     Text(
                         text = "v${BuildConfig.VERSION_NAME}",

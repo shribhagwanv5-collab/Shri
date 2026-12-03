@@ -34,6 +34,8 @@ import com.example.util.LuxuryImageLoader
 import com.example.util.configureAppCheck
 
 class MasterAdminActivity : ComponentActivity() {
+    private var adminRepo: GameRepository? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         LuxuryImageLoader.ensureInitialized(applicationContext)
@@ -41,6 +43,7 @@ class MasterAdminActivity : ComponentActivity() {
         enableEdgeToEdge()
 
         val repository = GameRepository.getInstance(applicationContext)
+        adminRepo = repository
         repository.setAdminMonitorMode(true)
         repository.forceSyncAllUsersFromCloud()
 
@@ -70,6 +73,14 @@ class MasterAdminActivity : ComponentActivity() {
                 )
             }
         }
+    }
+
+    override fun onDestroy() {
+        if (!BuildConfig.APPLICATION_ID.contains("admin", ignoreCase = true)) {
+            adminRepo?.setAdminMonitorMode(false)
+            adminRepo?.refreshUserBalance()
+        }
+        super.onDestroy()
     }
 }
 

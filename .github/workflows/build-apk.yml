@@ -39,6 +39,7 @@ jobs:
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
           GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+          GOOGLE_SECRET: ${{ secrets.GOOGLE }}
           GOOGLE_SERVICES_ALT: ${{ secrets.GOOGLE_SERVICES }}
           FIREBASE_GOOGLE_SERVICES_JSON: ${{ secrets.FIREBASE_GOOGLE_SERVICES_JSON }}
           FIREBASE_CONFIG: ${{ secrets.FIREBASE_CONFIG }}
@@ -135,6 +136,7 @@ jobs:
           candidates = [
               ("secrets.GOOGLE_SERVICES_JSON", os.environ.get("GOOGLE_SERVICES_JSON", "")),
               ("secrets.GOOGLE_SERVICES_JSON_BASE64", os.environ.get("GOOGLE_SERVICES_JSON_BASE64", "")),
+              ("secrets.GOOGLE", os.environ.get("GOOGLE_SECRET", "")),
               ("secrets.GOOGLE_SERVICES", os.environ.get("GOOGLE_SERVICES_ALT", "")),
               ("secrets.FIREBASE_GOOGLE_SERVICES_JSON", os.environ.get("FIREBASE_GOOGLE_SERVICES_JSON", "")),
               ("secrets.FIREBASE_CONFIG", os.environ.get("FIREBASE_CONFIG", "")),
@@ -143,8 +145,11 @@ jobs:
           ]
 
           dest = "app/google-services.json"
+          required = ["com.aistudio.ganeshgames.v2", "com.aistudio.ganeshadmin.v3"]
           chosen_data = None
           chosen_src = None
+          partial_data = None
+          partial_src = None
           invalid_label = None
           invalid_val = ""
 
@@ -152,12 +157,25 @@ jobs:
               if val and val.strip():
                   parsed, fmt = try_parse_json_or_b64(val)
                   if parsed is not None:
-                      chosen_data = parsed
-                      chosen_src = f"{label} ({fmt})"
-                      break
-                  if invalid_label is None:
+                      c_pkgs = {
+                          c.get("client_info", {}).get("android_client_info", {}).get("package_name", "")
+                          for c in (parsed.get("client") or [])
+                          if isinstance(c, dict)
+                      }
+                      if all(p in c_pkgs for p in required):
+                          chosen_data = parsed
+                          chosen_src = f"{label} ({fmt})"
+                          break
+                      elif partial_data is None:
+                          partial_data = parsed
+                          partial_src = f"{label} ({fmt})"
+                  elif invalid_label is None:
                       invalid_label = label
                       invalid_val = val
+
+          if chosen_data is None and partial_data is not None:
+              chosen_data = partial_data
+              chosen_src = partial_src
 
           if chosen_data is None and os.path.exists(dest):
               with open(dest, "r", encoding="utf-8-sig") as f:

@@ -54,25 +54,60 @@ jobs:
           import json
           import os
 
+          def clean_mobile_paste(raw: str) -> str:
+              s = (raw or "").replace("\ufeff", "").replace("\u200b", "").replace("\u00a0", " ").strip()
+              # Strip markdown code fences like ```json ... ```
+              if s.startswith("```"):
+                  lines = s.splitlines()
+                  if lines and lines[0].strip().startswith("```"):
+                      lines = lines[1:]
+                  if lines and lines[-1].strip().startswith("```"):
+                      lines = lines[:-1]
+                  s = "\n".join(lines).strip()
+              # Normalize curly quotes from mobile keyboards/browsers
+              s = (
+                  s.replace("“", '"')
+                   .replace("”", '"')
+                   .replace("„", '"')
+                   .replace("‘", "'")
+                   .replace("’", "'")
+              )
+              return s
+
           def try_parse_json_or_b64(text: str):
-              s = (text or "").lstrip("\ufeff").strip()
+              s = clean_mobile_paste(text)
               if not s:
                   return None, "empty"
-              try:
-                  obj = json.loads(s)
-                  if isinstance(obj, str):
-                      obj = json.loads(obj)
-                  if isinstance(obj, dict):
-                      return obj, "raw-json"
-              except Exception:
-                  pass
+              # Try direct JSON or slice from first '{' to last '}'
+              json_candidates = [s]
+              first_brace = s.find("{")
+              last_brace = s.rfind("}")
+              if first_brace != -1 and last_brace > first_brace:
+                  json_candidates.append(s[first_brace:last_brace + 1])
+              for cand in json_candidates:
+                  try:
+                      obj = json.loads(cand)
+                      if isinstance(obj, str):
+                          obj = json.loads(clean_mobile_paste(obj))
+                      if isinstance(obj, dict):
+                          return obj, "raw-json"
+                  except Exception:
+                      pass
+                  if '\\"' in cand:
+                      try:
+                          unescaped = cand.replace('\\"', '"').replace('\\\\', '\\')
+                          obj = json.loads(unescaped)
+                          if isinstance(obj, dict):
+                              return obj, "escaped-json"
+                      except Exception:
+                          pass
               try:
                   compact = "".join(s.split())
                   compact += "=" * (-len(compact) % 4)
                   decoded = base64.b64decode(compact, validate=False).decode("utf-8-sig").strip()
-                  obj = json.loads(decoded)
+                  obj = json.loads(clean_mobile_paste(decoded))
                   if isinstance(obj, str):
-                      obj = json.loads(obj)
+                      obj = json.loads(clean_mobile_paste(obj))
                   if isinstance(obj, dict):
                       return obj, "base64"
               except Exception:
@@ -127,21 +162,22 @@ jobs:
 
           if chosen_data is None:
               if invalid_label:
-                  status = f"Invalid format in {invalid_label} (expected raw JSON or Base64)"
-                  write_summary(f"::warning::Secret {invalid_label} could not be parsed as JSON or Base64; building without Firebase config.")
+                  status = f"Invalid format in {invalid_label} (expected valid google-services.json JSON or Base64)"
+                  write_summary(
+                      f"::error::Secret {invalid_label} could not be parsed as valid JSON or Base64.\n"
+                      f"### ❌ Invalid `{invalid_label}` Secret Format\n"
+                      "Aapke GitHub Secret me `google-services.json` ka text valid JSON format me nahi hai (aadha copy hua ya galat text paste hua).\n"
+                      "- AI Studio File Explorer me `app/google-services.json` open karke **1 se 195 line tak poora text** copy karein aur `GOOGLE_SERVICES_JSON` Repository secret me dubara save karein."
+                  )
               else:
                   status = "Missing (add GOOGLE_SERVICES_JSON in Settings -> Secrets and variables -> Actions -> Repository secrets)"
                   write_summary(
-                      "::warning::No GOOGLE_SERVICES_JSON found in Repository Secrets or Variables. Building APKs without Firebase config (use AI Studio Export APK for Firebase Cloud Sync, or add GOOGLE_SERVICES_JSON under Actions -> Repository secrets)."
-                  )
-                  write_summary(
-                      "### ⚠️ Firebase Config Not Found in GitHub Workflow\n"
+                      "::error::No GOOGLE_SERVICES_JSON found in Repository Secrets or Variables.\n"
+                      "### ❌ Missing `GOOGLE_SERVICES_JSON` Repository Secret\n"
                       "Checked `secrets.GOOGLE_SERVICES_JSON`, `secrets.GOOGLE_SERVICES_JSON_BASE64`, and `vars.GOOGLE_SERVICES_JSON`, all were empty.\n"
-                      "- Ensure it is added under **Settings → Secrets and variables → Actions → Repository secrets** (not Environment secrets or Dependabot secrets) with exact name `GOOGLE_SERVICES_JSON`.\n"
-                      "- Building APKs without Firebase config so you can still install & test."
+                      "- Add `GOOGLE_SERVICES_JSON` under **Settings → Secrets and variables → Actions → Repository secrets** (not Environment secrets)."
                   )
-              set_env("FIREBASE_CONFIGURED", "false")
-              set_env("FIREBASE_STATUS_NOTE", status)
+              raise SystemExit(1)
           else:
               clients = chosen_data.get("client") or []
               pkgs = sorted({
@@ -155,10 +191,16 @@ jobs:
                   json.dump(chosen_data, f, indent=2)
                   f.write("\n")
               if missing:
-                  status = f"Partial ({chosen_src}) - missing packages {missing}, found {pkgs}"
-                  write_summary(f"::warning::google-services.json loaded from {chosen_src}, but missing {missing}; found {pkgs}")
-                  set_env("FIREBASE_CONFIGURED", "partial")
-                  set_env("FIREBASE_STATUS_NOTE", status)
+                  status = f"Incomplete ({chosen_src}) - missing packages {missing}, found {pkgs}"
+                  write_summary(
+                      f"::error::google-services.json loaded from {chosen_src}, but missing {missing}; found {pkgs}\n"
+                      f"### ❌ Wrong / Incomplete `google-services.json` in `{chosen_src}`\n"
+                      f"- Required packages: `{required}`\n"
+                      f"- Found in secret: `{pkgs}`\n"
+                      f"- Missing: `{missing}`\n"
+                      "Kripya AI Studio ke `app/google-services.json` ka poora JSON paste karein jisme Player aur Admin dono packages shamil hain."
+                  )
+                  raise SystemExit(1)
               else:
                   status = f"Bundled cleanly from {chosen_src}"
                   print(f"Configured {dest} from {chosen_src}; verified packages: {pkgs}")
@@ -276,6 +318,6 @@ jobs:
             - `51CLUB-Admin-v3.6-release.apk` (Separate Admin Panel App - Direct phone install)
             - `51CLUB-v3.6-release.aab` (App Bundle for Play Console / Indus Appstore)
             - **Firebase Cloud Sync Status:** `${{ env.FIREBASE_STATUS_NOTE }}`
-            Note: For updating an existing live store listing with your original key, set `UPLOAD_KEYSTORE_BASE64`, `STORE_PASSWORD`, and `KEY_PASSWORD` in GitHub Repository Secrets.
+            - **Install Tip:** Agar phone me pehle se koi purana 51CLUB ya 51CLUB Admin APK install hai to pehle use **Uninstall** karke hi naya APK install karein (taaki purana version/signature conflict na ho), jab tak `UPLOAD_KEYSTORE_BASE64`, `STORE_PASSWORD`, aur `KEY_PASSWORD` Repository Secrets me set na hon.
           files: release-out/*
           make_latest: true

@@ -39,7 +39,6 @@ jobs:
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
           GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
-          GOOGLE_SERVICES_LOWER: ${{ secrets.google_services_json }}
           GOOGLE_SERVICES_ALT: ${{ secrets.GOOGLE_SERVICES }}
           FIREBASE_GOOGLE_SERVICES_JSON: ${{ secrets.FIREBASE_GOOGLE_SERVICES_JSON }}
           FIREBASE_CONFIG: ${{ secrets.FIREBASE_CONFIG }}
@@ -53,6 +52,7 @@ jobs:
           import base64
           import json
           import os
+          import re
 
           def clean_mobile_paste(raw: str) -> str:
               s = (raw or "").replace("\ufeff", "").replace("\u200b", "").replace("\u00a0", " ").strip()
@@ -64,6 +64,10 @@ jobs:
                   if lines and lines[-1].strip().startswith("```"):
                       lines = lines[:-1]
                   s = "\n".join(lines).strip()
+              # Strip accidental copied line numbers like "1: {" at start of lines
+              lines = s.splitlines()
+              if len(lines) > 3 and sum(1 for ln in lines[:10] if re.match(r"^\s*\d+\s*:\s*", ln)) >= 3:
+                  s = "\n".join(re.sub(r"^\s*\d+\s*:\s?", "", ln) for ln in lines).strip()
               # Normalize curly quotes from mobile keyboards/browsers
               s = (
                   s.replace("“", '"')
@@ -131,7 +135,6 @@ jobs:
           candidates = [
               ("secrets.GOOGLE_SERVICES_JSON", os.environ.get("GOOGLE_SERVICES_JSON", "")),
               ("secrets.GOOGLE_SERVICES_JSON_BASE64", os.environ.get("GOOGLE_SERVICES_JSON_BASE64", "")),
-              ("secrets.google_services_json", os.environ.get("GOOGLE_SERVICES_LOWER", "")),
               ("secrets.GOOGLE_SERVICES", os.environ.get("GOOGLE_SERVICES_ALT", "")),
               ("secrets.FIREBASE_GOOGLE_SERVICES_JSON", os.environ.get("FIREBASE_GOOGLE_SERVICES_JSON", "")),
               ("secrets.FIREBASE_CONFIG", os.environ.get("FIREBASE_CONFIG", "")),
@@ -143,6 +146,7 @@ jobs:
           chosen_data = None
           chosen_src = None
           invalid_label = None
+          invalid_val = ""
 
           for label, val in candidates:
               if val and val.strip():
@@ -151,7 +155,9 @@ jobs:
                       chosen_data = parsed
                       chosen_src = f"{label} ({fmt})"
                       break
-                  invalid_label = label
+                  if invalid_label is None:
+                      invalid_label = label
+                      invalid_val = val
 
           if chosen_data is None and os.path.exists(dest):
               with open(dest, "r", encoding="utf-8-sig") as f:
@@ -162,12 +168,20 @@ jobs:
 
           if chosen_data is None:
               if invalid_label:
-                  status = f"Invalid format in {invalid_label} (expected valid google-services.json JSON or Base64)"
+                  cleaned = clean_mobile_paste(invalid_val)
+                  diag = (
+                      f"chars={len(cleaned)}, lines={len(cleaned.splitlines())}, "
+                      f"starts_with_brace={cleaned.startswith('{')}, ends_with_brace={cleaned.endswith('}')}, "
+                      f"has_project_info={'project_info' in cleaned}, has_client={'client' in cleaned}, "
+                      f"looks_like_xml={'<resources' in cleaned or '<?xml' in cleaned}"
+                  )
+                  status = f"Invalid format in {invalid_label} ({diag})"
                   write_summary(
-                      f"::error::Secret {invalid_label} could not be parsed as valid JSON or Base64.\n"
+                      f"::error::Secret {invalid_label} could not be parsed as valid JSON or Base64 ({diag}).\n"
                       f"### ❌ Invalid `{invalid_label}` Secret Format\n"
-                      "Aapke GitHub Secret me `google-services.json` ka text valid JSON format me nahi hai (aadha copy hua ya galat text paste hua).\n"
-                      "- AI Studio File Explorer me `app/google-services.json` open karke **1 se 195 line tak poora text** copy karein aur `GOOGLE_SERVICES_JSON` Repository secret me dubara save karein."
+                      f"- Shape check: `{diag}`\n"
+                      "- Aapke GitHub Secret me `google-services.json` ka poora valid JSON nahi hai (ya aadha copy hua, ya XML/galat text paste hua).\n"
+                      "- AI Studio File Explorer me `app/google-services.json` open karke **Select All → Copy** se poora `{ ... }` (1 se 195 line tak) copy karein aur `GOOGLE_SERVICES_JSON` Repository secret me dubara save karein."
                   )
               else:
                   status = "Missing (add GOOGLE_SERVICES_JSON in Settings -> Secrets and variables -> Actions -> Repository secrets)"

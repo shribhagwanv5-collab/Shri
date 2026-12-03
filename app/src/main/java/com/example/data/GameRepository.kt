@@ -2273,13 +2273,15 @@ class GameRepository private constructor(private val context: Context) {
                     }
                 }
 
-                // In Player App, upload every real registered local user missing from Firestore (even if balance is ₹0)
-                if (!isAdminMonitorOnly && !snapshot.metadata.isFromCache) {
+                // Preserve registered non-dummy local users missing from Firestore snapshot
+                if (!snapshot.metadata.isFromCache) {
                     _allUsers.value.forEach { localU ->
                         if (localU.mobileNumber.isNotBlank() && !mergedMap.containsKey(localU.mobileNumber)) {
-                            mergedMap[localU.mobileNumber] = localU
                             if (localU.mobileNumber !in dummyMobiles || localU.wallet.totalBalance > 0.0) {
-                                syncUserToCloud(localU)
+                                mergedMap[localU.mobileNumber] = localU
+                                if (!isAdminMonitorOnly) {
+                                    syncUserToCloud(localU)
+                                }
                             }
                         }
                     }
@@ -2878,7 +2880,14 @@ class GameRepository private constructor(private val context: Context) {
 
     fun loadUserFromPrefs(mobile: String): User? {
         val id = prefs.getString("u_${mobile}_id", null) ?: return null
-        val name = sanitizeUserName(prefs.getString("u_${mobile}_name", "51CLUB VIP Member"))
+        val storedName = prefs.getString("u_${mobile}_name", "51CLUB VIP Member")
+        val storedBankHolder = prefs.getString("u_${mobile}_bank_holder", "") ?: ""
+        val storedKycName = prefs.getString("u_${mobile}_kyc_full_name", "") ?: ""
+        val bestLocalName = listOfNotNull(storedName, storedKycName, storedBankHolder)
+            .map { it.trim() }
+            .firstOrNull { !isGenericPlaceholderUserName(it) }
+            ?: storedName
+        val name = sanitizeUserName(bestLocalName)
         val pin = prefs.getString("u_${mobile}_pin", "1234") ?: "1234"
         val dep = sanitizeMoney(prefs.getString("u_${mobile}_dep_str", null)?.toDoubleOrNull() ?: prefs.getFloat("u_${mobile}_dep", 0.0f).toDouble())
         val win = sanitizeMoney(prefs.getString("u_${mobile}_win_str", null)?.toDoubleOrNull() ?: prefs.getFloat("u_${mobile}_win", 0.0f).toDouble())
@@ -3120,15 +3129,68 @@ class GameRepository private constructor(private val context: Context) {
         return Result.success(newUser)
     }
 
+    fun findKnownAccountByMobile(mobile: String): User? {
+        val cleanMobile = mobile.filter { it.isDigit() }.takeLast(10)
+        if (cleanMobile.length != 10) return null
+        return loadUserFromPrefs(cleanMobile)
+            ?: _allUsers.value.find {
+                it.mobileNumber.filter { ch -> ch.isDigit() }.takeLast(10) == cleanMobile
+            }
+    }
+
+    fun lookupAccountForLogin(mobile: String, onResult: (User?) -> Unit) {
+        val cleanMobile = mobile.filter { it.isDigit() }.takeLast(10)
+        if (cleanMobile.length != 10) {
+            onResult(null)
+            return
+        }
+        val local = findKnownAccountByMobile(cleanMobile)
+        val fs = firestore
+        if (fs == null) {
+            onResult(local)
+            return
+        }
+        if (local != null && !isGenericPlaceholderUserName(local.name)) {
+            onResult(local)
+        }
+        fs.collection("users").document(cleanMobile).get()
+            .addOnSuccessListener { doc ->
+                val parsed = if (doc.exists()) parseFirestoreUserDoc(doc) else null
+                if (parsed != null) {
+                    val resolved = if (local != null && isGenericPlaceholderUserName(parsed.name) && !isGenericPlaceholderUserName(local.name)) {
+                        parsed.copy(name = local.name)
+                    } else parsed
+                    updateUserInList(resolved)
+                    saveUserLocal(resolved)
+                    onResult(resolved)
+                } else {
+                    fs.collection("users").whereEqualTo("mobileNumber", cleanMobile).limit(1).get()
+                        .addOnSuccessListener { qs ->
+                            val matched = qs.documents.firstOrNull()?.let { parseFirestoreUserDoc(it) }
+                            if (matched != null) {
+                                updateUserInList(matched)
+                                saveUserLocal(matched)
+                            }
+                            onResult(matched ?: local)
+                        }
+                        .addOnFailureListener { onResult(local) }
+                }
+            }
+            .addOnFailureListener {
+                onResult(local)
+            }
+    }
+
     fun loginWithCredentials(mobile: String, pinOrOtp: String): Result<User> {
-        val cleanMobile = mobile.trim()
+        val normalizedDigits = mobile.filter { it.isDigit() }.takeLast(10)
+        val cleanMobile = if (normalizedDigits.length == 10) normalizedDigits else mobile.trim()
         if (cleanMobile.length != 10) {
             return Result.failure(Exception("Please enter a valid 10-digit mobile number"))
         }
 
-        // Always load freshest saved user from storage so real MRP balance is preserved across logout/login
+        // Always load freshest saved user from storage so real MRP balance and name are preserved across logout/login
         val saved = loadUserFromPrefs(cleanMobile)
-        val existing = saved ?: _allUsers.value.find { it.mobileNumber == cleanMobile }
+        val existing = saved ?: findKnownAccountByMobile(cleanMobile)
         if (saved != null) {
             updateUserInList(saved)
         }
@@ -3316,18 +3378,25 @@ class GameRepository private constructor(private val context: Context) {
     }
 
     fun loginWithMobile(mobile: String, name: String = "Player"): Result<User> {
-        val cleanMobile = mobile.trim()
+        val digits = mobile.filter { it.isDigit() }.takeLast(10)
+        val cleanMobile = if (digits.length == 10) digits else mobile.trim()
         if (cleanMobile.length < 10) {
             return Result.failure(Exception("Please enter a valid 10-digit mobile number"))
         }
 
-        val existing = _allUsers.value.find { it.mobileNumber == cleanMobile } ?: loadUserFromPrefs(cleanMobile)
+        val existing = findKnownAccountByMobile(cleanMobile)
         val isBrandNewLocal = existing == null
         val user = if (existing != null) {
             if (existing.isFrozen) {
                 return Result.failure(Exception("Account is suspended: ${existing.freezeReason}"))
             }
-            existing
+            if (!isGenericPlaceholderUserName(name) && isGenericPlaceholderUserName(existing.name)) {
+                existing.copy(name = sanitizeUserName(name)).also {
+                    updateUserInList(it)
+                }
+            } else {
+                existing
+            }
         } else {
             val newUser = User(
                 id = "SG-${Random.nextInt(1000, 9999)}",
@@ -3348,36 +3417,35 @@ class GameRepository private constructor(private val context: Context) {
         saveUserLocal(user)
 
         if (isBrandNewLocal && firestore != null) {
-            // Check Firestore first so a returning player on a fresh install doesn't overwrite their real cloud balance with ₹0
-            firestore!!.collection("users").document(cleanMobile).get(Source.SERVER)
-                .addOnSuccessListener { doc ->
-                    if (doc.exists()) {
-                        val cloudUser = parseFirestoreUserDoc(doc)
-                        if (cloudUser != null) {
-                            _currentUser.value = cloudUser
-                            updateUserInList(cloudUser)
-                            saveUserLocal(cloudUser)
-                            _allUsers.value = sortUsersForDisplay(_allUsers.value)
-                        }
-                    } else {
-                        syncUserToCloud(user)
-                    }
-                }
-                .addOnFailureListener {
-                    // Fallback check default source; do not blindly clobber with ₹0 if offline
-                    firestore!!.collection("users").document(cleanMobile).get()
-                        .addOnSuccessListener { doc ->
-                            if (doc.exists()) {
-                                val cloudUser = parseFirestoreUserDoc(doc)
-                                if (cloudUser != null) {
-                                    _currentUser.value = cloudUser
-                                    updateUserInList(cloudUser)
-                                    saveUserLocal(cloudUser)
-                                }
+            // Check Firestore first (by docId or mobileNumber field) so returning old users restore name, ID & balance
+            fun applyOrUpload(doc: DocumentSnapshot?) {
+                val cloudUser = if (doc != null && doc.exists()) parseFirestoreUserDoc(doc) else null
+                if (cloudUser != null) {
+                    _currentUser.value = cloudUser
+                    updateUserInList(cloudUser)
+                    saveUserLocal(cloudUser)
+                    _allUsers.value = sortUsersForDisplay(_allUsers.value)
+                } else {
+                    firestore!!.collection("users").whereEqualTo("mobileNumber", cleanMobile).limit(1).get()
+                        .addOnSuccessListener { qs ->
+                            val matched = qs.documents.firstOrNull()?.let { parseFirestoreUserDoc(it) }
+                            if (matched != null) {
+                                _currentUser.value = matched
+                                updateUserInList(matched)
+                                saveUserLocal(matched)
+                                _allUsers.value = sortUsersForDisplay(_allUsers.value)
                             } else {
                                 syncUserToCloud(user)
                             }
                         }
+                        .addOnFailureListener { syncUserToCloud(user) }
+                }
+            }
+            firestore!!.collection("users").document(cleanMobile).get(Source.SERVER)
+                .addOnSuccessListener { doc -> applyOrUpload(doc) }
+                .addOnFailureListener {
+                    firestore!!.collection("users").document(cleanMobile).get()
+                        .addOnSuccessListener { doc -> applyOrUpload(doc) }
                 }
         } else {
             syncUserToCloud(user)
@@ -3423,19 +3491,26 @@ class GameRepository private constructor(private val context: Context) {
 
     internal fun parseFirestoreUserDoc(doc: DocumentSnapshot): User? {
         return try {
-            val mobile = readFirestoreString(doc, "mobileNumber")?.trim()?.takeIf { it.isNotBlank() && !it.equals("null", true) }
+            val rawMobile = readFirestoreString(doc, "mobileNumber")?.trim()?.takeIf { it.isNotBlank() && !it.equals("null", true) }
+                ?: readFirestoreString(doc, "mobile")?.trim()?.takeIf { it.isNotBlank() && !it.equals("null", true) }
+                ?: readFirestoreString(doc, "phone")?.trim()?.takeIf { it.isNotBlank() && !it.equals("null", true) }
+                ?: readFirestoreString(doc, "phoneNumber")?.trim()?.takeIf { it.isNotBlank() && !it.equals("null", true) }
+                ?: readFirestoreString(doc, "userMobile")?.trim()?.takeIf { it.isNotBlank() && !it.equals("null", true) }
+                ?: readFirestoreString(doc, "mobile_number")?.trim()?.takeIf { it.isNotBlank() && !it.equals("null", true) }
                 ?: doc.id.trim()
-            if (mobile.isBlank()) return null
+            if (rawMobile.isBlank()) return null
 
-            val normalized10 = mobile.filter { it.isDigit() }.takeLast(10)
+            val normalized10 = rawMobile.filter { it.isDigit() }.takeLast(10)
+            val mobile = if (normalized10.length == 10) normalized10 else rawMobile
             val local = loadUserFromPrefs(mobile)
-                ?: (if (normalized10.length == 10) loadUserFromPrefs(normalized10) else null)
-                ?: _allUsers.value.find { it.mobileNumber == mobile || (normalized10.length == 10 && it.mobileNumber == normalized10) }
+                ?: (if (rawMobile != mobile) loadUserFromPrefs(rawMobile) else null)
+                ?: _allUsers.value.find { it.mobileNumber == mobile || it.mobileNumber.filter { ch -> ch.isDigit() }.takeLast(10) == mobile }
             val id = readFirestoreString(doc, "id")?.trim()?.takeIf { it.isNotBlank() && !it.equals("null", true) }
+                ?: readFirestoreString(doc, "userId")?.trim()?.takeIf { it.isNotBlank() && !it.equals("null", true) }
                 ?: (local?.id ?: "51C-${mobile.takeLast(4)}")
             val txnFallbackName = _transactions.value
                 .firstOrNull {
-                    (it.userMobile == mobile || (normalized10.length == 10 && it.userMobile.filter { ch -> ch.isDigit() }.takeLast(10) == normalized10)) &&
+                    (it.userMobile == mobile || it.userMobile.filter { ch -> ch.isDigit() }.takeLast(10) == mobile) &&
                         !isGenericPlaceholderUserName(it.userName)
                 }?.userName
             val candidateNames = listOfNotNull(
@@ -3447,6 +3522,9 @@ class GameRepository private constructor(private val context: Context) {
                 readFirestoreString(doc, "full_name"),
                 readFirestoreString(doc, "user_name"),
                 readFirestoreString(doc, "displayName"),
+                readFirestoreString(doc, "accountName"),
+                readFirestoreString(doc, "account_name"),
+                readFirestoreString(doc, "customerName"),
                 readFirestoreString(doc, "kycFullName"),
                 readFirestoreString(doc, "bankHolderName"),
                 readFirestoreString(doc, "holderName"),
@@ -3460,9 +3538,15 @@ class GameRepository private constructor(private val context: Context) {
             val pin = readFirestoreString(doc, "securityPin")?.takeIf { it.isNotBlank() }
                 ?: (local?.securityPin ?: "1234")
 
+            val nestedWallet = doc.get("wallet") as? Map<*, *>
             val rawDep = readFirestoreDouble(doc, "depositBalance")
+                ?: (nestedWallet?.get("depositBalance") as? Number)?.toDouble()
+                ?: readFirestoreDouble(doc, "walletBalance")
+                ?: readFirestoreDouble(doc, "balance")
             val rawWin = readFirestoreDouble(doc, "winningsBalance")
+                ?: (nestedWallet?.get("winningsBalance") as? Number)?.toDouble()
             val rawBon = readFirestoreDouble(doc, "bonusBalance")
+                ?: (nestedWallet?.get("bonusBalance") as? Number)?.toDouble()
             val rawRefEarn = readFirestoreDouble(doc, "referralEarnings")
 
             val dep = sanitizeMoney(rawDep ?: local?.wallet?.depositBalance)
@@ -3647,6 +3731,18 @@ class GameRepository private constructor(private val context: Context) {
                 merged[cur.mobileNumber] = cur
                 syncUserToCloud(cur)
             }
+            // Preserve registered non-dummy local users missing from Firestore snapshot
+            val dummyMobiles = setOf("9876543210", "9823001122", "9711883344")
+            _allUsers.value.forEach { localU ->
+                if (localU.mobileNumber.isNotBlank() && !merged.containsKey(localU.mobileNumber)) {
+                    if (localU.mobileNumber !in dummyMobiles || localU.wallet.totalBalance > 0.0) {
+                        merged[localU.mobileNumber] = localU
+                        if (!isAdminMonitorOnly) {
+                            syncUserToCloud(localU)
+                        }
+                    }
+                }
+            }
             if (merged.isNotEmpty()) {
                 val sorted = sortUsersForDisplay(merged.values.toList())
                 _allUsers.value = sorted
@@ -3806,9 +3902,17 @@ class GameRepository private constructor(private val context: Context) {
                     return@addSnapshotListener
                 }
 
+                val safeResolvedName = if (
+                    isGenericPlaceholderUserName(cloudUser.name) &&
+                    !isGenericPlaceholderUserName(cur.name)
+                ) {
+                    cur.name
+                } else {
+                    cloudUser.name
+                }
                 val merged = cur.copy(
                     id = cloudUser.id,
-                    name = cloudUser.name,
+                    name = safeResolvedName,
                     wallet = cloudUser.wallet,
                     vipTier = cloudUser.vipTier,
                     kycStatus = cloudUser.kycStatus,
@@ -3829,6 +3933,9 @@ class GameRepository private constructor(private val context: Context) {
                 _currentUser.value = merged
                 updateUserInList(merged)
                 saveUserLocal(merged)
+                if (!snapshot.metadata.isFromCache && safeResolvedName != cloudUser.name) {
+                    syncUserToCloud(merged)
+                }
                 val editor = prefs.edit()
                 if (cloudUpdatedAt > localUpdatedAt) {
                     editor.putLong("u_${mobile}_updated_at", cloudUpdatedAt)
@@ -3856,7 +3963,6 @@ class GameRepository private constructor(private val context: Context) {
 
         val map = hashMapOf<String, Any>(
             "id" to user.id,
-            "name" to user.name,
             "mobileNumber" to user.mobileNumber,
             "securityPin" to user.securityPin,
             "depositBalance" to safeDep,
@@ -3897,6 +4003,10 @@ class GameRepository private constructor(private val context: Context) {
             "kycRemarks" to user.kycRemarks,
             "lastUpdatedAt" to now
         )
+        // Never overwrite an old real user name in Firestore with a generic placeholder name
+        if (!isGenericPlaceholderUserName(user.name)) {
+            map["name"] = user.name.trim()
+        }
         if (isAdminAction) {
             map["adminAdjustedAt"] = now
         }
@@ -8341,6 +8451,21 @@ class GameRepository private constructor(private val context: Context) {
             onResult(false, "Saved locally, cloud sync error: ${e.localizedMessage}")
         }
         logAudit("OTP_BACKEND_PROXY_UPDATE", "Admin", "Proxy=${cleanUrl.ifBlank { "Cleared" }}")
+    }
+
+    fun updateUserName(newName: String): Result<User> {
+        val user = _currentUser.value ?: return Result.failure(Exception("Please login first"))
+        val cleanName = newName.trim()
+        if (cleanName.length < 2) {
+            return Result.failure(Exception("Kripya kam se kam 2 akshar ka sahi naam dalein"))
+        }
+        val updated = user.copy(name = sanitizeUserName(cleanName))
+        _currentUser.value = updated
+        updateUserInList(updated)
+        saveUserLocal(updated)
+        syncUserToCloud(updated)
+        logAudit("USER_NAME_UPDATE", user.mobileNumber, "Updated account display name to ${updated.name}")
+        return Result.success(updated)
     }
 
     fun updateUserEmailPreferences(email: String, alertsEnabled: Boolean): Result<User> {

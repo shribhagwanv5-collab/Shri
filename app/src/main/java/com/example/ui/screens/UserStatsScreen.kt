@@ -308,12 +308,33 @@ fun UserStatsScreen(
                     Spacer(modifier = Modifier.width(16.dp))
 
                     Column(modifier = Modifier.weight(1f)) {
+                        var showEditNameDialog by remember { mutableStateOf(false) }
+                        var editNameInput by remember(user?.name) { mutableStateOf(user?.name ?: "") }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 text = user?.name ?: "Player",
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Black, color = TextPrimary)
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Black, color = TextPrimary),
+                                modifier = Modifier.weight(1f, fill = false)
                             )
-                            Spacer(modifier = Modifier.width(8.dp))
+                            if (repository != null && user != null) {
+                                IconButton(
+                                    onClick = {
+                                        editNameInput = user.name
+                                        showEditNameDialog = true
+                                    },
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .testTag("account_edit_name_btn")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Edit,
+                                        contentDescription = "Edit Account Name",
+                                        tint = GoldPrimary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.width(4.dp))
                             Surface(
                                 color = GoldPrimary.copy(alpha = 0.2f),
                                 shape = RoundedCornerShape(4.dp)
@@ -326,6 +347,60 @@ fun UserStatsScreen(
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                 )
                             }
+                        }
+                        if (showEditNameDialog && repository != null) {
+                            AlertDialog(
+                                onDismissRequest = { showEditNameDialog = false },
+                                title = {
+                                    Text("Account Name Update Karein", color = GoldPrimary, fontWeight = FontWeight.Black, fontSize = 16.sp)
+                                },
+                                text = {
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Text(
+                                            text = "Apna sahi naam likhein taaki Account, Header aur Admin Panel me wahi show ho.",
+                                            color = TextSecondary,
+                                            fontSize = 12.sp
+                                        )
+                                        OutlinedTextField(
+                                            value = editNameInput,
+                                            onValueChange = { editNameInput = it },
+                                            label = { Text("Your Full Name") },
+                                            singleLine = true,
+                                            colors = OutlinedTextFieldDefaults.colors(
+                                                focusedBorderColor = GoldPrimary,
+                                                focusedLabelColor = GoldPrimary
+                                            ),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("account_edit_name_input")
+                                        )
+                                    }
+                                },
+                                confirmButton = {
+                                    Button(
+                                        onClick = {
+                                            repository.updateUserName(editNameInput)
+                                                .onSuccess { updated ->
+                                                    showEditNameDialog = false
+                                                    Toast.makeText(context, "✅ Account Name Saved: ${updated.name}", Toast.LENGTH_SHORT).show()
+                                                }
+                                                .onFailure { err ->
+                                                    Toast.makeText(context, err.message ?: "Invalid name", Toast.LENGTH_SHORT).show()
+                                                }
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary),
+                                        modifier = Modifier.testTag("account_save_name_btn")
+                                    ) {
+                                        Text("SAVE NAME", color = DarkBackground, fontWeight = FontWeight.Black)
+                                    }
+                                },
+                                dismissButton = {
+                                    TextButton(onClick = { showEditNameDialog = false }) {
+                                        Text("Cancel", color = TextSecondary)
+                                    }
+                                },
+                                containerColor = DarkSurface
+                            )
                         }
                         Text(
                             text = "+91 ${user?.mobileNumber ?: ""}",

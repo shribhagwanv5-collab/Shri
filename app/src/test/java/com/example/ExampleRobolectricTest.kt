@@ -1305,4 +1305,35 @@ class ExampleRobolectricTest {
     assertEquals("8416823705@fam", repo.adminConfig.value.merchantUpiId)
     assertEquals("8416823705@fam" to 1, repo.getNextRotatingUpiId(advance = false))
   }
+
+  @Test
+  fun oldUserAccountNameRecoveryAndUpdatePreservesRealName() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val prefs = context.getSharedPreferences("ganesh_games_pref", Context.MODE_PRIVATE)
+    prefs.edit()
+      .putString("u_9112233445_id", "SG-4455")
+      .putString("u_9112233445_name", "51CLUB VIP Member")
+      .putString("u_9112233445_bank_holder", "Ramesh Verma")
+      .putString("u_9112233445_pin", "4321")
+      .commit()
+
+    val instanceField = GameRepository::class.java.getDeclaredField("instance")
+    instanceField.isAccessible = true
+    instanceField.set(null, null)
+
+    val repo = GameRepository.getInstance(context)
+    val recovered = repo.loadUserFromPrefs("9112233445")
+    assertNotNull(recovered)
+    assertEquals("Ramesh Verma", recovered!!.name)
+
+    val loginRes = repo.loginWithCredentials("+91 9112233445", "4321")
+    assertEquals(true, loginRes.isSuccess)
+    assertEquals("SG-4455", loginRes.getOrNull()!!.id)
+    assertEquals("Ramesh Verma", loginRes.getOrNull()!!.name)
+
+    val updateRes = repo.updateUserName("  Ramesh Sharma  ")
+    assertEquals(true, updateRes.isSuccess)
+    assertEquals("Ramesh Sharma", repo.currentUser.value!!.name)
+    assertEquals("Ramesh Sharma", repo.findKnownAccountByMobile("9112233445")!!.name)
+  }
 }

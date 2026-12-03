@@ -117,7 +117,8 @@ fun TopHeaderBar(
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
                                 text = if (user != null) {
-                                    "VIP ${user.id} • LIVE"
+                                    val displayName = user.name.trim().ifBlank { "VIP ${user.id}" }
+                                    "$displayName • ${user.id}"
                                 } else if (isMiningApp) {
                                     "BTC Cloud Mining Vault"
                                 } else {

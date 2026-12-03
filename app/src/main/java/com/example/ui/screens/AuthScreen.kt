@@ -6,6 +6,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -64,11 +66,13 @@ fun AuthScreen(
     val strings = LocalAppStrings.current
     val currentLanguageCode by repository.appLanguage.collectAsState()
     val isMiningOnly by repository.isMiningOnlyMode.collectAsState()
+    val allUsers by repository.allUsers.collectAsState()
     var authMode by remember { mutableStateOf(AuthMode.LOGIN) }
 
     // Login Form State
     var loginMobile by remember { mutableStateOf("9876543210") }
     var loginPassword by remember { mutableStateOf("1234") }
+    var matchedOldAccount by remember { mutableStateOf<User?>(null) }
     var isPasswordVisible by remember { mutableStateOf(false) }
     var useOtpLogin by remember { mutableStateOf(false) }
     var loginOtpChannel by remember { mutableStateOf(AuthOtpChannel.SMS) }
@@ -76,6 +80,17 @@ fun AuthScreen(
     var loginOtpCode by remember { mutableStateOf("") }
     var loginSmsVerificationId by remember { mutableStateOf("") }
     var loginOtpSentInfo by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(loginMobile, allUsers) {
+        if (loginMobile.length == 10) {
+            matchedOldAccount = repository.findKnownAccountByMobile(loginMobile)
+            repository.lookupAccountForLogin(loginMobile) { found ->
+                if (found != null) matchedOldAccount = found
+            }
+        } else {
+            matchedOldAccount = null
+        }
+    }
 
     // Signup Form State
     var signupName by remember { mutableStateOf("") }
@@ -357,6 +372,62 @@ fun AuthScreen(
 
                         Spacer(modifier = Modifier.height(12.dp))
 
+                        val savedAccounts = remember(allUsers) {
+                            allUsers.filter { u ->
+                                u.mobileNumber.isNotBlank() &&
+                                    (u.wallet.totalBalance > 0.0 ||
+                                        u.mobileNumber !in setOf("9823001122", "9711883344"))
+                            }.take(6)
+                        }
+                        if (savedAccounts.isNotEmpty()) {
+                            Text(
+                                text = "PURANE ACCOUNTS (TAP TO FILL):",
+                                color = GoldLight,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 10.sp
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                items(savedAccounts, key = { it.mobileNumber }) { acc ->
+                                    val isSelected = loginMobile == acc.mobileNumber
+                                    Surface(
+                                        color = if (isSelected) GoldPrimary.copy(alpha = 0.22f) else DarkSurfaceVariant,
+                                        shape = RoundedCornerShape(10.dp),
+                                        border = BorderStroke(1.dp, if (isSelected) GoldPrimary else DarkBorder),
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable {
+                                                loginMobile = acc.mobileNumber
+                                                if (acc.securityPin.isNotBlank()) {
+                                                    loginPassword = acc.securityPin
+                                                }
+                                                matchedOldAccount = acc
+                                            }
+                                    ) {
+                                        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                                            Text(
+                                                text = acc.name,
+                                                color = if (isSelected) GoldLight else TextPrimary,
+                                                fontWeight = FontWeight.Black,
+                                                fontSize = 11.sp,
+                                                maxLines = 1
+                                            )
+                                            Text(
+                                                text = "${acc.mobileNumber} • ₹${acc.wallet.totalBalance.toInt()}",
+                                                color = TextSecondary,
+                                                fontSize = 9.sp,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(10.dp))
+                        }
+
                         // Mobile Number Input (always shown)
                         OutlinedTextField(
                             value = loginMobile,
@@ -376,6 +447,33 @@ fun AuthScreen(
                                 .fillMaxWidth()
                                 .testTag("login_mobile_input")
                         )
+
+                        if (matchedOldAccount != null) {
+                            val acc = matchedOldAccount!!
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Surface(
+                                color = NeonGreen.copy(alpha = 0.12f),
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(1.dp, NeonGreen.copy(alpha = 0.45f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("login_old_account_preview")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(Icons.Default.Person, contentDescription = null, tint = NeonGreen, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = "Old Account: ${acc.name} (${acc.id}) • ₹${String.format("%.2f", acc.wallet.totalBalance)}",
+                                        color = NeonGreen,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 11.sp
+                                    )
+                                }
+                            }
+                        }
 
                         Spacer(modifier = Modifier.height(10.dp))
 

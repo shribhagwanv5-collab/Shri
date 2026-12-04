@@ -95,7 +95,10 @@ fun GamesOnOffControlTab(
             GameSwitchItem("k3", "K3 Dice Lottery", GameLogoType.K3_LOTTERY, "LOTTERY", config.isK3Enabled),
             GameSwitchItem("fiveD", "5D Lottery", GameLogoType.FIVE_D_LOTTERY, "LOTTERY", config.is5DEnabled),
             GameSwitchItem("trxWin", "TRX Win Hash Lottery", GameLogoType.TRX_WIN, "LOTTERY", config.isTrxWinEnabled),
-            GameSwitchItem("motoRacing", "Moto Racing Lottery", GameLogoType.MOTO_RACING, "LOTTERY", config.isMotoRacingEnabled)
+            GameSwitchItem("motoRacing", "Moto Racing Lottery", GameLogoType.MOTO_RACING, "LOTTERY", config.isMotoRacingEnabled),
+            GameSwitchItem("limbo91", "Limbo 91 Target Multiplier", GameLogoType.LIMBO_91, "CRASH", config.isLimbo91Enabled),
+            GameSwitchItem("plinko91", "Plinko 91 Pro Pyramid", GameLogoType.PLINKO_91, "ARCADE", config.isPlinko91Enabled),
+            GameSwitchItem("dice91", "Dice 91 Over/Under", GameLogoType.DICE_91, "CASINO", config.isDice91Enabled)
         )
     }
 

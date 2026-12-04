@@ -510,6 +510,19 @@ data class AdminConfig(
     val motoRacingPlayerWins: Boolean = false,
     val motoRacingOutcomeMode: String = "HOUSE_WIN",
 
+    // 91 Club Originals Suite (Limbo 91, Plinko 91 Pro, Dice 91)
+    val isLimbo91Enabled: Boolean = true,
+    val limbo91PlayerWins: Boolean = false,
+    val limbo91OutcomeMode: String = "HOUSE_WIN",
+
+    val isPlinko91Enabled: Boolean = true,
+    val plinko91PlayerWins: Boolean = false,
+    val plinko91OutcomeMode: String = "HOUSE_WIN",
+
+    val isDice91Enabled: Boolean = true,
+    val dice91PlayerWins: Boolean = false,
+    val dice91OutcomeMode: String = "HOUSE_WIN",
+
     // Crypto Cloud Mining & Investment Hub + Account Payout GST (3% on Account Payout Only)
     val isCryptoMiningEnabled: Boolean = true,
     val cryptoMonthlyReturnPct: Double = 16.0,

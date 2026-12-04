@@ -80,7 +80,10 @@ enum class GameLogoType {
     K3_LOTTERY,
     FIVE_D_LOTTERY,
     TRX_WIN,
-    MOTO_RACING
+    MOTO_RACING,
+    LIMBO_91,
+    PLINKO_91,
+    DICE_91
 }
 
 @DrawableRes
@@ -136,6 +139,9 @@ private fun getLogoDrawable(type: GameLogoType): Int {
         GameLogoType.FIVE_D_LOTTERY -> R.drawable.img_wingo_bigsmall_logo
         GameLogoType.TRX_WIN -> R.drawable.img_color_prediction_logo
         GameLogoType.MOTO_RACING -> R.drawable.img_carx_logo
+        GameLogoType.LIMBO_91 -> R.drawable.img_limbo_91_logo_1796400496085
+        GameLogoType.PLINKO_91 -> R.drawable.img_plinko_91_logo_1796400496926
+        GameLogoType.DICE_91 -> R.drawable.img_dice_91_logo_1796400496843
     }
 }
 
@@ -190,6 +196,9 @@ private fun getLogoDescription(type: GameLogoType): String {
         GameLogoType.FIVE_D_LOTTERY -> "5D Number Lottery Logo"
         GameLogoType.TRX_WIN -> "TRX WinGo Hash Lottery Logo"
         GameLogoType.MOTO_RACING -> "Moto Racing Lottery Logo"
+        GameLogoType.LIMBO_91 -> "Limbo 91 Target Multiplier Logo"
+        GameLogoType.PLINKO_91 -> "Plinko 91 Pro Logo"
+        GameLogoType.DICE_91 -> "Dice 91 Precision Logo"
     }
 }
 
@@ -359,6 +368,9 @@ private fun getBorderColor(type: GameLogoType): Color {
         GameLogoType.FIVE_D_LOTTERY -> Color(0xFF00E676)
         GameLogoType.TRX_WIN -> Color(0xFFAB47BC)
         GameLogoType.MOTO_RACING -> Color(0xFFFF5252)
+        GameLogoType.LIMBO_91 -> NeonGreen
+        GameLogoType.PLINKO_91 -> Color(0xFF00E5FF)
+        GameLogoType.DICE_91 -> GoldPrimary
     }
 }
 
@@ -413,6 +425,9 @@ private fun getProviderName(type: GameLogoType): String {
         GameLogoType.FIVE_D_LOTTERY -> "5D LOTRE"
         GameLogoType.TRX_WIN -> "TRON"
         GameLogoType.MOTO_RACING -> "RACING"
+        GameLogoType.LIMBO_91 -> "91 CLUB"
+        GameLogoType.PLINKO_91 -> "91 CLUB"
+        GameLogoType.DICE_91 -> "91 CLUB"
     }
 }
 

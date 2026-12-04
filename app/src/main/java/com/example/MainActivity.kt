@@ -310,6 +310,9 @@ fun MainAppRoot(repository: GameRepository) {
                     AppScreen.FIVE_D_LOTTERY -> !adminConfig.is5DEnabled
                     AppScreen.TRX_WIN -> !adminConfig.isTrxWinEnabled
                     AppScreen.MOTO_RACING -> !adminConfig.isMotoRacingEnabled
+                    AppScreen.LIMBO_91 -> !adminConfig.isLimbo91Enabled
+                    AppScreen.PLINKO_91 -> !adminConfig.isPlinko91Enabled
+                    AppScreen.DICE_91 -> !adminConfig.isDice91Enabled
                     else -> false
                 }
 
@@ -776,6 +779,27 @@ fun MainAppRoot(repository: GameRepository) {
                     }
                     AppScreen.MOTO_RACING -> {
                         MotoRacingScreen(
+                            repository = repository,
+                            onBack = { currentScreen = AppScreen.HOME },
+                            onNavigateToWallet = { currentScreen = AppScreen.WALLET_DEPOSIT }
+                        )
+                    }
+                    AppScreen.LIMBO_91 -> {
+                        Limbo91Screen(
+                            repository = repository,
+                            onBack = { currentScreen = AppScreen.HOME },
+                            onNavigateToWallet = { currentScreen = AppScreen.WALLET_DEPOSIT }
+                        )
+                    }
+                    AppScreen.PLINKO_91 -> {
+                        Plinko91Screen(
+                            repository = repository,
+                            onBack = { currentScreen = AppScreen.HOME },
+                            onNavigateToWallet = { currentScreen = AppScreen.WALLET_DEPOSIT }
+                        )
+                    }
+                    AppScreen.DICE_91 -> {
+                        Dice91Screen(
                             repository = repository,
                             onBack = { currentScreen = AppScreen.HOME },
                             onNavigateToWallet = { currentScreen = AppScreen.WALLET_DEPOSIT }

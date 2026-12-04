@@ -1351,4 +1351,39 @@ class ExampleRobolectricTest {
     assertEquals("Ramesh Sharma", repo.currentUser.value!!.name)
     assertEquals("Ramesh Sharma", repo.findKnownAccountByMobile("9112233445")!!.name)
   }
+
+  @Test
+  fun club91OriginalsGamesSupportTogglesOutcomeControlsAndHistoryMatching() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val repo = GameRepository.getInstance(context)
+
+    repo.toggleNewGame("limbo91", false)
+    repo.toggleNewGame("plinko91", false)
+    repo.toggleNewGame("dice91", false)
+    assertEquals(false, repo.adminConfig.value.isLimbo91Enabled)
+    assertEquals(false, repo.adminConfig.value.isPlinko91Enabled)
+    assertEquals(false, repo.adminConfig.value.isDice91Enabled)
+
+    repo.toggleNewGame("limbo91", true)
+    repo.toggleNewGame("plinko91", true)
+    repo.toggleNewGame("dice91", true)
+    assertEquals(true, repo.adminConfig.value.isLimbo91Enabled)
+    assertEquals(true, repo.adminConfig.value.isPlinko91Enabled)
+    assertEquals(true, repo.adminConfig.value.isDice91Enabled)
+
+    repo.setLimbo91Control("PLAYER_WIN")
+    repo.setPlinko91Control("HOUSE_WIN")
+    repo.setDice91Control("FAIR")
+    val cfg = repo.adminConfig.value
+    assertEquals("PLAYER_WIN", cfg.limbo91OutcomeMode)
+    assertEquals(true, cfg.limbo91PlayerWins)
+    assertEquals("HOUSE_WIN", cfg.plinko91OutcomeMode)
+    assertEquals(false, cfg.plinko91PlayerWins)
+    assertEquals("FAIR", cfg.dice91OutcomeMode)
+
+    assertEquals(true, com.example.ui.components.matchesGameScreen(AppScreen.LIMBO_91, "Limbo 91 Bet"))
+    assertEquals(true, com.example.ui.components.matchesGameScreen(AppScreen.PLINKO_91, "Plinko 91 Pro"))
+    assertEquals(true, com.example.ui.components.matchesGameScreen(AppScreen.DICE_91, "Dice 91 Roll"))
+    assertEquals(false, com.example.ui.components.matchesGameScreen(AppScreen.LIMBO_91, "Plinko 91 Pro"))
+  }
 }

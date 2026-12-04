@@ -819,6 +819,9 @@ class GameRepository private constructor(private val context: Context) {
                 put("is5DEnabled", cfg.is5DEnabled)
                 put("isTrxWinEnabled", cfg.isTrxWinEnabled)
                 put("isMotoRacingEnabled", cfg.isMotoRacingEnabled)
+                put("isLimbo91Enabled", cfg.isLimbo91Enabled)
+                put("isPlinko91Enabled", cfg.isPlinko91Enabled)
+                put("isDice91Enabled", cfg.isDice91Enabled)
 
                 // Core & Featured Game Outcomes
                 put("aviatorPlayerWins", cfg.aviatorPlayerWins)
@@ -1050,6 +1053,9 @@ class GameRepository private constructor(private val context: Context) {
                 is5DEnabled = j.optBoolean("is5DEnabled", cur.is5DEnabled),
                 isTrxWinEnabled = j.optBoolean("isTrxWinEnabled", cur.isTrxWinEnabled),
                 isMotoRacingEnabled = j.optBoolean("isMotoRacingEnabled", cur.isMotoRacingEnabled),
+                isLimbo91Enabled = j.optBoolean("isLimbo91Enabled", cur.isLimbo91Enabled),
+                isPlinko91Enabled = j.optBoolean("isPlinko91Enabled", cur.isPlinko91Enabled),
+                isDice91Enabled = j.optBoolean("isDice91Enabled", cur.isDice91Enabled),
 
                 aviatorPlayerWins = j.optBoolean("aviatorPlayerWins", cur.aviatorPlayerWins),
                 aviatorOutcomeMode = j.optString("aviatorOutcomeMode", cur.aviatorOutcomeMode),
@@ -1158,7 +1164,13 @@ class GameRepository private constructor(private val context: Context) {
                 trxWinPlayerWins = j.optBoolean("trxWinPlayerWins", cur.trxWinPlayerWins),
                 trxWinOutcomeMode = j.optString("trxWinOutcomeMode", cur.trxWinOutcomeMode),
                 motoRacingPlayerWins = j.optBoolean("motoRacingPlayerWins", cur.motoRacingPlayerWins),
-                motoRacingOutcomeMode = j.optString("motoRacingOutcomeMode", cur.motoRacingOutcomeMode)
+                motoRacingOutcomeMode = j.optString("motoRacingOutcomeMode", cur.motoRacingOutcomeMode),
+                limbo91PlayerWins = j.optBoolean("limbo91PlayerWins", cur.limbo91PlayerWins),
+                limbo91OutcomeMode = j.optString("limbo91OutcomeMode", cur.limbo91OutcomeMode),
+                plinko91PlayerWins = j.optBoolean("plinko91PlayerWins", cur.plinko91PlayerWins),
+                plinko91OutcomeMode = j.optString("plinko91OutcomeMode", cur.plinko91OutcomeMode),
+                dice91PlayerWins = j.optBoolean("dice91PlayerWins", cur.dice91PlayerWins),
+                dice91OutcomeMode = j.optString("dice91OutcomeMode", cur.dice91OutcomeMode)
             )
         } catch (e: Exception) {
             Log.e("GameRepo", "restoreAdminConfigGameControlsLocal failed: ${e.message}")
@@ -1711,6 +1723,9 @@ class GameRepository private constructor(private val context: Context) {
                         is5DEnabled = data["is5DEnabled"] as? Boolean ?: _adminConfig.value.is5DEnabled,
                         isTrxWinEnabled = data["isTrxWinEnabled"] as? Boolean ?: _adminConfig.value.isTrxWinEnabled,
                         isMotoRacingEnabled = data["isMotoRacingEnabled"] as? Boolean ?: _adminConfig.value.isMotoRacingEnabled,
+                        isLimbo91Enabled = data["isLimbo91Enabled"] as? Boolean ?: _adminConfig.value.isLimbo91Enabled,
+                        isPlinko91Enabled = data["isPlinko91Enabled"] as? Boolean ?: _adminConfig.value.isPlinko91Enabled,
+                        isDice91Enabled = data["isDice91Enabled"] as? Boolean ?: _adminConfig.value.isDice91Enabled,
                         masterPin = (data["masterPin"] as? String)?.takeIf { it.length == 4 } ?: _adminConfig.value.masterPin,
 
                         minDepositAmount = minDep,
@@ -1908,6 +1923,12 @@ class GameRepository private constructor(private val context: Context) {
                         trxWinOutcomeMode = data["trxWinOutcomeMode"] as? String ?: _adminConfig.value.trxWinOutcomeMode,
                         motoRacingPlayerWins = data["motoRacingPlayerWins"] as? Boolean ?: _adminConfig.value.motoRacingPlayerWins,
                         motoRacingOutcomeMode = data["motoRacingOutcomeMode"] as? String ?: _adminConfig.value.motoRacingOutcomeMode,
+                        limbo91PlayerWins = data["limbo91PlayerWins"] as? Boolean ?: _adminConfig.value.limbo91PlayerWins,
+                        limbo91OutcomeMode = data["limbo91OutcomeMode"] as? String ?: _adminConfig.value.limbo91OutcomeMode,
+                        plinko91PlayerWins = data["plinko91PlayerWins"] as? Boolean ?: _adminConfig.value.plinko91PlayerWins,
+                        plinko91OutcomeMode = data["plinko91OutcomeMode"] as? String ?: _adminConfig.value.plinko91OutcomeMode,
+                        dice91PlayerWins = data["dice91PlayerWins"] as? Boolean ?: _adminConfig.value.dice91PlayerWins,
+                        dice91OutcomeMode = data["dice91OutcomeMode"] as? String ?: _adminConfig.value.dice91OutcomeMode,
 
                         otpBackendProxyUrl = (data["otpBackendProxyUrl"] as? String)?.takeIf { it.isNotBlank() }
                             ?: _adminConfig.value.otpBackendProxyUrl,
@@ -6326,6 +6347,9 @@ class GameRepository private constructor(private val context: Context) {
             "is5DEnabled" to cfg.is5DEnabled,
             "isTrxWinEnabled" to cfg.isTrxWinEnabled,
             "isMotoRacingEnabled" to cfg.isMotoRacingEnabled,
+            "isLimbo91Enabled" to cfg.isLimbo91Enabled,
+            "isPlinko91Enabled" to cfg.isPlinko91Enabled,
+            "isDice91Enabled" to cfg.isDice91Enabled,
 
             "minDepositAmount" to cfg.minDepositAmount,
             "maxDepositAmount" to cfg.maxDepositAmount,
@@ -6482,6 +6506,12 @@ class GameRepository private constructor(private val context: Context) {
             "trxWinOutcomeMode" to cfg.trxWinOutcomeMode,
             "motoRacingPlayerWins" to cfg.motoRacingPlayerWins,
             "motoRacingOutcomeMode" to cfg.motoRacingOutcomeMode,
+            "limbo91PlayerWins" to cfg.limbo91PlayerWins,
+            "limbo91OutcomeMode" to cfg.limbo91OutcomeMode,
+            "plinko91PlayerWins" to cfg.plinko91PlayerWins,
+            "plinko91OutcomeMode" to cfg.plinko91OutcomeMode,
+            "dice91PlayerWins" to cfg.dice91PlayerWins,
+            "dice91OutcomeMode" to cfg.dice91OutcomeMode,
             "isCryptoMiningEnabled" to cfg.isCryptoMiningEnabled,
             "cryptoMonthlyReturnPct" to cfg.cryptoMonthlyReturnPct,
             "withdrawalGstPercent" to cfg.withdrawalGstPercent,
@@ -6718,6 +6748,9 @@ class GameRepository private constructor(private val context: Context) {
             "fiveD", "5d" -> cfg.copy(is5DEnabled = enabled)
             "trxWin", "trx" -> cfg.copy(isTrxWinEnabled = enabled)
             "motoRacing" -> cfg.copy(isMotoRacingEnabled = enabled)
+            "limbo91" -> cfg.copy(isLimbo91Enabled = enabled)
+            "plinko91" -> cfg.copy(isPlinko91Enabled = enabled)
+            "dice91" -> cfg.copy(isDice91Enabled = enabled)
             else -> cfg
         }
         _adminConfig.value = updated
@@ -6768,6 +6801,9 @@ class GameRepository private constructor(private val context: Context) {
             "fiveD", "5d" -> "is5DEnabled"
             "trxWin", "trx" -> "isTrxWinEnabled"
             "motoRacing" -> "isMotoRacingEnabled"
+            "limbo91" -> "isLimbo91Enabled"
+            "plinko91" -> "isPlinko91Enabled"
+            "dice91" -> "isDice91Enabled"
             else -> gameKey
         }
         writeAdminConfigFields(hashMapOf(field to enabled))
@@ -6894,7 +6930,10 @@ class GameRepository private constructor(private val context: Context) {
             isK3Enabled = enabled,
             is5DEnabled = enabled,
             isTrxWinEnabled = enabled,
-            isMotoRacingEnabled = enabled
+            isMotoRacingEnabled = enabled,
+            isLimbo91Enabled = enabled,
+            isPlinko91Enabled = enabled,
+            isDice91Enabled = enabled
         )
         syncAdminConfigToCloud()
         logAudit("ALL_GAMES_MAINTENANCE", "Admin", if (turnAllOff) "ALL GAMES OFF / MAINTENANCE ON" else "ALL GAMES LIVE ON")
@@ -7689,6 +7728,33 @@ class GameRepository private constructor(private val context: Context) {
         logAudit("MOTO_RACING_CTRL", "Admin", "Mode: $mode")
     }
 
+    fun setLimbo91Control(mode: String) {
+        _adminConfig.value = _adminConfig.value.copy(
+            limbo91OutcomeMode = mode,
+            limbo91PlayerWins = (mode == "PLAYER_WIN")
+        )
+        syncAdminConfigToCloud()
+        logAudit("LIMBO91_CTRL", "Admin", "Mode: $mode")
+    }
+
+    fun setPlinko91Control(mode: String) {
+        _adminConfig.value = _adminConfig.value.copy(
+            plinko91OutcomeMode = mode,
+            plinko91PlayerWins = (mode == "PLAYER_WIN")
+        )
+        syncAdminConfigToCloud()
+        logAudit("PLINKO91_CTRL", "Admin", "Mode: $mode")
+    }
+
+    fun setDice91Control(mode: String) {
+        _adminConfig.value = _adminConfig.value.copy(
+            dice91OutcomeMode = mode,
+            dice91PlayerWins = (mode == "PLAYER_WIN")
+        )
+        syncAdminConfigToCloud()
+        logAudit("DICE91_CTRL", "Admin", "Mode: $mode")
+    }
+
     fun setAllNewGamesOutcomeMode(mode: String) {
         val wins = mode == "PLAYER_WIN"
         _adminConfig.value = _adminConfig.value.copy(
@@ -7718,7 +7784,10 @@ class GameRepository private constructor(private val context: Context) {
             k3OutcomeMode = mode, k3PlayerWins = wins,
             fiveDOutcomeMode = mode, fiveDPlayerWins = wins,
             trxWinOutcomeMode = mode, trxWinPlayerWins = wins,
-            motoRacingOutcomeMode = mode, motoRacingPlayerWins = wins
+            motoRacingOutcomeMode = mode, motoRacingPlayerWins = wins,
+            limbo91OutcomeMode = mode, limbo91PlayerWins = wins,
+            plinko91OutcomeMode = mode, plinko91PlayerWins = wins,
+            dice91OutcomeMode = mode, dice91PlayerWins = wins
         )
         syncAdminConfigToCloud()
         logAudit("ALL_NEW_GAMES_CTRL", "Admin", "Bulk applied mode $mode across all 26 extended games")

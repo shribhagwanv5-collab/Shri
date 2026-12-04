@@ -101,6 +101,9 @@ fun matchesGameScreen(screen: AppScreen, rawText: String): Boolean {
         AppScreen.FRUIT_CHOP -> rawText.contains("Fruit Chop", ignoreCase = true)
         AppScreen.BLOCK_PUZZLE -> rawText.contains("Block Puzzle", ignoreCase = true)
         AppScreen.SURFER_SHARK -> rawText.contains("Surfer Shark", ignoreCase = true)
+        AppScreen.LIMBO_91 -> rawText.contains("Limbo 91", ignoreCase = true)
+        AppScreen.PLINKO_91 -> rawText.contains("Plinko 91", ignoreCase = true)
+        AppScreen.DICE_91 -> rawText.contains("Dice 91", ignoreCase = true)
         else -> false
     }
 }

@@ -685,6 +685,54 @@ fun LazyListScope.extendedGamesAdminItems(
             }
         )
     }
+
+    // 27. LIMBO 91 CLASSIC
+    if (matchesExtendedFilter(39, "Limbo 91 91 Club Target Multiplier लिम्बो", searchQuery, categoryFilter)) item {
+        val context = LocalContext.current
+        ExtendedGameControlCard(
+            title = "🚀 39. LIMBO 91 CLASSIC (91 क्लब)",
+            accentColor = NeonGreen,
+            isEnabled = config.isLimbo91Enabled,
+            outcomeMode = config.limbo91OutcomeMode,
+            onToggleEnabled = { repository.toggleNewGame("limbo91", it) },
+            onSelectMode = { mode ->
+                repository.setLimbo91Control(mode)
+                Toast.makeText(context, "🚀 Limbo 91: $mode", Toast.LENGTH_SHORT).show()
+            }
+        )
+    }
+
+    // 28. PLINKO 91 PRO
+    if (matchesExtendedFilter(40, "Plinko 91 Pro 91 Club Pinball Pyramid प्लिंको", searchQuery, categoryFilter)) item {
+        val context = LocalContext.current
+        ExtendedGameControlCard(
+            title = "🔵 40. PLINKO 91 PRO (91 क्लब)",
+            accentColor = Color(0xFF00E5FF),
+            isEnabled = config.isPlinko91Enabled,
+            outcomeMode = config.plinko91OutcomeMode,
+            onToggleEnabled = { repository.toggleNewGame("plinko91", it) },
+            onSelectMode = { mode ->
+                repository.setPlinko91Control(mode)
+                Toast.makeText(context, "🔵 Plinko 91 Pro: $mode", Toast.LENGTH_SHORT).show()
+            }
+        )
+    }
+
+    // 29. DICE 91 PRECISION
+    if (matchesExtendedFilter(41, "Dice 91 Over Under 91 Club डाइस", searchQuery, categoryFilter)) item {
+        val context = LocalContext.current
+        ExtendedGameControlCard(
+            title = "🎲 41. DICE 91 PRECISION (91 क्लब)",
+            accentColor = GoldPrimary,
+            isEnabled = config.isDice91Enabled,
+            outcomeMode = config.dice91OutcomeMode,
+            onToggleEnabled = { repository.toggleNewGame("dice91", it) },
+            onSelectMode = { mode ->
+                repository.setDice91Control(mode)
+                Toast.makeText(context, "🎲 Dice 91: $mode", Toast.LENGTH_SHORT).show()
+            }
+        )
+    }
 }
 
 @Composable

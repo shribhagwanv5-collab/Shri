@@ -172,7 +172,10 @@ fun HomeScreen(
             FeaturedGameItem(AppScreen.K3_LOTTERY, "CASINO", "K3 Dice Lottery", "3-Dice Sum (3–18) • Big/Small • Odd/Even • Any Triple 28x", "28X K3 🎲", Color(0xFFFF5252), Icons.Default.Casino, listOf(Color(0xFFD84315), Color(0xFFFF8F00)), "game_k3_lottery_card", GameLogoType.K3_LOTTERY, "2,120 Players Live", adminConfig.isK3Enabled),
             FeaturedGameItem(AppScreen.FIVE_D_LOTTERY, "CASINO", "5D Number Lottery", "5-Position A–E Digit Draw • Sum Big/Small & Exact Match", "5D LOTRE", Color(0xFF00E676), Icons.Default.FormatListNumbered, listOf(Color(0xFF00695C), Color(0xFF00C853)), "game_5d_lottery_card", GameLogoType.FIVE_D_LOTTERY, "1,740 Players Live", adminConfig.is5DEnabled),
             FeaturedGameItem(AppScreen.TRX_WIN, "CASINO", "TRX WinGo Hash", "Tron Blockchain Hash Verifiable Draw • Red/Green/Violet & 0–9", "TRON ⚡", Color(0xFFE040FB), Icons.Default.CurrencyBitcoin, listOf(Color(0xFF4A148C), Color(0xFF7B1FA2)), "game_trx_win_card", GameLogoType.TRX_WIN, "1,930 Players Live", adminConfig.isTrxWinEnabled),
-            FeaturedGameItem(AppScreen.MOTO_RACING, "SKILL", "Moto Racing Lottery", "30s Superbike Finish Order (#1–#10) • Odd/Even & Podium 8x", "MOTO 🏍️", Color(0xFFFF6E40), Icons.Default.TwoWheeler, listOf(Color(0xFFBF360C), Color(0xFFE64A19)), "game_moto_racing_card", GameLogoType.MOTO_RACING, "1,290 Players Live", adminConfig.isMotoRacingEnabled)
+            FeaturedGameItem(AppScreen.MOTO_RACING, "SKILL", "Moto Racing Lottery", "30s Superbike Finish Order (#1–#10) • Odd/Even & Podium 8x", "MOTO 🏍️", Color(0xFFFF6E40), Icons.Default.TwoWheeler, listOf(Color(0xFFBF360C), Color(0xFFE64A19)), "game_moto_racing_card", GameLogoType.MOTO_RACING, "1,290 Players Live", adminConfig.isMotoRacingEnabled),
+            FeaturedGameItem(AppScreen.LIMBO_91, "CRASH", "Limbo 91 (Target 100x)", "91 Club Original • Set Target Multiplier 1.1x–50x • Instant Roll", "100X 🚀", NeonGreen, Icons.Default.Bolt, listOf(Color(0xFF004D40), Color(0xFF00C853)), "game_limbo_91_card", GameLogoType.LIMBO_91, "2,180 Players Live", adminConfig.isLimbo91Enabled),
+            FeaturedGameItem(AppScreen.PLINKO_91, "ARCADE", "Plinko 91 Pro", "91 Club Original • 8-Row Glowing Peg Pyramid • Up to 29x Risk", "29X 🔵", Color(0xFF00E5FF), Icons.Default.Casino, listOf(Color(0xFF0D47A1), Color(0xFF00B0FF)), "game_plinko_91_card", GameLogoType.PLINKO_91, "1,940 Players Live", adminConfig.isPlinko91Enabled),
+            FeaturedGameItem(AppScreen.DICE_91, "CASINO", "Dice 91 Precision", "91 Club Original • Roll Over / Under Slider • Custom Win Odds", "19.7X 🎲", GoldPrimary, Icons.Default.Casino, listOf(Color(0xFF4A148C), Color(0xFF880E4F)), "game_dice_91_card", GameLogoType.DICE_91, "1,670 Players Live", adminConfig.isDice91Enabled)
         )
     }
 
@@ -862,7 +865,10 @@ fun HomeScreen(
                         LiveGameHeroData("Fortune Catch", "फॉर्च्यून कैच", "ARCADE 🦾", Color(0xFFFFD700), "530 Live", AppScreen.FORTUNE_CATCH, GameLogoType.FORTUNE_CATCH, adminConfig.isFortuneCatchEnabled),
                         LiveGameHeroData("Rollx Spin & Win", "रोलेक्स स्पिन", "ROLEX 👑", Color(0xFFFFD700), "670 Live", AppScreen.ROLLX_SPIN, GameLogoType.ROLLX_SPIN, adminConfig.isRollxSpinEnabled),
                         LiveGameHeroData("Multi Hot 5 Slot", "मल्टी हॉट 5", "150X 🔥", Color(0xFFFF3D00), "780 Live", AppScreen.MULTI_HOT_5, GameLogoType.MULTI_HOT_5, adminConfig.isMultiHot5Enabled),
-                        LiveGameHeroData("Mine Island", "माइन आइलैंड", "100X 🏝️", Color(0xFF00E676), "810 Live", AppScreen.MINE_ISLAND, GameLogoType.MINE_ISLAND, adminConfig.isMineIslandEnabled)
+                        LiveGameHeroData("Mine Island", "माइन आइलैंड", "100X 🏝️", Color(0xFF00E676), "810 Live", AppScreen.MINE_ISLAND, GameLogoType.MINE_ISLAND, adminConfig.isMineIslandEnabled),
+                        LiveGameHeroData("Limbo 91", "लिम्बो 91", "100X 🚀", NeonGreen, "2.2k Live", AppScreen.LIMBO_91, GameLogoType.LIMBO_91, adminConfig.isLimbo91Enabled),
+                        LiveGameHeroData("Plinko 91 Pro", "प्लिंको 91", "29X 🔵", Color(0xFF00E5FF), "1.9k Live", AppScreen.PLINKO_91, GameLogoType.PLINKO_91, adminConfig.isPlinko91Enabled),
+                        LiveGameHeroData("Dice 91", "डाइस 91", "19.7X 🎲", GoldPrimary, "1.7k Live", AppScreen.DICE_91, GameLogoType.DICE_91, adminConfig.isDice91Enabled)
                     ).filter { it.enabled }
                 }
 

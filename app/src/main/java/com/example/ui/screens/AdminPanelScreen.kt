@@ -4339,7 +4339,7 @@ fun AviatorControlTab(
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Black, color = GoldLight)
                             )
                             Text(
-                                text = "5 Connected Engines • हर कंपनी का अलग क्रैश पॉइंट सेट करें",
+                                text = "6 Connected Engines • हर कंपनी का अलग क्रैश पॉइंट सेट करें",
                                 style = MaterialTheme.typography.bodySmall.copy(color = TextSecondary, fontSize = 11.sp)
                             )
                         }
@@ -4401,6 +4401,7 @@ fun AviatorControlTab(
                                             AviatorProvider.PRAGMATIC_SPACEMAN -> GameLogoType.PRAGMATIC_SPACEMAN
                                             AviatorProvider.SMARTSOFT_BALLOON -> GameLogoType.SMARTSOFT_BALLOON
                                             AviatorProvider.BET_CRASH -> GameLogoType.SPRIBE_AVIATOR
+                                            AviatorProvider.EAGLE_CRASH -> GameLogoType.EAGLE_AVIATOR
                                         }
                                         GameLogoBadge(type = logoType, size = 26.dp)
                                         Spacer(modifier = Modifier.width(8.dp))
@@ -4526,6 +4527,22 @@ fun AviatorControlTab(
                                         modifier = Modifier.height(48.dp)
                                     ) {
                                         Text("1.05x", color = Color.White, fontWeight = FontWeight.Black, fontSize = 11.sp)
+                                    }
+
+                                    Button(
+                                        onClick = {
+                                            repository.forceCrashNow(provider)
+                                            feedbackMessage = "💥 ${provider.brandName} Crashed Instantly!"
+                                            Toast.makeText(context, "💥 ${provider.brandName} Crashed!", Toast.LENGTH_SHORT).show()
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFB71C1C)),
+                                        shape = RoundedCornerShape(8.dp),
+                                        contentPadding = PaddingValues(horizontal = 8.dp),
+                                        modifier = Modifier
+                                            .height(48.dp)
+                                            .testTag("provider_crash_now_${provider.id}")
+                                    ) {
+                                        Text("💥", fontSize = 14.sp)
                                     }
 
                                     if (providerOverride != null) {

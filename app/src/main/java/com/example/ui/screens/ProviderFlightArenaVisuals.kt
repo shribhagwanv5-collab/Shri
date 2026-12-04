@@ -20,6 +20,7 @@ internal fun providerArenaGradientColors(provider: AviatorProvider): List<Color>
     AviatorProvider.PRAGMATIC_SPACEMAN -> listOf(Color(0xFF1A0938), Color(0xFF0C0920), Color(0xFF05060E))
     AviatorProvider.SMARTSOFT_BALLOON -> listOf(Color(0xFF04253B), Color(0xFF081426), Color(0xFF050810))
     AviatorProvider.BET_CRASH -> listOf(Color(0xFF04281B), Color(0xFF081414), Color(0xFF05080B))
+    AviatorProvider.EAGLE_CRASH -> listOf(Color(0xFF2B1304), Color(0xFF140B0D), Color(0xFF06070B))
 }
 
 internal fun providerVehicleTitle(provider: AviatorProvider): String = when (provider) {
@@ -28,6 +29,7 @@ internal fun providerVehicleTitle(provider: AviatorProvider): String = when (pro
     AviatorProvider.PRAGMATIC_SPACEMAN -> "PRAGMATIC • SPACEMAN"
     AviatorProvider.SMARTSOFT_BALLOON -> "SMARTSOFT • BALLOON X"
     AviatorProvider.BET_CRASH -> "1xBET • ROCKET CRASH"
+    AviatorProvider.EAGLE_CRASH -> "SKYKING • EAGLE AVIATOR"
 }
 
 internal fun providerCrashedBannerText(provider: AviatorProvider): String = when (provider) {
@@ -36,6 +38,7 @@ internal fun providerCrashedBannerText(provider: AviatorProvider): String = when
     AviatorProvider.PRAGMATIC_SPACEMAN -> "LOST IN ORBIT!"
     AviatorProvider.SMARTSOFT_BALLOON -> "BALLOON POPPED!"
     AviatorProvider.BET_CRASH -> "ROCKET CRASHED!"
+    AviatorProvider.EAGLE_CRASH -> "EAGLE FLEW AWAY!"
 }
 
 internal fun providerHistoryLabel(provider: AviatorProvider): String = when (provider) {
@@ -44,6 +47,7 @@ internal fun providerHistoryLabel(provider: AviatorProvider): String = when (pro
     AviatorProvider.PRAGMATIC_SPACEMAN -> "SPACEMAN RESULTS"
     AviatorProvider.SMARTSOFT_BALLOON -> "BALLOON X RESULTS"
     AviatorProvider.BET_CRASH -> "BETCRASH RESULTS"
+    AviatorProvider.EAGLE_CRASH -> "EAGLE RESULTS"
 }
 
 internal fun DrawScope.drawProviderArenaBackdrop(
@@ -178,6 +182,40 @@ internal fun DrawScope.drawProviderArenaBackdrop(
                     color = accentColor.copy(alpha = 0.06f),
                     start = Offset(x, 0f),
                     end = Offset(x, h),
+                    strokeWidth = 0.8.dp.toPx()
+                )
+            }
+        }
+
+        AviatorProvider.EAGLE_CRASH -> {
+            // Golden Sunburst Canyon silhouette + soaring altitude lines
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(accentColor.copy(alpha = 0.24f), themeColor.copy(alpha = 0.09f), Color.Transparent),
+                    center = Offset(w * 0.78f, h * 0.25f),
+                    radius = h * 0.55f
+                ),
+                radius = h * 0.55f,
+                center = Offset(w * 0.78f, h * 0.25f)
+            )
+            val peaks = Path().apply {
+                moveTo(0f, h)
+                lineTo(w * 0.16f, h * 0.72f)
+                lineTo(w * 0.34f, h * 0.84f)
+                lineTo(w * 0.56f, h * 0.62f)
+                lineTo(w * 0.78f, h * 0.80f)
+                lineTo(w * 0.94f, h * 0.68f)
+                lineTo(w, h * 0.76f)
+                lineTo(w, h)
+                close()
+            }
+            drawPath(path = peaks, color = themeColor.copy(alpha = 0.12f))
+            for (i in 1..3) {
+                val y = h * (i / 4.2f)
+                drawLine(
+                    color = ChampagneGold.copy(alpha = 0.08f),
+                    start = Offset(0f, y),
+                    end = Offset(w, y),
                     strokeWidth = 0.8.dp.toPx()
                 )
             }
@@ -391,6 +429,71 @@ internal fun DrawScope.drawProviderCraft(
                     color = trimTint,
                     radius = 3.2.dp.toPx(),
                     center = Offset(center.x + 1.dp.toPx(), center.y)
+                )
+            }
+
+            AviatorProvider.EAGLE_CRASH -> {
+                // Animated Golden Soaring Eagle with flapping wings & fiery crest
+                val flap = hoverPulse * 1.4f
+                // Tail feathers fan
+                val tailFeathers = Path().apply {
+                    moveTo(center.x - 10.dp.toPx(), center.y + 1.dp.toPx())
+                    lineTo(center.x - 24.dp.toPx(), center.y - 4.dp.toPx())
+                    lineTo(center.x - 21.dp.toPx(), center.y + 2.dp.toPx())
+                    lineTo(center.x - 23.dp.toPx(), center.y + 8.dp.toPx())
+                    lineTo(center.x - 9.dp.toPx(), center.y + 5.dp.toPx())
+                    close()
+                }
+                drawPath(path = tailFeathers, color = trimTint)
+
+                // Back wing (swept upward with animated flap)
+                val upperWing = Path().apply {
+                    moveTo(center.x - 4.dp.toPx(), center.y - 2.dp.toPx())
+                    lineTo(center.x - 18.dp.toPx(), center.y - 20.dp.toPx() - flap)
+                    lineTo(center.x - 2.dp.toPx(), center.y - 14.dp.toPx() - flap * 0.6f)
+                    lineTo(center.x + 8.dp.toPx(), center.y - 4.dp.toPx())
+                    close()
+                }
+                drawPath(path = upperWing, color = ChampagneGold)
+
+                // Eagle body
+                val body = Path().apply {
+                    moveTo(center.x - 12.dp.toPx(), center.y + 2.dp.toPx())
+                    lineTo(center.x + 5.dp.toPx(), center.y - 6.dp.toPx())
+                    lineTo(center.x + 16.dp.toPx(), center.y - 2.dp.toPx())
+                    lineTo(center.x + 8.dp.toPx(), center.y + 5.dp.toPx())
+                    lineTo(center.x - 9.dp.toPx(), center.y + 6.dp.toPx())
+                    close()
+                }
+                drawPath(path = body, color = bodyTint)
+
+                // Front wing (lower golden sweep)
+                val lowerWing = Path().apply {
+                    moveTo(center.x - 2.dp.toPx(), center.y + 1.dp.toPx())
+                    lineTo(center.x - 13.dp.toPx(), center.y - 11.dp.toPx() + flap * 0.7f)
+                    lineTo(center.x + 2.dp.toPx(), center.y - 5.dp.toPx() + flap * 0.4f)
+                    close()
+                }
+                drawPath(path = lowerWing, color = Color.White.copy(alpha = 0.85f))
+
+                // Eagle head & sharp golden beak
+                drawCircle(
+                    color = Color.White,
+                    radius = 5.2.dp.toPx(),
+                    center = Offset(center.x + 14.dp.toPx(), center.y - 3.dp.toPx())
+                )
+                val beak = Path().apply {
+                    moveTo(center.x + 18.dp.toPx(), center.y - 5.dp.toPx())
+                    lineTo(center.x + 25.dp.toPx(), center.y - 2.dp.toPx())
+                    lineTo(center.x + 22.dp.toPx(), center.y + 2.dp.toPx())
+                    lineTo(center.x + 17.dp.toPx(), center.y)
+                    close()
+                }
+                drawPath(path = beak, color = ChampagneGold)
+                drawCircle(
+                    color = if (isCrashed) NeonRed else Color(0xFF1B1B1B),
+                    radius = 1.4.dp.toPx(),
+                    center = Offset(center.x + 15.5.dp.toPx(), center.y - 4.dp.toPx())
                 )
             }
         }

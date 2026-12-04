@@ -449,6 +449,15 @@ class GameRepository private constructor(private val context: Context) {
             AviatorHistoryItem(1.09),
             AviatorHistoryItem(6.15, isHot = true)
         )
+        AviatorProvider.EAGLE_CRASH -> listOf(
+            AviatorHistoryItem(3.45, isHot = true),
+            AviatorHistoryItem(1.24),
+            AviatorHistoryItem(9.80, isHot = true),
+            AviatorHistoryItem(2.15, isHot = true),
+            AviatorHistoryItem(1.42),
+            AviatorHistoryItem(15.30, isHot = true),
+            AviatorHistoryItem(1.11)
+        )
     }
 
     private fun buildInitialProviderRuntimes(): MutableMap<AviatorProvider, ProviderFlightRuntime> =
@@ -493,6 +502,14 @@ class GameRepository private constructor(private val context: Context) {
                 roundId = "RND_BET_INIT",
                 onlinePlayers = 1290,
                 phaseTimerMs = 1500L
+            ),
+            AviatorProvider.EAGLE_CRASH to ProviderFlightRuntime(
+                state = AviatorState.FLYING,
+                multiplier = 1.76,
+                countdown = 0,
+                targetCrash = 4.25,
+                roundId = "RND_EAGLE_INIT",
+                onlinePlayers = 1195
             )
         )
 
@@ -5108,6 +5125,7 @@ class GameRepository private constructor(private val context: Context) {
             AviatorProvider.PRAGMATIC_SPACEMAN -> Random.nextInt(890, 1140)
             AviatorProvider.SMARTSOFT_BALLOON -> Random.nextInt(760, 980)
             AviatorProvider.BET_CRASH -> Random.nextInt(1180, 1460)
+            AviatorProvider.EAGLE_CRASH -> Random.nextInt(1090, 1380)
         }
         rt.onlinePlayers = basePlayers
 

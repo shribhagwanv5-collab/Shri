@@ -35,6 +35,7 @@ enum class GameLogoType {
     TURBO_JETX,
     PRAGMATIC_SPACEMAN,
     SMARTSOFT_BALLOON,
+    EAGLE_AVIATOR,
     BIG_SMALL_WINGO,
     TEEN_PATTI,
     DRAGON_TIGER,
@@ -90,6 +91,7 @@ private fun getLogoDrawable(type: GameLogoType): Int {
         GameLogoType.PRAGMATIC_SPACEMAN -> R.drawable.img_spaceman_logo
         GameLogoType.SMARTSOFT_BALLOON,
         GameLogoType.BALLOON_GAME -> R.drawable.img_balloon_game_logo
+        GameLogoType.EAGLE_AVIATOR -> R.drawable.img_eagle_aviator_logo_1796395365405
         GameLogoType.BIG_SMALL_WINGO -> R.drawable.img_wingo_bigsmall_logo
         GameLogoType.TEEN_PATTI -> R.drawable.img_teenpatti_royal_logo
         GameLogoType.DRAGON_TIGER -> R.drawable.img_dragon_tiger_logo
@@ -143,6 +145,7 @@ private fun getLogoDescription(type: GameLogoType): String {
         GameLogoType.TURBO_JETX -> "Turbo JetX Logo"
         GameLogoType.PRAGMATIC_SPACEMAN -> "Pragmatic Spaceman Logo"
         GameLogoType.SMARTSOFT_BALLOON, GameLogoType.BALLOON_GAME -> "SmartSoft Balloon Logo"
+        GameLogoType.EAGLE_AVIATOR -> "Eagle Aviator Crash Logo"
         GameLogoType.BIG_SMALL_WINGO -> "Big Small Wingo Logo"
         GameLogoType.TEEN_PATTI -> "Teen Patti Royal Logo"
         GameLogoType.DRAGON_TIGER -> "Dragon vs Tiger Logo"
@@ -314,6 +317,7 @@ private fun getBorderColor(type: GameLogoType): Color {
         GameLogoType.TURBO_JETX -> Color(0xFFFFB300)
         GameLogoType.PRAGMATIC_SPACEMAN -> Color(0xFF9D7BFF)
         GameLogoType.SMARTSOFT_BALLOON, GameLogoType.BALLOON_GAME -> Color(0xFF00B0FF)
+        GameLogoType.EAGLE_AVIATOR -> Color(0xFFFF9100)
         GameLogoType.COLOR_PARITY -> NeonGreen
         GameLogoType.CAR_RACING -> Color(0xFFFF5252)
         GameLogoType.CRICKET_BETTING -> Color(0xFF00E676)
@@ -367,6 +371,7 @@ private fun getProviderName(type: GameLogoType): String {
         GameLogoType.TURBO_JETX -> "SMARTSOFT"
         GameLogoType.PRAGMATIC_SPACEMAN -> "PRAGMATIC"
         GameLogoType.SMARTSOFT_BALLOON, GameLogoType.BALLOON_GAME -> "SMARTSOFT"
+        GameLogoType.EAGLE_AVIATOR -> "SKYKING"
         GameLogoType.COLOR_PARITY -> "CLUB"
         GameLogoType.CAR_RACING -> "SPEED"
         GameLogoType.CRICKET_BETTING -> "LIVE"

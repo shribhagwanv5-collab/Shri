@@ -10,6 +10,7 @@ enum class AppScreen(val title: String) {
     AVIATOR_SPACEMAN("Pragmatic Spaceman"),
     AVIATOR_BALLOON_X("SmartSoft Balloon X"),
     AVIATOR_BET_CRASH("1xBet / Bet365 Crash"),
+    AVIATOR_EAGLE("Eagle Aviator"),
     COLOR_PARITY("Color Prediction"),
     SPIN("51CLUB Lucky Spin"),
     TEEN_PATTI("Teen Patti 3-Card Poker"),
@@ -80,6 +81,7 @@ fun AviatorProvider.toAppScreen(): AppScreen = when (this) {
     AviatorProvider.PRAGMATIC_SPACEMAN -> AppScreen.AVIATOR_SPACEMAN
     AviatorProvider.SMARTSOFT_BALLOON -> AppScreen.AVIATOR_BALLOON_X
     AviatorProvider.BET_CRASH -> AppScreen.AVIATOR_BET_CRASH
+    AviatorProvider.EAGLE_CRASH -> AppScreen.AVIATOR_EAGLE
 }
 
 fun AppScreen.toAviatorProviderOrNull(): AviatorProvider? = when (this) {
@@ -88,6 +90,7 @@ fun AppScreen.toAviatorProviderOrNull(): AviatorProvider? = when (this) {
     AppScreen.AVIATOR_SPACEMAN -> AviatorProvider.PRAGMATIC_SPACEMAN
     AppScreen.AVIATOR_BALLOON_X -> AviatorProvider.SMARTSOFT_BALLOON
     AppScreen.AVIATOR_BET_CRASH -> AviatorProvider.BET_CRASH
+    AppScreen.AVIATOR_EAGLE -> AviatorProvider.EAGLE_CRASH
     else -> null
 }
 

@@ -139,6 +139,7 @@ fun AviatorScreen(
                         AviatorProvider.PRAGMATIC_SPACEMAN -> GameLogoType.PRAGMATIC_SPACEMAN
                         AviatorProvider.SMARTSOFT_BALLOON -> GameLogoType.SMARTSOFT_BALLOON
                         AviatorProvider.BET_CRASH -> GameLogoType.SPRIBE_AVIATOR
+                        AviatorProvider.EAGLE_CRASH -> GameLogoType.EAGLE_AVIATOR
                     }
                     GameLogoBadge(type = activeLogo, size = 30.dp)
                     Spacer(modifier = Modifier.width(8.dp))
@@ -254,6 +255,7 @@ fun AviatorScreen(
                                     AviatorProvider.PRAGMATIC_SPACEMAN -> GameLogoType.PRAGMATIC_SPACEMAN
                                     AviatorProvider.SMARTSOFT_BALLOON -> GameLogoType.SMARTSOFT_BALLOON
                                     AviatorProvider.BET_CRASH -> GameLogoType.SPRIBE_AVIATOR
+                                    AviatorProvider.EAGLE_CRASH -> GameLogoType.EAGLE_AVIATOR
                                 }
                                 GameLogoBadge(type = logoType, size = 14.dp)
                                 Spacer(modifier = Modifier.width(4.dp))
@@ -1055,6 +1057,7 @@ fun AviatorFlightViewport(
                                 AviatorProvider.PRAGMATIC_SPACEMAN -> GameLogoType.PRAGMATIC_SPACEMAN
                                 AviatorProvider.SMARTSOFT_BALLOON -> GameLogoType.SMARTSOFT_BALLOON
                                 AviatorProvider.BET_CRASH -> GameLogoType.SPRIBE_AVIATOR
+                                AviatorProvider.EAGLE_CRASH -> GameLogoType.EAGLE_AVIATOR
                             }
                             GameLogoBadge(type = badgeLogo, size = 38.dp)
                             Spacer(modifier = Modifier.height(6.dp))

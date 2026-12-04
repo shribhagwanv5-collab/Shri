@@ -50,13 +50,16 @@ fun matchesGameScreen(screen: AppScreen, rawText: String): Boolean {
                 !rawText.contains("JetX", ignoreCase = true) &&
                 !rawText.contains("Spaceman", ignoreCase = true) &&
                 !rawText.contains("Balloon X", ignoreCase = true) &&
-                !rawText.contains("1xBet", ignoreCase = true))
+                !rawText.contains("1xBet", ignoreCase = true) &&
+                !rawText.contains("Eagle", ignoreCase = true))
         AppScreen.AVIATOR_JETX -> rawText.contains("JetX", ignoreCase = true)
         AppScreen.AVIATOR_SPACEMAN -> rawText.contains("Spaceman", ignoreCase = true)
         AppScreen.AVIATOR_BALLOON_X -> rawText.contains("Balloon X", ignoreCase = true)
         AppScreen.AVIATOR_BET_CRASH -> rawText.contains("1xBet", ignoreCase = true) ||
             rawText.contains("Bet365 Crash", ignoreCase = true) ||
             rawText.contains("Bet Crash", ignoreCase = true)
+        AppScreen.AVIATOR_EAGLE -> rawText.contains("Eagle Aviator", ignoreCase = true) ||
+            rawText.contains("SkyKing", ignoreCase = true)
         AppScreen.COLOR_PARITY -> rawText.contains("Color", ignoreCase = true) || rawText.contains("Parity", ignoreCase = true)
         AppScreen.SPIN -> rawText.contains("51CLUB Spin", ignoreCase = true) || rawText.contains("51CLUB Lucky Spin", ignoreCase = true) || rawText.contains("Ganesh Spin", ignoreCase = true) || rawText.contains("Shri Ganesh Spin", ignoreCase = true)
         AppScreen.TEEN_PATTI -> rawText.contains("Teen Patti", ignoreCase = true)
@@ -67,7 +70,9 @@ fun matchesGameScreen(screen: AppScreen, rawText: String): Boolean {
         AppScreen.FANTASY -> rawText.contains("Fantasy", ignoreCase = true)
         AppScreen.LUDO -> rawText.contains("Ludo", ignoreCase = true)
         AppScreen.FRUITS_SLOT -> rawText.contains("Fruits Slot", ignoreCase = true) || rawText.contains("Lucky Fruits", ignoreCase = true)
-        AppScreen.EAGLE_GAME -> rawText.contains("Eagle", ignoreCase = true)
+        AppScreen.EAGLE_GAME -> rawText.contains("Eagle", ignoreCase = true) &&
+            !rawText.contains("Eagle Aviator", ignoreCase = true) &&
+            !rawText.contains("SkyKing", ignoreCase = true)
         AppScreen.CHICKEN_ROAD -> rawText.contains("Chicken", ignoreCase = true)
         AppScreen.MINES_GAME -> rawText.contains("Mines Pro", ignoreCase = true) || (rawText.contains("Mines", ignoreCase = true) && !rawText.contains("Mine Island", ignoreCase = true))
         AppScreen.BALLOON_GAME -> rawText.contains("Balloon", ignoreCase = true)

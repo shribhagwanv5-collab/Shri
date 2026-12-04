@@ -580,6 +580,15 @@ enum class AviatorProvider(
         accentColorHex = 0xFF69F0AE,
         flightSpeedFactor = 1.2f,
         description = "High-octane rocket propulsion with hyper-speed cashout tables."
+    ),
+    EAGLE_CRASH(
+        id = "eagle",
+        brandName = "Eagle Aviator",
+        company = "SkyKing / Royal Crash Engine",
+        themeColorHex = 0xFFFF9100,
+        accentColorHex = 0xFFFFD54F,
+        flightSpeedFactor = 1.12f,
+        description = "Soaring golden eagle across neon canyon peaks with live multiplier cashout."
     )
 }
 

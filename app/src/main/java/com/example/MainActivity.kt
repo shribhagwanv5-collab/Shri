@@ -263,7 +263,8 @@ fun MainAppRoot(repository: GameRepository) {
                     AppScreen.AVIATOR_JETX,
                     AppScreen.AVIATOR_SPACEMAN,
                     AppScreen.AVIATOR_BALLOON_X,
-                    AppScreen.AVIATOR_BET_CRASH -> !adminConfig.isAviatorEnabled
+                    AppScreen.AVIATOR_BET_CRASH,
+                    AppScreen.AVIATOR_EAGLE -> !adminConfig.isAviatorEnabled
                     AppScreen.COLOR_PARITY -> !adminConfig.isColorParityEnabled
                     AppScreen.SPIN -> !adminConfig.isSpinEnabled
                     AppScreen.TEEN_PATTI -> !adminConfig.isTeenPattiEnabled
@@ -337,7 +338,8 @@ fun MainAppRoot(repository: GameRepository) {
                     AppScreen.AVIATOR_JETX,
                     AppScreen.AVIATOR_SPACEMAN,
                     AppScreen.AVIATOR_BALLOON_X,
-                    AppScreen.AVIATOR_BET_CRASH -> {
+                    AppScreen.AVIATOR_BET_CRASH,
+                    AppScreen.AVIATOR_EAGLE -> {
                         val pageProvider = currentScreen.toAviatorProviderOrNull()
                             ?: com.example.model.AviatorProvider.SPRIBE
                         AviatorScreen(

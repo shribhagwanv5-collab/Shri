@@ -1189,6 +1189,21 @@ class ExampleRobolectricTest {
     assertEquals(true, jetXPub.activeBet1 == 100.0 || jetXPub.queuedBet1 == 100.0)
     assertEquals(null, spribePub.activeBet1)
     assertEquals(null, spribePub.queuedBet1)
+
+    // Verify Eagle Aviator routing, history isolation, and independent Admin Panel control
+    assertEquals(AppScreen.AVIATOR_EAGLE, com.example.model.AviatorProvider.EAGLE_CRASH.toAppScreen())
+    assertEquals(com.example.model.AviatorProvider.EAGLE_CRASH, AppScreen.AVIATOR_EAGLE.toAviatorProviderOrNull())
+    assertEquals(true, com.example.ui.components.matchesGameScreen(AppScreen.AVIATOR_EAGLE, "Eagle Aviator Bet"))
+    assertEquals(false, com.example.ui.components.matchesGameScreen(AppScreen.EAGLE_GAME, "Eagle Aviator Bet"))
+    assertEquals(false, com.example.ui.components.matchesGameScreen(AppScreen.AVIATOR, "Eagle Aviator Bet"))
+    repo.setProviderCrashOverride(com.example.model.AviatorProvider.EAGLE_CRASH.id, 1.05)
+    assertEquals(1.05, repo.adminConfig.value.providerCrashOverrides["eagle"] ?: 0.0, 0.001)
+    repo.forceCrashNow(com.example.model.AviatorProvider.EAGLE_CRASH)
+    assertEquals(
+      com.example.model.AviatorState.CRASHED,
+      repo.providerPublicStates.value[com.example.model.AviatorProvider.EAGLE_CRASH]?.state
+    )
+    repo.setProviderCrashOverride(com.example.model.AviatorProvider.EAGLE_CRASH.id, null)
   }
 
   @Test

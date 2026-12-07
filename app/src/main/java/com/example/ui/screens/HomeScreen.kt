@@ -67,9 +67,10 @@ data class LiveGameHeroData(
     val tagColor: Color,
     val livePlayers: String,
     val screen: AppScreen,
-    val logoType: GameLogoType,
+    val logoType: GameLogoType? = null,
     val enabled: Boolean,
-    val aviatorProvider: AviatorProvider? = null
+    val aviatorProvider: AviatorProvider? = null,
+    val icon: ImageVector = Icons.Default.Casino
 )
 
 data class FeaturedGameItem(
@@ -82,7 +83,7 @@ data class FeaturedGameItem(
     val icon: ImageVector,
     val gradient: List<Color>,
     val testTag: String,
-    val logoType: GameLogoType,
+    val logoType: GameLogoType? = null,
     val livePlayers: String,
     val enabled: Boolean,
     val aviatorProvider: AviatorProvider? = null
@@ -102,8 +103,8 @@ fun HomeScreen(
     val strings = LocalAppStrings.current
     val clipboardManager = LocalClipboardManager.current
     val haptic = LocalHapticFeedback.current
-    val refCode = user?.referralCode ?: "51C78210"
-    val refLink = "https://51club.games/download?ref=$refCode"
+    val refCode = user?.referralCode?.takeIf { it.isNotBlank() } ?: "SG${user?.mobileNumber?.takeLast(5) ?: "78210"}"
+    val refLink = repository?.getReferralLinkForCode(refCode) ?: "${GameRepository.PUBLIC_APK_RELEASE_URL}?ref=$refCode"
     var showAllWinners by remember { mutableStateOf(false) }
     var show18PlusDialog by remember { mutableStateOf(false) }
     var showAboutDialog by remember { mutableStateOf(false) }
@@ -175,7 +176,15 @@ fun HomeScreen(
             FeaturedGameItem(AppScreen.MOTO_RACING, "SKILL", "Moto Racing Lottery", "30s Superbike Finish Order (#1–#10) • Odd/Even & Podium 8x", "MOTO 🏍️", Color(0xFFFF6E40), Icons.Default.TwoWheeler, listOf(Color(0xFFBF360C), Color(0xFFE64A19)), "game_moto_racing_card", GameLogoType.MOTO_RACING, "1,290 Players Live", adminConfig.isMotoRacingEnabled),
             FeaturedGameItem(AppScreen.LIMBO_91, "CRASH", "Limbo 91 (Target 100x)", "91 Club Original • Set Target Multiplier 1.1x–50x • Instant Roll", "100X 🚀", NeonGreen, Icons.Default.Bolt, listOf(Color(0xFF004D40), Color(0xFF00C853)), "game_limbo_91_card", GameLogoType.LIMBO_91, "2,180 Players Live", adminConfig.isLimbo91Enabled),
             FeaturedGameItem(AppScreen.PLINKO_91, "ARCADE", "Plinko 91 Pro", "91 Club Original • 8-Row Glowing Peg Pyramid • Up to 29x Risk", "29X 🔵", Color(0xFF00E5FF), Icons.Default.Casino, listOf(Color(0xFF0D47A1), Color(0xFF00B0FF)), "game_plinko_91_card", GameLogoType.PLINKO_91, "1,940 Players Live", adminConfig.isPlinko91Enabled),
-            FeaturedGameItem(AppScreen.DICE_91, "CASINO", "Dice 91 Precision", "91 Club Original • Roll Over / Under Slider • Custom Win Odds", "19.7X 🎲", GoldPrimary, Icons.Default.Casino, listOf(Color(0xFF4A148C), Color(0xFF880E4F)), "game_dice_91_card", GameLogoType.DICE_91, "1,670 Players Live", adminConfig.isDice91Enabled)
+            FeaturedGameItem(AppScreen.DICE_91, "CASINO", "Dice 91 Precision", "91 Club Original • Roll Over / Under Slider • Custom Win Odds", "19.7X 🎲", GoldPrimary, Icons.Default.Casino, listOf(Color(0xFF4A148C), Color(0xFF880E4F)), "game_dice_91_card", GameLogoType.DICE_91, "1,670 Players Live", adminConfig.isDice91Enabled),
+            FeaturedGameItem(AppScreen.DAMAN_HILO, "DAMAN", "Daman Hi-Lo Card", "Daman Original • Predict Higher / Lower Cards • Cashout Anytime 24x", "24X 🃏", Color(0xFF00E676), Icons.Default.Style, listOf(Color(0xFF064E2B), Color(0xFF00C853)), "game_daman_hilo_card", null, "1,480 Players Live", adminConfig.isDamanHiLoEnabled),
+            FeaturedGameItem(AppScreen.DAMAN_GOAL, "DAMAN", "Daman Goal Shootout", "Daman Original • 5-Zone Penalty Kick vs Keeper • Up to 9.5x", "9.5X ⚽", Color(0xFF00B0FF), Icons.Default.SportsSoccer, listOf(Color(0xFF01579B), Color(0xFF0288D1)), "game_daman_goal_card", null, "1,290 Players Live", adminConfig.isDamanGoalEnabled),
+            FeaturedGameItem(AppScreen.DAMAN_TOWER, "DAMAN", "Daman Tower Climb", "Daman Original • 8 Crystal Floors • Easy/Medium/Hard • Up to 50x", "50X 🏰", GoldPrimary, Icons.Default.Apartment, listOf(Color(0xFF311B92), Color(0xFF512DA8)), "game_daman_tower_card", null, "1,610 Players Live", adminConfig.isDamanTowerEnabled),
+            FeaturedGameItem(AppScreen.DAMAN_MEGA_FISHING, "DAMAN", "Mega Fishing (JILI)", "Daman Fishing Arcade • Lock & Fire Harpoon Net • Dragon Boss 50x", "50X 🐠", Color(0xFF18FFFF), Icons.Default.Waves, listOf(Color(0xFF004D40), Color(0xFF00838F)), "game_daman_fishing_card", null, "2,340 Players Live", adminConfig.isDamanFishingEnabled),
+            FeaturedGameItem(AppScreen.DAMAN_KENO, "DAMAN", "Daman Keno 10-Ball", "Daman Lottery • Pick 1–8 Numbers (1–40) • 10-Ball Draw up to 50x", "50X 🎱", Color(0xFFE040FB), Icons.Default.GridOn, listOf(Color(0xFF4A148C), Color(0xFF7B1FA2)), "game_daman_keno_card", null, "1,150 Players Live", adminConfig.isDamanKenoEnabled),
+            FeaturedGameItem(AppScreen.DAMAN_7UP_DOWN, "DAMAN", "7 Up Down (Lucky 7)", "Daman Casino • 2–6 Down (2x) • Lucky 7 (5x) • 8–12 Up (2x)", "5X 🎲", Color(0xFFFF5252), Icons.Default.Casino, listOf(Color(0xFF880E4F), Color(0xFFC62828)), "game_daman_7updown_card", null, "1,820 Players Live", adminConfig.isDaman7UpDownEnabled),
+            FeaturedGameItem(AppScreen.DAMAN_JHANDI_MUNDA, "DAMAN", "Jhandi Munda (Langur Burja)", "Daman Traditional • 6 Dice Symbols • 2–6 Matches Pay 2x–6x", "6X 👑", Color(0xFFFF9100), Icons.Default.EmojiEvents, listOf(Color(0xFF4E342E), Color(0xFFE65100)), "game_daman_jhandi_card", null, "1,940 Players Live", adminConfig.isDamanJhandiMundaEnabled),
+            FeaturedGameItem(AppScreen.DAMAN_COIN_FLIP, "DAMAN", "Daman Coin Flip Streak", "Daman Original • Heads or Tails • 5x Win Streak up to 30x", "30X 🪙", GoldPrimary, Icons.Default.MonetizationOn, listOf(Color(0xFF3E2723), Color(0xFFF57F17)), "game_daman_coinflip_card", null, "1,370 Players Live", adminConfig.isDamanCoinFlipEnabled)
         )
     }
 
@@ -868,7 +877,15 @@ fun HomeScreen(
                         LiveGameHeroData("Mine Island", "माइन आइलैंड", "100X 🏝️", Color(0xFF00E676), "810 Live", AppScreen.MINE_ISLAND, GameLogoType.MINE_ISLAND, adminConfig.isMineIslandEnabled),
                         LiveGameHeroData("Limbo 91", "लिम्बो 91", "100X 🚀", NeonGreen, "2.2k Live", AppScreen.LIMBO_91, GameLogoType.LIMBO_91, adminConfig.isLimbo91Enabled),
                         LiveGameHeroData("Plinko 91 Pro", "प्लिंको 91", "29X 🔵", Color(0xFF00E5FF), "1.9k Live", AppScreen.PLINKO_91, GameLogoType.PLINKO_91, adminConfig.isPlinko91Enabled),
-                        LiveGameHeroData("Dice 91", "डाइस 91", "19.7X 🎲", GoldPrimary, "1.7k Live", AppScreen.DICE_91, GameLogoType.DICE_91, adminConfig.isDice91Enabled)
+                        LiveGameHeroData("Dice 91", "डाइस 91", "19.7X 🎲", GoldPrimary, "1.7k Live", AppScreen.DICE_91, GameLogoType.DICE_91, adminConfig.isDice91Enabled),
+                        LiveGameHeroData("Daman Hi-Lo", "दमन हाई-लो", "24X 🃏", Color(0xFF00E676), "1.5k Live", AppScreen.DAMAN_HILO, null, adminConfig.isDamanHiLoEnabled, icon = Icons.Default.Style),
+                        LiveGameHeroData("Daman Goal", "दमन गोल", "9.5X ⚽", Color(0xFF00B0FF), "1.3k Live", AppScreen.DAMAN_GOAL, null, adminConfig.isDamanGoalEnabled, icon = Icons.Default.SportsSoccer),
+                        LiveGameHeroData("Daman Tower", "दमन टावर", "50X 🏰", GoldPrimary, "1.6k Live", AppScreen.DAMAN_TOWER, null, adminConfig.isDamanTowerEnabled, icon = Icons.Default.Apartment),
+                        LiveGameHeroData("Mega Fishing", "मेगा फिशिंग", "50X 🐠", Color(0xFF18FFFF), "2.3k Live", AppScreen.DAMAN_MEGA_FISHING, null, adminConfig.isDamanFishingEnabled, icon = Icons.Default.Waves),
+                        LiveGameHeroData("Daman Keno", "दमन केनो", "50X 🎱", Color(0xFFE040FB), "1.1k Live", AppScreen.DAMAN_KENO, null, adminConfig.isDamanKenoEnabled, icon = Icons.Default.GridOn),
+                        LiveGameHeroData("7 Up Down", "7 अप डाउन", "5X 🎲", Color(0xFFFF5252), "1.8k Live", AppScreen.DAMAN_7UP_DOWN, null, adminConfig.isDaman7UpDownEnabled, icon = Icons.Default.Casino),
+                        LiveGameHeroData("Jhandi Munda", "झंडी मुंडा", "6X 👑", Color(0xFFFF9100), "1.9k Live", AppScreen.DAMAN_JHANDI_MUNDA, null, adminConfig.isDamanJhandiMundaEnabled, icon = Icons.Default.EmojiEvents),
+                        LiveGameHeroData("Coin Flip", "कॉइन फ्लिप", "30X 🪙", GoldPrimary, "1.4k Live", AppScreen.DAMAN_COIN_FLIP, null, adminConfig.isDamanCoinFlipEnabled, icon = Icons.Default.MonetizationOn)
                     ).filter { it.enabled }
                 }
 
@@ -942,10 +959,27 @@ fun HomeScreen(
 
                                 Spacer(modifier = Modifier.height(7.dp))
 
-                                GameLogoBadge(
-                                    type = game.logoType,
-                                    size = 54.dp
-                                )
+                                if (game.logoType != null) {
+                                    GameLogoBadge(
+                                        type = game.logoType,
+                                        size = 54.dp
+                                    )
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(54.dp)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(game.tagColor.copy(alpha = 0.22f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = game.icon,
+                                            contentDescription = game.name,
+                                            tint = game.tagColor,
+                                            modifier = Modifier.size(28.dp)
+                                        )
+                                    }
+                                }
 
                                 Spacer(modifier = Modifier.height(7.dp))
 
@@ -1023,6 +1057,7 @@ fun HomeScreen(
                 val categories = remember(favoriteRoutes.size, strings) {
                     listOf(
                         "ALL" to strings.allGames,
+                        "DAMAN" to "🔥 Daman All",
                         "FAV" to "${strings.favorites} (${favoriteRoutes.size})",
                         "CRASH" to strings.crashAndFast,
                         "CASINO" to strings.casinoAndCards,

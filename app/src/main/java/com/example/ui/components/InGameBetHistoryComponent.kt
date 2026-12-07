@@ -104,6 +104,14 @@ fun matchesGameScreen(screen: AppScreen, rawText: String): Boolean {
         AppScreen.LIMBO_91 -> rawText.contains("Limbo 91", ignoreCase = true)
         AppScreen.PLINKO_91 -> rawText.contains("Plinko 91", ignoreCase = true)
         AppScreen.DICE_91 -> rawText.contains("Dice 91", ignoreCase = true)
+        AppScreen.DAMAN_HILO -> rawText.contains("Daman Hi-Lo", ignoreCase = true) || rawText.contains("Hi-Lo", ignoreCase = true)
+        AppScreen.DAMAN_GOAL -> rawText.contains("Daman Goal", ignoreCase = true)
+        AppScreen.DAMAN_TOWER -> rawText.contains("Daman Tower", ignoreCase = true)
+        AppScreen.DAMAN_MEGA_FISHING -> rawText.contains("Mega Fishing", ignoreCase = true)
+        AppScreen.DAMAN_KENO -> rawText.contains("Daman Keno", ignoreCase = true)
+        AppScreen.DAMAN_7UP_DOWN -> rawText.contains("7 Up Down", ignoreCase = true)
+        AppScreen.DAMAN_JHANDI_MUNDA -> rawText.contains("Jhandi Munda", ignoreCase = true)
+        AppScreen.DAMAN_COIN_FLIP -> rawText.contains("Coin Flip", ignoreCase = true)
         else -> false
     }
 }

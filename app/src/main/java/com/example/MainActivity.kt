@@ -42,6 +42,13 @@ import com.example.util.LuxuryImageLoader
 import com.example.util.configureAppCheck
 
 class MainActivity : FragmentActivity() {
+    private fun handleReferralIntent(incomingIntent: android.content.Intent?, repository: GameRepository) {
+        val refCode = GameRepository.extractReferralFromIntent(incomingIntent)
+        if (!refCode.isNullOrBlank()) {
+            repository.setPendingDeepLinkReferralCode(refCode)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         LuxuryImageLoader.ensureInitialized(applicationContext)
@@ -50,6 +57,7 @@ class MainActivity : FragmentActivity() {
 
         val repository = GameRepository.getInstance(applicationContext)
         repository.setMiningOnlyMode(false)
+        handleReferralIntent(intent, repository)
 
         setContent {
             val darkThemeKey by repository.darkThemeKey.collectAsState()
@@ -62,6 +70,13 @@ class MainActivity : FragmentActivity() {
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val repository = GameRepository.getInstance(applicationContext)
+        handleReferralIntent(intent, repository)
     }
 }
 
@@ -80,18 +95,35 @@ fun MainAppRoot(repository: GameRepository) {
     var prefillDepositAmount by remember { mutableStateOf<Double?>(null) }
     var isVaultLocked by remember { mutableStateOf(biometricAppLockEnabled && currentUser != null) }
 
-    LaunchedEffect(currentUser?.mobileNumber) {
-        if (currentUser != null && currentScreen == AppScreen.AUTH) {
+    val pendingDeepLinkReferral by repository.pendingDeepLinkReferralCode.collectAsState()
+
+    LaunchedEffect(currentUser?.mobileNumber, pendingDeepLinkReferral) {
+        val activeUser = currentUser
+        val deepRef = pendingDeepLinkReferral
+        if (activeUser != null && !deepRef.isNullOrBlank()) {
+            if (activeUser.referredBy.isBlank()) {
+                repository.applyReferralCodeInSettings(deepRef) { res ->
+                    val msg = res.getOrNull()
+                        ?: res.exceptionOrNull()?.message
+                        ?: "Refer link code process hua"
+                    android.widget.Toast.makeText(lockContext, msg, android.widget.Toast.LENGTH_LONG).show()
+                    repository.clearPendingDeepLinkReferralCode()
+                }
+            } else {
+                repository.clearPendingDeepLinkReferralCode()
+            }
+        }
+        if (activeUser != null && currentScreen == AppScreen.AUTH) {
             currentScreen = AppScreen.HOME
         }
-        val mobile = currentUser?.mobileNumber
-        if (currentUser != null && !hasAutoShownPopupThisSession && !mobile.isNullOrBlank()) {
+        val mobile = activeUser?.mobileNumber
+        if (activeUser != null && !hasAutoShownPopupThisSession && !mobile.isNullOrBlank()) {
             hasAutoShownPopupThisSession = true
             if (!repository.isFirstDepositPopupDismissedToday(mobile)) {
                 showFirstDepositPopup = true
             }
         }
-        if (currentUser == null) {
+        if (activeUser == null) {
             hasAutoShownPopupThisSession = false
             showFirstDepositPopup = false
             isVaultLocked = false
@@ -313,6 +345,14 @@ fun MainAppRoot(repository: GameRepository) {
                     AppScreen.LIMBO_91 -> !adminConfig.isLimbo91Enabled
                     AppScreen.PLINKO_91 -> !adminConfig.isPlinko91Enabled
                     AppScreen.DICE_91 -> !adminConfig.isDice91Enabled
+                    AppScreen.DAMAN_HILO -> !adminConfig.isDamanHiLoEnabled
+                    AppScreen.DAMAN_GOAL -> !adminConfig.isDamanGoalEnabled
+                    AppScreen.DAMAN_TOWER -> !adminConfig.isDamanTowerEnabled
+                    AppScreen.DAMAN_MEGA_FISHING -> !adminConfig.isDamanFishingEnabled
+                    AppScreen.DAMAN_KENO -> !adminConfig.isDamanKenoEnabled
+                    AppScreen.DAMAN_7UP_DOWN -> !adminConfig.isDaman7UpDownEnabled
+                    AppScreen.DAMAN_JHANDI_MUNDA -> !adminConfig.isDamanJhandiMundaEnabled
+                    AppScreen.DAMAN_COIN_FLIP -> !adminConfig.isDamanCoinFlipEnabled
                     else -> false
                 }
 
@@ -800,6 +840,62 @@ fun MainAppRoot(repository: GameRepository) {
                     }
                     AppScreen.DICE_91 -> {
                         Dice91Screen(
+                            repository = repository,
+                            onBack = { currentScreen = AppScreen.HOME },
+                            onNavigateToWallet = { currentScreen = AppScreen.WALLET_DEPOSIT }
+                        )
+                    }
+                    AppScreen.DAMAN_HILO -> {
+                        DamanHiLoScreen(
+                            repository = repository,
+                            onBack = { currentScreen = AppScreen.HOME },
+                            onNavigateToWallet = { currentScreen = AppScreen.WALLET_DEPOSIT }
+                        )
+                    }
+                    AppScreen.DAMAN_GOAL -> {
+                        DamanGoalScreen(
+                            repository = repository,
+                            onBack = { currentScreen = AppScreen.HOME },
+                            onNavigateToWallet = { currentScreen = AppScreen.WALLET_DEPOSIT }
+                        )
+                    }
+                    AppScreen.DAMAN_TOWER -> {
+                        DamanTowerScreen(
+                            repository = repository,
+                            onBack = { currentScreen = AppScreen.HOME },
+                            onNavigateToWallet = { currentScreen = AppScreen.WALLET_DEPOSIT }
+                        )
+                    }
+                    AppScreen.DAMAN_MEGA_FISHING -> {
+                        DamanMegaFishingScreen(
+                            repository = repository,
+                            onBack = { currentScreen = AppScreen.HOME },
+                            onNavigateToWallet = { currentScreen = AppScreen.WALLET_DEPOSIT }
+                        )
+                    }
+                    AppScreen.DAMAN_KENO -> {
+                        DamanKenoScreen(
+                            repository = repository,
+                            onBack = { currentScreen = AppScreen.HOME },
+                            onNavigateToWallet = { currentScreen = AppScreen.WALLET_DEPOSIT }
+                        )
+                    }
+                    AppScreen.DAMAN_7UP_DOWN -> {
+                        Daman7UpDownScreen(
+                            repository = repository,
+                            onBack = { currentScreen = AppScreen.HOME },
+                            onNavigateToWallet = { currentScreen = AppScreen.WALLET_DEPOSIT }
+                        )
+                    }
+                    AppScreen.DAMAN_JHANDI_MUNDA -> {
+                        DamanJhandiMundaScreen(
+                            repository = repository,
+                            onBack = { currentScreen = AppScreen.HOME },
+                            onNavigateToWallet = { currentScreen = AppScreen.WALLET_DEPOSIT }
+                        )
+                    }
+                    AppScreen.DAMAN_COIN_FLIP -> {
+                        DamanCoinFlipScreen(
                             repository = repository,
                             onBack = { currentScreen = AppScreen.HOME },
                             onNavigateToWallet = { currentScreen = AppScreen.WALLET_DEPOSIT }

@@ -1361,8 +1361,8 @@ fun UserStatsScreen(
                                     acctReferInput = it.uppercase()
                                     acctReferMsg = ""
                                 },
-                                label = { Text("Enter Refer Code / Mobile", fontSize = 12.sp) },
-                                placeholder = { Text("e.g. SG12345 ya 10-digit mobile", fontSize = 12.sp) },
+                                label = { Text("Enter Refer Code / Link / Mobile", fontSize = 12.sp) },
+                                placeholder = { Text("e.g. SG12345, Refer Link ya Mobile", fontSize = 12.sp) },
                                 singleLine = true,
                                 leadingIcon = {
                                     Icon(Icons.Default.ConfirmationNumber, contentDescription = null, tint = NeonGreen)
@@ -1426,8 +1426,8 @@ fun UserStatsScreen(
             }
 
             // Refer & Earn Quick Link
-            val refCode = user?.referralCode ?: "${if (isMiningOnly) "ANG" else "51C"}${user?.mobileNumber?.takeLast(5) ?: "78210"}"
-            val refLink = if (isMiningOnly) "https://angptmining.app/download?ref=$refCode" else "https://51club.app/download?ref=$refCode"
+            val refCode = user?.referralCode?.takeIf { it.isNotBlank() } ?: "SG${user?.mobileNumber?.takeLast(5) ?: "78210"}"
+            val refLink = repository?.getReferralLinkForCode(refCode) ?: "${GameRepository.PUBLIC_APK_RELEASE_URL}?ref=$refCode"
 
             Card(
                 colors = CardDefaults.cardColors(containerColor = DarkSurface),
@@ -1444,6 +1444,13 @@ fun UserStatsScreen(
                         Text("REFER & EARN (1 Refer = ₹100)", color = NeonGreen, fontWeight = FontWeight.Black, fontSize = 12.sp)
                         Text("Code: $refCode", color = GoldLight, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                     }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = refLink,
+                        color = TextSecondary,
+                        fontSize = 10.sp,
+                        maxLines = 1
+                    )
                     Spacer(modifier = Modifier.height(8.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1456,7 +1463,9 @@ fun UserStatsScreen(
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary),
                             shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("account_copy_refer_link_btn")
                         ) {
                             Icon(Icons.Default.ContentCopy, contentDescription = null, tint = DarkBackground, modifier = Modifier.size(14.dp))
                             Spacer(modifier = Modifier.width(4.dp))
@@ -1465,28 +1474,25 @@ fun UserStatsScreen(
 
                         Button(
                             onClick = {
-                                val shareMsg = if (isMiningOnly) {
-                                    "⛏️ *ANGPT MINING* ⛏️\n\n" +
-                                        "BTC, USDT, SOL, ETH, BNB, XRP Cloud Mining Plans (60D, 90D, 180D) aur Daily ROI kamaayein!\n\n" +
-                                        "🎁 *Mera Refer Code use karein: $refCode aur pao ₹100 Bonus!*\n\n" +
-                                        "📲 Download Link:\n$refLink"
-                                } else {
-                                    "👑 *51CLUB* 👑\n\n" +
-                                        "Aviator, Wingo 30s, Teen Patti, Ludo & 45+ Luxury Games khelein aur Instant UPI Payout paayein!\n\n" +
-                                        "🎁 *Mera Refer Code use karein: $refCode aur pao ₹100 Bonus!*\n\n" +
-                                        "📲 Download Link:\n$refLink"
-                                }
-
+                                val shareMsg = repository?.getReferralShareMessageForCode(refCode)
+                                    ?: "👑 *51CLUB* 👑\n\n🎁 *Mera Refer Code use karo aur pao ₹100 Free Bonus!*\n👉 Refer Code: *$refCode*\n\n📲 APK Download Link:\n$refLink\n\n⚡ App Me Seedha Kholein:\n51club://refer?ref=$refCode"
                                 val sendIntent = Intent().apply {
                                     action = Intent.ACTION_SEND
                                     putExtra(Intent.EXTRA_TEXT, shareMsg)
                                     type = "text/plain"
                                 }
-                                context.startActivity(Intent.createChooser(sendIntent, "Share Refer Link"))
+                                try {
+                                    context.startActivity(Intent.createChooser(sendIntent, "Share Refer Link"))
+                                } catch (_: Exception) {
+                                    clipboardManager.setText(AnnotatedString(shareMsg))
+                                    Toast.makeText(context, "✅ Refer Message & Link Copied!", Toast.LENGTH_SHORT).show()
+                                }
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF25D366)),
                             shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("account_share_refer_link_btn")
                         ) {
                             Icon(Icons.Default.Share, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
                             Spacer(modifier = Modifier.width(4.dp))

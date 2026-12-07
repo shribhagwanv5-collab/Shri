@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.content.Intent
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -39,12 +40,8 @@ fun PromotionAgencyScreen(
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
     val isMiningOnly by repository.isMiningOnlyMode.collectAsState()
-    val refCode = user?.referralCode ?: "164675814709"
-    val invitationLink = if (isMiningOnly) {
-        "https://angptmining.app/register?invitationCode=$refCode"
-    } else {
-        "https://51club.app/register?invitationCode=$refCode"
-    }
+    val refCode = user?.referralCode?.takeIf { it.isNotBlank() } ?: "SG${user?.mobileNumber?.takeLast(5) ?: "78210"}"
+    val invitationLink = repository.getReferralLinkForCode(refCode)
 
     Column(
         modifier = modifier
@@ -180,21 +177,51 @@ fun PromotionAgencyScreen(
 
                         Spacer(modifier = Modifier.height(16.dp))
 
-                        // Big Red INVITATION LINK Button
-                        Button(
-                            onClick = {
-                                clipboardManager.setText(AnnotatedString(invitationLink))
-                                Toast.makeText(context, "✅ Invitation Link Copied!", Toast.LENGTH_SHORT).show()
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF3D71)),
-                            shape = RoundedCornerShape(24.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
+                        // Big Red INVITATION LINK Share & Copy Row
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(Icons.Default.Share, contentDescription = null, tint = Color.White)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("INVITATION LINK", color = Color.White, fontWeight = FontWeight.Black, fontSize = 14.sp)
+                            Button(
+                                onClick = {
+                                    clipboardManager.setText(AnnotatedString(invitationLink))
+                                    val shareMsg = repository.getReferralShareMessageForCode(refCode)
+                                    val sendIntent = Intent().apply {
+                                        action = Intent.ACTION_SEND
+                                        putExtra(Intent.EXTRA_TEXT, shareMsg)
+                                        type = "text/plain"
+                                    }
+                                    try {
+                                        context.startActivity(Intent.createChooser(sendIntent, "Share Invitation Link"))
+                                    } catch (_: Exception) {
+                                        Toast.makeText(context, "✅ Invitation Link Copied!", Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF3D71)),
+                                shape = RoundedCornerShape(24.dp),
+                                modifier = Modifier
+                                    .weight(1.4f)
+                                    .height(48.dp)
+                            ) {
+                                Icon(Icons.Default.Share, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("SHARE INVITE LINK", color = Color.White, fontWeight = FontWeight.Black, fontSize = 12.sp)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    clipboardManager.setText(AnnotatedString(invitationLink))
+                                    Toast.makeText(context, "✅ Invitation Link Copied!", Toast.LENGTH_SHORT).show()
+                                },
+                                border = BorderStroke(1.dp, Color(0xFFFF3D71)),
+                                shape = RoundedCornerShape(24.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                            ) {
+                                Icon(Icons.Default.ContentCopy, contentDescription = null, tint = Color(0xFFFF5252), modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("COPY LINK", color = Color(0xFFFF5252), fontWeight = FontWeight.Black, fontSize = 11.sp)
+                            }
                         }
 
                         Spacer(modifier = Modifier.height(12.dp))

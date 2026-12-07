@@ -244,6 +244,33 @@ fun defaultPromoCodes(): List<PromoGiftCode> = listOf(
     )
 )
 
+data class DamanSuiteConfig(
+    val isDamanHiLoEnabled: Boolean = true,
+    val damanHiLoPlayerWins: Boolean = false,
+    val damanHiLoOutcomeMode: String = "HOUSE_WIN",
+    val isDamanGoalEnabled: Boolean = true,
+    val damanGoalPlayerWins: Boolean = false,
+    val damanGoalOutcomeMode: String = "HOUSE_WIN",
+    val isDamanTowerEnabled: Boolean = true,
+    val damanTowerPlayerWins: Boolean = false,
+    val damanTowerOutcomeMode: String = "HOUSE_WIN",
+    val isDamanFishingEnabled: Boolean = true,
+    val damanFishingPlayerWins: Boolean = false,
+    val damanFishingOutcomeMode: String = "HOUSE_WIN",
+    val isDamanKenoEnabled: Boolean = true,
+    val damanKenoPlayerWins: Boolean = false,
+    val damanKenoOutcomeMode: String = "HOUSE_WIN",
+    val isDaman7UpDownEnabled: Boolean = true,
+    val daman7UpDownPlayerWins: Boolean = false,
+    val daman7UpDownOutcomeMode: String = "HOUSE_WIN",
+    val isDamanJhandiMundaEnabled: Boolean = true,
+    val damanJhandiMundaPlayerWins: Boolean = false,
+    val damanJhandiMundaOutcomeMode: String = "HOUSE_WIN",
+    val isDamanCoinFlipEnabled: Boolean = true,
+    val damanCoinFlipPlayerWins: Boolean = false,
+    val damanCoinFlipOutcomeMode: String = "HOUSE_WIN"
+)
+
 data class AdminConfig(
     val masterPin: String = "8888",
     val maintenanceMode: Boolean = false,
@@ -523,6 +550,9 @@ data class AdminConfig(
     val dice91PlayerWins: Boolean = false,
     val dice91OutcomeMode: String = "HOUSE_WIN",
 
+    // Daman Game Suite (Hi-Lo, Goal, Tower, Mega Fishing, Keno, 7 Up Down, Jhandi Munda, Coin Flip)
+    val damanSuite: DamanSuiteConfig = DamanSuiteConfig(),
+
     // Crypto Cloud Mining & Investment Hub + Account Payout GST (3% on Account Payout Only)
     val isCryptoMiningEnabled: Boolean = true,
     val cryptoMonthlyReturnPct: Double = 16.0,
@@ -538,7 +568,32 @@ data class AdminConfig(
     // NPCI e-NACH & Aadhaar e-Mandate Controls (ANGPT MINING)
     val isENachMandateEnabled: Boolean = true,
     val requireManualENachApproval: Boolean = false
-)
+) {
+    val isDamanHiLoEnabled: Boolean get() = damanSuite.isDamanHiLoEnabled
+    val damanHiLoPlayerWins: Boolean get() = damanSuite.damanHiLoPlayerWins
+    val damanHiLoOutcomeMode: String get() = damanSuite.damanHiLoOutcomeMode
+    val isDamanGoalEnabled: Boolean get() = damanSuite.isDamanGoalEnabled
+    val damanGoalPlayerWins: Boolean get() = damanSuite.damanGoalPlayerWins
+    val damanGoalOutcomeMode: String get() = damanSuite.damanGoalOutcomeMode
+    val isDamanTowerEnabled: Boolean get() = damanSuite.isDamanTowerEnabled
+    val damanTowerPlayerWins: Boolean get() = damanSuite.damanTowerPlayerWins
+    val damanTowerOutcomeMode: String get() = damanSuite.damanTowerOutcomeMode
+    val isDamanFishingEnabled: Boolean get() = damanSuite.isDamanFishingEnabled
+    val damanFishingPlayerWins: Boolean get() = damanSuite.damanFishingPlayerWins
+    val damanFishingOutcomeMode: String get() = damanSuite.damanFishingOutcomeMode
+    val isDamanKenoEnabled: Boolean get() = damanSuite.isDamanKenoEnabled
+    val damanKenoPlayerWins: Boolean get() = damanSuite.damanKenoPlayerWins
+    val damanKenoOutcomeMode: String get() = damanSuite.damanKenoOutcomeMode
+    val isDaman7UpDownEnabled: Boolean get() = damanSuite.isDaman7UpDownEnabled
+    val daman7UpDownPlayerWins: Boolean get() = damanSuite.daman7UpDownPlayerWins
+    val daman7UpDownOutcomeMode: String get() = damanSuite.daman7UpDownOutcomeMode
+    val isDamanJhandiMundaEnabled: Boolean get() = damanSuite.isDamanJhandiMundaEnabled
+    val damanJhandiMundaPlayerWins: Boolean get() = damanSuite.damanJhandiMundaPlayerWins
+    val damanJhandiMundaOutcomeMode: String get() = damanSuite.damanJhandiMundaOutcomeMode
+    val isDamanCoinFlipEnabled: Boolean get() = damanSuite.isDamanCoinFlipEnabled
+    val damanCoinFlipPlayerWins: Boolean get() = damanSuite.damanCoinFlipPlayerWins
+    val damanCoinFlipOutcomeMode: String get() = damanSuite.damanCoinFlipOutcomeMode
+}
 
 enum class AviatorProvider(
     val id: String,
@@ -622,7 +677,11 @@ data class ProviderPublicState(
     val queuedBet1: Double? = null,
     val queuedBet2: Double? = null,
     val autoCashout1: Double? = null,
-    val autoCashout2: Double? = null
+    val autoCashout2: Double? = null,
+    val serverSeedHash: String = "",
+    val clientSeed: String = "",
+    val nonce: Long = 1L,
+    val revealedServerSeed: String? = null
 )
 
 data class AviatorLiveBetRecord(
@@ -637,7 +696,9 @@ data class AviatorLiveBetRecord(
     val timestamp: Long = System.currentTimeMillis(),
     val isRealPlayer: Boolean = false,
     val gameName: String = "Spribe Aviator ✈️",
-    val betDetails: String = "Live Bet"
+    val betDetails: String = "Live Bet",
+    val autoCashoutTarget: Double? = null,
+    val roundId: String = ""
 )
 
 data class EmailAlertLog(

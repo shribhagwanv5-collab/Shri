@@ -1386,4 +1386,217 @@ class ExampleRobolectricTest {
     assertEquals(true, com.example.ui.components.matchesGameScreen(AppScreen.DICE_91, "Dice 91 Roll"))
     assertEquals(false, com.example.ui.components.matchesGameScreen(AppScreen.LIMBO_91, "Plinko 91 Pro"))
   }
+
+  @Test
+  fun referralLinksExtractParseDeepLinkAndApplyDuringSignupAndSettings() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val instanceField = GameRepository::class.java.getDeclaredField("instance")
+    instanceField.isAccessible = true
+    instanceField.set(null, null)
+
+    val repo = GameRepository.getInstance(context)
+
+    // 1. Real release link generation (no dead fake domains)
+    val generated = repo.getReferralLinkForCode("SG91234")
+    assertEquals("${GameRepository.PUBLIC_APK_RELEASE_URL}?ref=SG91234", generated)
+    assertEquals(false, generated.contains("51club.app"))
+    assertEquals(false, generated.contains("angptmining.app"))
+
+    // 2. Extract code from full URLs, deep links, legacy URLs, and WhatsApp share messages
+    assertEquals("SG91234", GameRepository.extractReferralCode(generated))
+    assertEquals("SG91234", GameRepository.extractReferralCode("51club://refer?ref=SG91234"))
+    assertEquals("CLUB54321", GameRepository.extractReferralCode("https://51club.app/register?invitationCode=CLUB54321"))
+    assertEquals("SG91234", GameRepository.extractReferralCode(repo.getReferralShareMessageForCode("SG91234")))
+
+    // 3. Intent extraction
+    val deepIntent = android.content.Intent(
+      android.content.Intent.ACTION_VIEW,
+      android.net.Uri.parse("51club://refer?ref=SG55667")
+    )
+    assertEquals("SG55667", GameRepository.extractReferralFromIntent(deepIntent))
+
+    // 4. Register referrer & verify full URL works during Sign Up
+    val referrerRes = repo.registerUser(name = "Referrer One", mobile = "9811100011", pin = "1234")
+    assertEquals(true, referrerRes.isSuccess)
+    val referrerCode = referrerRes.getOrNull()!!.referralCode
+    val referrerUrl = repo.getReferralLinkForCode(referrerCode)
+
+    repo.logout()
+    val friend1Res = repo.registerUser(
+      name = "Friend Via Link",
+      mobile = "9811100012",
+      pin = "1234",
+      referralCode = referrerUrl
+    )
+    assertEquals(true, friend1Res.isSuccess)
+    assertEquals("9811100011", friend1Res.getOrNull()!!.referredBy)
+    assertEquals(100.0, friend1Res.getOrNull()!!.wallet.bonusBalance, 0.01)
+    assertEquals(1, repo.allUsers.value.first { it.mobileNumber == "9811100011" }.totalReferrals)
+
+    // 5. Existing user pasting full deep link in Settings/Account applies bonus & increments count
+    repo.logout()
+    val friend2Res = repo.registerUser(name = "Friend Settings", mobile = "9811100013", pin = "1234")
+    assertEquals(true, friend2Res.isSuccess)
+    var applyResult: Result<String>? = null
+    repo.applyReferralCodeInSettings("51club://refer?ref=$referrerCode") { applyResult = it }
+    org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+      .idleFor(java.time.Duration.ofMillis(2500))
+    assertEquals(true, applyResult?.isSuccess)
+    assertEquals("9811100011", repo.currentUser.value?.referredBy)
+
+    val updatedReferrer = repo.allUsers.value.first { it.mobileNumber == "9811100011" }
+    assertEquals(2, updatedReferrer.totalReferrals)
+  }
+
+  @Test
+  fun damanGamesSuiteSupportsTogglesOutcomeControlsAndHistoryMatching() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val repo = GameRepository.getInstance(context)
+
+    val damanKeys = listOf(
+      "damanHiLo", "damanGoal", "damanTower", "damanFishing",
+      "damanKeno", "daman7UpDown", "damanJhandiMunda", "damanCoinFlip"
+    )
+    damanKeys.forEach { repo.toggleNewGame(it, false) }
+    val offCfg = repo.adminConfig.value
+    assertEquals(false, offCfg.isDamanHiLoEnabled)
+    assertEquals(false, offCfg.isDamanGoalEnabled)
+    assertEquals(false, offCfg.isDamanTowerEnabled)
+    assertEquals(false, offCfg.isDamanFishingEnabled)
+    assertEquals(false, offCfg.isDamanKenoEnabled)
+    assertEquals(false, offCfg.isDaman7UpDownEnabled)
+    assertEquals(false, offCfg.isDamanJhandiMundaEnabled)
+    assertEquals(false, offCfg.isDamanCoinFlipEnabled)
+
+    damanKeys.forEach { repo.toggleNewGame(it, true) }
+    val onCfg = repo.adminConfig.value
+    assertEquals(true, onCfg.isDamanHiLoEnabled)
+    assertEquals(true, onCfg.isDamanGoalEnabled)
+    assertEquals(true, onCfg.isDamanTowerEnabled)
+    assertEquals(true, onCfg.isDamanFishingEnabled)
+    assertEquals(true, onCfg.isDamanKenoEnabled)
+    assertEquals(true, onCfg.isDaman7UpDownEnabled)
+    assertEquals(true, onCfg.isDamanJhandiMundaEnabled)
+    assertEquals(true, onCfg.isDamanCoinFlipEnabled)
+
+    repo.setDamanHiLoControl("PLAYER_WIN")
+    repo.setDamanGoalControl("FAIR")
+    repo.setDamanTowerControl("HOUSE_WIN")
+    repo.setDamanFishingControl("PLAYER_WIN")
+    repo.setDamanKenoControl("FAIR")
+    repo.setDaman7UpDownControl("PLAYER_WIN")
+    repo.setDamanJhandiMundaControl("HOUSE_WIN")
+    repo.setDamanCoinFlipControl("PLAYER_WIN")
+
+    val ctrlCfg = repo.adminConfig.value
+    assertEquals("PLAYER_WIN", ctrlCfg.damanHiLoOutcomeMode)
+    assertEquals(true, ctrlCfg.damanHiLoPlayerWins)
+    assertEquals("FAIR", ctrlCfg.damanGoalOutcomeMode)
+    assertEquals("HOUSE_WIN", ctrlCfg.damanTowerOutcomeMode)
+    assertEquals(false, ctrlCfg.damanTowerPlayerWins)
+    assertEquals("PLAYER_WIN", ctrlCfg.damanFishingOutcomeMode)
+    assertEquals("FAIR", ctrlCfg.damanKenoOutcomeMode)
+    assertEquals("PLAYER_WIN", ctrlCfg.daman7UpDownOutcomeMode)
+    assertEquals("HOUSE_WIN", ctrlCfg.damanJhandiMundaOutcomeMode)
+    assertEquals("PLAYER_WIN", ctrlCfg.damanCoinFlipOutcomeMode)
+
+    assertEquals(true, com.example.ui.components.matchesGameScreen(AppScreen.DAMAN_HILO, "Daman Hi-Lo Entry"))
+    assertEquals(true, com.example.ui.components.matchesGameScreen(AppScreen.DAMAN_GOAL, "Daman Goal Cashout"))
+    assertEquals(true, com.example.ui.components.matchesGameScreen(AppScreen.DAMAN_TOWER, "Daman Tower Entry"))
+    assertEquals(true, com.example.ui.components.matchesGameScreen(AppScreen.DAMAN_MEGA_FISHING, "Mega Fishing Catch"))
+    assertEquals(true, com.example.ui.components.matchesGameScreen(AppScreen.DAMAN_KENO, "Daman Keno Win"))
+    assertEquals(true, com.example.ui.components.matchesGameScreen(AppScreen.DAMAN_7UP_DOWN, "7 Up Down Bet"))
+    assertEquals(true, com.example.ui.components.matchesGameScreen(AppScreen.DAMAN_JHANDI_MUNDA, "Jhandi Munda Bet"))
+    assertEquals(true, com.example.ui.components.matchesGameScreen(AppScreen.DAMAN_COIN_FLIP, "Coin Flip Entry"))
+  }
+
+  @Test
+  fun aviatorProvablyFairSha256IsDeterministicVerifiableAndBetInvariant() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val instanceField = GameRepository::class.java.getDeclaredField("instance")
+    instanceField.isAccessible = true
+    instanceField.set(null, null)
+
+    val repo = GameRepository.getInstance(context)
+
+    // 1. Deterministic SHA-256 crash multiplier calculation across providers & verification
+    val serverSeed = "a1b2c3d4e5f60718293a4b5c6d7e8f90"
+    val clientSeed = "CLUB51-FAIR-2026"
+    val nonce = 42L
+    val serverHash = com.example.util.ProvablyFairEngine.sha256(serverSeed)
+
+    val crash1 = com.example.util.ProvablyFairEngine.computeAviatorCrashMultiplier(
+      serverSeed = serverSeed,
+      clientSeed = clientSeed,
+      nonce = nonce,
+      providerId = "spribe"
+    )
+    val crash2 = com.example.util.ProvablyFairEngine.computeAviatorCrashMultiplier(
+      serverSeed = serverSeed,
+      clientSeed = clientSeed,
+      nonce = nonce,
+      providerId = "spribe"
+    )
+    assertEquals(crash1, crash2, 0.0001)
+    assertEquals(true, crash1 in 1.00..1000.0)
+
+    val eagleCrash = com.example.util.ProvablyFairEngine.computeAviatorCrashMultiplier(
+      serverSeed = serverSeed,
+      clientSeed = clientSeed,
+      nonce = nonce,
+      providerId = "eagle"
+    )
+    val verifyValid = com.example.util.ProvablyFairEngine.verifyAviatorCrash(
+      serverSeed = serverSeed,
+      clientSeed = clientSeed,
+      nonce = nonce,
+      expectedServerHash = serverHash,
+      providerId = "spribe"
+    )
+    assertEquals(true, verifyValid.isServerHashValid)
+    assertEquals(crash1, verifyValid.aviatorCrashMultiplier, 0.0001)
+
+    val verifyTampered = com.example.util.ProvablyFairEngine.verifyAviatorCrash(
+      serverSeed = serverSeed + "ff",
+      clientSeed = clientSeed,
+      nonce = nonce,
+      expectedServerHash = serverHash,
+      providerId = "spribe"
+    )
+    assertEquals(false, verifyTampered.isServerHashValid)
+    assertEquals(false, eagleCrash < 1.00)
+
+    // 2. Commit-reveal invariance: client/server seed rotation commits hash before bets,
+    // and placing a bet never alters the pre-committed serverSeedHash or target crash
+    repo.setAviatorProvider(com.example.model.AviatorProvider.SPRIBE)
+    repo.updateProvablyFairClientSeed("PLAYER-AUDIT-SEED")
+    repo.rotateProvablyFairServerSeed()
+    val preBetPub = repo.providerPublicStates.value[com.example.model.AviatorProvider.SPRIBE]!!
+    assertEquals(true, preBetPub.serverSeedHash.length == 64)
+    assertEquals("PLAYER-AUDIT-SEED", preBetPub.clientSeed)
+
+    assertEquals(true, repo.loginWithMobile("9876509988", "Fair Player").isSuccess)
+    repo.adminAdjustBalance("9876509988", 5000.0, true, "DEPOSIT", "Audit seed")
+    repo.setAdminMonitorMode(false)
+
+    val preBetTarget = repo.aviatorTargetCrashDisplay.value
+    if (preBetPub.state == com.example.model.AviatorState.WAITING_BETS) {
+      val placed = repo.placeAviatorBet(500.0, panelIndex = 1, targetProvider = com.example.model.AviatorProvider.SPRIBE)
+      assertEquals(true, placed)
+      val postBetPub = repo.providerPublicStates.value[com.example.model.AviatorProvider.SPRIBE]!!
+      assertEquals(preBetPub.serverSeedHash, postBetPub.serverSeedHash)
+      assertEquals(preBetPub.nonce, postBetPub.nonce)
+      assertEquals(preBetTarget, repo.aviatorTargetCrashDisplay.value, 0.0001)
+      assertEquals(true, repo.liveAviatorBets.value.any { it.isRealPlayer && it.userMobile == "9876509988" && it.amount == 500.0 })
+    }
+
+    // 3. Admin Player Management: suspended/frozen user is blocked from placing Aviator bets
+    repo.freezeUserAccount("9876509988", "Suspended for audit")
+    assertEquals(true, repo.currentUser.value?.isFrozen)
+    val frozenBet = repo.placeAviatorBet(100.0, panelIndex = 2, targetProvider = com.example.model.AviatorProvider.SPRIBE)
+    assertEquals(false, frozenBet)
+    repo.unfreezeUserAccount("9876509988")
+    assertEquals(false, repo.currentUser.value?.isFrozen)
+  }
 }
+

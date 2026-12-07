@@ -17,6 +17,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -44,8 +45,12 @@ import com.example.toAppScreen
 import com.example.ui.components.GameLogoBadge
 import com.example.ui.components.GameLogoType
 import com.example.ui.components.InGameBetHistorySection
+import com.example.ui.components.ProvablyFairModal
 import com.example.ui.theme.*
+import com.example.util.ProvablyFairEngine
+import com.example.util.ProvablyFairVerificationResult
 import kotlinx.coroutines.flow.StateFlow
+import java.util.Locale
 
 @Composable
 fun AviatorScreen(
@@ -93,6 +98,7 @@ fun AviatorScreen(
     var snackbarMessage by remember(activeProvider) { mutableStateOf<String?>(null) }
     var betsTab by remember { mutableStateOf(0) }
     var selectedHistoryItem by remember { mutableStateOf<AviatorHistoryItem?>(null) }
+    var showProvablyFairModal by remember { mutableStateOf(false) }
 
     LaunchedEffect(activeProvider) {
         selectedHistoryItem = null
@@ -162,6 +168,36 @@ fun AviatorScreen(
                                 fontSize = 9.sp
                             ),
                             maxLines = 1
+                        )
+                    }
+                }
+
+                // Provably Fair SHA-256 Button
+                Surface(
+                    color = EmeraldAccent.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, EmeraldAccent.copy(alpha = 0.7f)),
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 36.dp)
+                        .clickable { showProvablyFairModal = true }
+                        .testTag("aviator_provably_fair_btn")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.VerifiedUser,
+                            contentDescription = "Verify Provably Fair SHA-256",
+                            tint = EmeraldAccent,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "FAIR",
+                            color = EmeraldAccent,
+                            fontWeight = FontWeight.Black,
+                            fontSize = 10.sp
                         )
                     }
                 }
@@ -353,6 +389,48 @@ fun AviatorScreen(
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            item(key = "fair_commit_strip_${activeProvider.id}") {
+                Surface(
+                    color = Color(0xFF0C1A18),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, EmeraldAccent.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showProvablyFairModal = true }
+                        .testTag("aviator_commit_strip")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                            Icon(
+                                imageVector = Icons.Default.VerifiedUser,
+                                contentDescription = "SHA-256 Round Hash",
+                                tint = EmeraldAccent,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "SHA-256 #${pubState.nonce}: ${pubState.serverSeedHash.take(14)}...",
+                                color = EmeraldAccent,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 10.sp
+                            )
+                        }
+                        Text(
+                            text = "Verify Proof ↗",
+                            color = GoldLight,
+                            fontWeight = FontWeight.Black,
+                            fontSize = 10.sp
+                        )
+                    }
+                }
+            }
+
             item(key = "flight_viewport_${activeProvider.id}") {
                 AviatorFlightViewport(
                     state = state,
@@ -801,17 +879,28 @@ fun AviatorScreen(
             }
         }
 
-        // Pattern Detail Dialog when tapping any Recent Result
+        // Cryptographic Proof Dialog when tapping any Recent Result
         if (selectedHistoryItem != null) {
             val item = selectedHistoryItem!!
+            val verifiedRes = remember(item) {
+                if (item.revealedServerSeed.isNotBlank() && item.serverSeedHash.isNotBlank()) {
+                    ProvablyFairEngine.verifyAviatorCrash(
+                        serverSeed = item.revealedServerSeed,
+                        clientSeed = item.clientSeed.ifBlank { pubState.clientSeed },
+                        nonce = item.nonce.coerceAtLeast(1L),
+                        expectedServerHash = item.serverSeedHash,
+                        providerId = item.providerId
+                    )
+                } else null
+            }
             AlertDialog(
                 onDismissRequest = { selectedHistoryItem = null },
                 containerColor = DarkSurface,
                 title = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("🎯 Round Multiplier: ", color = TextPrimary, fontSize = 16.sp)
+                        Text("🛡️ Verified Crash: ", color = TextPrimary, fontSize = 16.sp)
                         Text(
-                            "${String.format("%.2f", item.multiplier)}x",
+                            "${String.format(Locale.US, "%.2f", item.multiplier)}x",
                             color = if (item.multiplier >= 10.0) RoyalViolet else if (item.isHot) GoldPrimary else electricBlue,
                             fontWeight = FontWeight.Black,
                             fontSize = 18.sp
@@ -821,26 +910,74 @@ fun AviatorScreen(
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
-                            "Category: ${if (item.multiplier >= 10.0) "🚀 Super High Flyer (Jackpot)" else if (item.isHot) "🔥 Hot Multiplier (2x+ Profit)" else "❄️ Low Bailout (< 2x)"}",
+                            "Engine: ${item.providerId.uppercase(Locale.US)} • Nonce #${item.nonce}",
                             color = TextSecondary,
-                            fontSize = 12.sp
+                            fontSize = 11.sp
                         )
-                        Text("Verified: Stored in Firebase Provably Fair DB", color = NeonGreen, fontSize = 11.sp)
-                        Text(
-                            "Pattern insight: ${if (item.multiplier < 1.3) "Recent low crash detected - probability of high bounce in next 2 rounds increases." else "Flight peaked strongly. Use prudent stop-loss."}",
-                            color = GoldLight,
-                            fontSize = 12.sp
-                        )
+                        if (item.serverSeedHash.isNotBlank()) {
+                            Text(
+                                "Pre-Committed Hash:\n${item.serverSeedHash}",
+                                color = GoldLight,
+                                fontSize = 10.sp
+                            )
+                        }
+                        if (item.revealedServerSeed.isNotBlank()) {
+                            Text(
+                                "Revealed Server Seed:\n${item.revealedServerSeed}",
+                                color = EmeraldAccent,
+                                fontSize = 10.sp
+                            )
+                        }
+                        if (verifiedRes != null) {
+                            Surface(
+                                color = if (verifiedRes.isServerHashValid) NeonGreen.copy(alpha = 0.14f) else NeonRed.copy(alpha = 0.14f),
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(1.dp, if (verifiedRes.isServerHashValid) NeonGreen else NeonRed)
+                            ) {
+                                Text(
+                                    text = if (verifiedRes.isServerHashValid)
+                                        "✅ SHA-256 Match Confirmed • Recomputed Multiplier: ${String.format(Locale.US, "%.2f", verifiedRes.aviatorCrashMultiplier)}x"
+                                    else
+                                        "⚠️ Seed Hash Mismatch",
+                                    color = if (verifiedRes.isServerHashValid) NeonGreen else NeonRed,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 11.sp,
+                                    modifier = Modifier.padding(8.dp)
+                                )
+                            }
+                        } else {
+                            Text(
+                                "This is an initial seeded lobby sample. Live settled rounds include full SHA-256 server seed reveal for independent verification.",
+                                color = TextSecondary,
+                                fontSize = 11.sp
+                            )
+                        }
                     }
                 },
                 confirmButton = {
                     Button(
-                        onClick = { selectedHistoryItem = null },
+                        onClick = {
+                            selectedHistoryItem = null
+                            showProvablyFairModal = true
+                        },
                         colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary)
                     ) {
-                        Text("OK", color = DarkBackground, fontWeight = FontWeight.Bold)
+                        Text("OPEN VERIFIER", color = DarkBackground, fontWeight = FontWeight.Bold)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { selectedHistoryItem = null }) {
+                        Text("Close", color = TextSecondary)
                     }
                 }
+            )
+        }
+
+        if (showProvablyFairModal) {
+            ProvablyFairModal(
+                repository = repository,
+                onDismiss = { showProvablyFairModal = false },
+                initialProviderId = activeProvider.id
             )
         }
     }

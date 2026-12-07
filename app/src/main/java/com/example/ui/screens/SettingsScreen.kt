@@ -222,45 +222,100 @@ fun SettingsScreen(
                         }
                     }
 
-                    // User's own refer code row
-                    val myRefCode = currentUser?.referralCode ?: "SG78210"
+                    // User's own refer code & link row
+                    val myRefCode = currentUser?.referralCode?.takeIf { it.isNotBlank() } ?: "SG${currentUser?.mobileNumber?.takeLast(5) ?: "78210"}"
+                    val myRefLink = repository.getReferralLinkForCode(myRefCode)
                     Surface(
                         color = DarkCardSurface,
                         shape = RoundedCornerShape(10.dp),
                         border = BorderStroke(1.dp, DarkBorder),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Row(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 12.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Column {
-                                Text("Your Refer Code", color = TextSecondary, fontSize = 10.sp)
-                                Text(
-                                    text = "$myRefCode  •  Earned: ₹${(currentUser?.referralEarnings ?: 0.0).toInt()}",
-                                    color = GoldLight,
-                                    fontWeight = FontWeight.Black,
-                                    fontSize = 13.sp
-                                )
-                            }
-                            OutlinedButton(
-                                onClick = {
-                                    clipboardManager.setText(AnnotatedString(myRefCode))
-                                    Toast.makeText(context, "✅ Refer Code Copied: $myRefCode", Toast.LENGTH_SHORT).show()
-                                },
-                                border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.7f)),
-                                shape = RoundedCornerShape(8.dp),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                modifier = Modifier
-                                    .height(36.dp)
-                                    .testTag("settings_copy_my_refer_btn")
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(Icons.Default.ContentCopy, contentDescription = "Copy Code", tint = GoldPrimary, modifier = Modifier.size(14.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Copy", color = GoldLight, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                                Column {
+                                    Text("Your Refer Code", color = TextSecondary, fontSize = 10.sp)
+                                    Text(
+                                        text = "$myRefCode  •  Earned: ₹${(currentUser?.referralEarnings ?: 0.0).toInt()}",
+                                        color = GoldLight,
+                                        fontWeight = FontWeight.Black,
+                                        fontSize = 13.sp
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        clipboardManager.setText(AnnotatedString(myRefCode))
+                                        Toast.makeText(context, "✅ Refer Code Copied: $myRefCode", Toast.LENGTH_SHORT).show()
+                                    },
+                                    border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.7f)),
+                                    shape = RoundedCornerShape(8.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                    modifier = Modifier
+                                        .height(36.dp)
+                                        .testTag("settings_copy_my_refer_btn")
+                                ) {
+                                    Icon(Icons.Default.ContentCopy, contentDescription = "Copy Code", tint = GoldPrimary, modifier = Modifier.size(14.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Copy", color = GoldLight, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Button(
+                                    onClick = {
+                                        clipboardManager.setText(AnnotatedString(myRefLink))
+                                        Toast.makeText(context, "✅ Refer Link Copied!", Toast.LENGTH_SHORT).show()
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary),
+                                    shape = RoundedCornerShape(8.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(38.dp)
+                                        .testTag("settings_copy_refer_link_btn")
+                                ) {
+                                    Icon(Icons.Default.Link, contentDescription = null, tint = DarkBackground, modifier = Modifier.size(14.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Copy Link", color = DarkBackground, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                                }
+                                Button(
+                                    onClick = {
+                                        val shareMsg = repository.getReferralShareMessageForCode(myRefCode)
+                                        val sendIntent = Intent().apply {
+                                            action = Intent.ACTION_SEND
+                                            putExtra(Intent.EXTRA_TEXT, shareMsg)
+                                            type = "text/plain"
+                                        }
+                                        try {
+                                            context.startActivity(Intent.createChooser(sendIntent, "Share Refer Link"))
+                                        } catch (_: Exception) {
+                                            clipboardManager.setText(AnnotatedString(shareMsg))
+                                            Toast.makeText(context, "✅ Refer Link & Message Copied!", Toast.LENGTH_SHORT).show()
+                                        }
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF25D366)),
+                                    shape = RoundedCornerShape(8.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(38.dp)
+                                        .testTag("settings_share_refer_link_btn")
+                                ) {
+                                    Icon(Icons.Default.Share, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Share Link", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                                }
                             }
                         }
                     }
@@ -309,8 +364,8 @@ fun SettingsScreen(
                                 referCodeInput = it.uppercase()
                                 referStatusMsg = ""
                             },
-                            label = { Text("Enter Refer Code / Mobile", fontSize = 12.sp) },
-                            placeholder = { Text("e.g. SG12345 ya 10-digit mobile", fontSize = 12.sp) },
+                            label = { Text("Enter Refer Code / Link / Mobile", fontSize = 12.sp) },
+                            placeholder = { Text("e.g. SG12345, Refer Link ya Mobile", fontSize = 12.sp) },
                             singleLine = true,
                             leadingIcon = {
                                 Icon(Icons.Default.ConfirmationNumber, contentDescription = null, tint = NeonGreen)

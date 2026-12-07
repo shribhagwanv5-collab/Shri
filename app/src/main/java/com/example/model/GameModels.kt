@@ -8,7 +8,13 @@ enum class AviatorState {
 
 data class AviatorHistoryItem(
     val multiplier: Double,
-    val isHot: Boolean = multiplier >= 2.0
+    val isHot: Boolean = multiplier >= 2.0,
+    val serverSeedHash: String = "",
+    val revealedServerSeed: String = "",
+    val clientSeed: String = "",
+    val nonce: Long = 0L,
+    val providerId: String = "spribe",
+    val timestamp: Long = System.currentTimeMillis()
 )
 
 data class LiveBet(

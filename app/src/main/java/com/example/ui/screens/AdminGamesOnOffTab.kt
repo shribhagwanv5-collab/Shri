@@ -33,7 +33,7 @@ import com.example.ui.theme.*
 private data class GameSwitchItem(
     val key: String,
     val title: String,
-    val logoType: GameLogoType,
+    val logoType: GameLogoType?,
     val category: String,
     val isEnabled: Boolean
 )
@@ -98,7 +98,15 @@ fun GamesOnOffControlTab(
             GameSwitchItem("motoRacing", "Moto Racing Lottery", GameLogoType.MOTO_RACING, "LOTTERY", config.isMotoRacingEnabled),
             GameSwitchItem("limbo91", "Limbo 91 Target Multiplier", GameLogoType.LIMBO_91, "CRASH", config.isLimbo91Enabled),
             GameSwitchItem("plinko91", "Plinko 91 Pro Pyramid", GameLogoType.PLINKO_91, "ARCADE", config.isPlinko91Enabled),
-            GameSwitchItem("dice91", "Dice 91 Over/Under", GameLogoType.DICE_91, "CASINO", config.isDice91Enabled)
+            GameSwitchItem("dice91", "Dice 91 Over/Under", GameLogoType.DICE_91, "CASINO", config.isDice91Enabled),
+            GameSwitchItem("damanHiLo", "Daman Hi-Lo Card", null, "DAMAN", config.isDamanHiLoEnabled),
+            GameSwitchItem("damanGoal", "Daman Goal Shootout", null, "DAMAN", config.isDamanGoalEnabled),
+            GameSwitchItem("damanTower", "Daman Tower Climb", null, "DAMAN", config.isDamanTowerEnabled),
+            GameSwitchItem("damanFishing", "Mega Fishing (JILI)", null, "DAMAN", config.isDamanFishingEnabled),
+            GameSwitchItem("damanKeno", "Daman Keno 10-Ball", null, "DAMAN", config.isDamanKenoEnabled),
+            GameSwitchItem("daman7UpDown", "7 Up Down Lucky 7", null, "DAMAN", config.isDaman7UpDownEnabled),
+            GameSwitchItem("damanJhandiMunda", "Jhandi Munda (Langur Burja)", null, "DAMAN", config.isDamanJhandiMundaEnabled),
+            GameSwitchItem("damanCoinFlip", "Daman Coin Flip Streak", null, "DAMAN", config.isDamanCoinFlipEnabled)
         )
     }
 
@@ -323,10 +331,27 @@ fun GamesOnOffControlTab(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.weight(1f)
                     ) {
-                        GameLogoBadge(
-                            type = game.logoType,
-                            size = 46.dp
-                        )
+                        if (game.logoType != null) {
+                            GameLogoBadge(
+                                type = game.logoType,
+                                size = 46.dp
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .size(46.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(GoldPrimary.copy(alpha = 0.2f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Casino,
+                                    contentDescription = game.title,
+                                    tint = GoldPrimary,
+                                    modifier = Modifier.size(24.dp)
+                                )
+                            }
+                        }
                         Spacer(modifier = Modifier.width(12.dp))
                         Column {
                             Text(

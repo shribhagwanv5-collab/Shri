@@ -21,12 +21,30 @@
             android:name=".MainActivity"
             android:exported="true"
             android:label="@string/app_name"
+            android:launchMode="singleTop"
             android:taskAffinity="com.example.game"
             android:windowSoftInputMode="adjustResize"
             android:theme="@style/Theme.MyApplication">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="51club" android:host="refer" />
+                <data android:scheme="51club" android:host="register" />
+                <data android:scheme="51club" android:host="download" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="github.com" android:pathPrefix="/shribhagwanv5-collab/Shri" />
+                <data android:scheme="https" android:host="51club.app" />
+                <data android:scheme="https" android:host="51club.games" />
+                <data android:scheme="https" android:host="angptmining.app" />
             </intent-filter>
         </activity>
 

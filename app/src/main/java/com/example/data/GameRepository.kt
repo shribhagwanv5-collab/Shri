@@ -259,6 +259,20 @@ class GameRepository private constructor(private val context: Context) {
     private val _usedTopUpCouponCodes = MutableStateFlow<Set<String>>(emptySet())
     val usedTopUpCouponCodes: StateFlow<Set<String>> = _usedTopUpCouponCodes.asStateFlow()
 
+    private val _pendingDeepLinkReferralCode = MutableStateFlow<String?>(null)
+    val pendingDeepLinkReferralCode: StateFlow<String?> = _pendingDeepLinkReferralCode.asStateFlow()
+
+    fun setPendingDeepLinkReferralCode(rawUriOrCode: String?) {
+        val extracted = extractReferralCode(rawUriOrCode.orEmpty())
+        if (extracted.isNotBlank()) {
+            _pendingDeepLinkReferralCode.value = extracted
+        }
+    }
+
+    fun clearPendingDeepLinkReferralCode() {
+        _pendingDeepLinkReferralCode.value = null
+    }
+
     fun getTopUpCouponsForCurrentUser(): List<TopUpCoupon> {
         val mobile = _currentUser.value?.mobileNumber.orEmpty()
         val persistedUsed = if (mobile.isNotBlank()) {
@@ -398,7 +412,12 @@ class GameRepository private constructor(private val context: Context) {
         var lastObservedRemoteFlightTs: Long = 0L,
         var lastObservedRemoteMult: Double = 1.00,
         var autoCashout1: Double? = null,
-        var autoCashout2: Double? = null
+        var autoCashout2: Double? = null,
+        var roundServerSeed: String = ProvablyFairEngine.generateRandomSeed(),
+        var roundServerHash: String = "",
+        var roundClientSeed: String = "",
+        var roundNonce: Long = 0L,
+        var lastRevealedServerSeed: String? = null
     )
 
     private val aviatorLock = Any()
@@ -572,8 +591,13 @@ class GameRepository private constructor(private val context: Context) {
     private var lastObservedRemoteRoundId: String = ""
     private var lastObservedRemoteFlightTs: Long = 0L
 
-    private fun toPublicState(provider: AviatorProvider, rt: ProviderFlightRuntime): ProviderPublicState =
-        ProviderPublicState(
+    private fun toPublicState(provider: AviatorProvider, rt: ProviderFlightRuntime): ProviderPublicState {
+        val hash = rt.roundServerHash.ifBlank {
+            ProvablyFairEngine.sha256(rt.roundServerSeed).also { rt.roundServerHash = it }
+        }
+        val cSeed = rt.roundClientSeed.ifBlank { _pfClientSeed.value }
+        val nonce = rt.roundNonce.coerceAtLeast(1L)
+        return ProviderPublicState(
             provider = provider,
             state = rt.state,
             multiplier = rt.multiplier,
@@ -590,8 +614,13 @@ class GameRepository private constructor(private val context: Context) {
             queuedBet1 = rt.queuedBet1,
             queuedBet2 = rt.queuedBet2,
             autoCashout1 = rt.autoCashout1,
-            autoCashout2 = rt.autoCashout2
+            autoCashout2 = rt.autoCashout2,
+            serverSeedHash = hash,
+            clientSeed = cSeed,
+            nonce = nonce,
+            revealedServerSeed = if (rt.state == AviatorState.CRASHED) rt.lastRevealedServerSeed else null
         )
+    }
 
     private val providerMultiplierFlows: Map<AviatorProvider, MutableStateFlow<Double>> =
         AviatorProvider.values().associateWith { p -> MutableStateFlow(runtimeFor(p).multiplier) }
@@ -645,6 +674,16 @@ class GameRepository private constructor(private val context: Context) {
         _aviatorAutoCashout1.value = rt.autoCashout1
         _aviatorAutoCashout2.value = rt.autoCashout2
         _aviatorTargetCrashDisplay.value = rt.targetCrash
+        if (rt.roundServerHash.isNotBlank()) {
+            pfCurrentServerSeed = rt.roundServerSeed
+            _pfServerSeedHash.value = rt.roundServerHash
+        }
+        if (rt.roundNonce > 0L) {
+            _pfNonce.value = rt.roundNonce
+        }
+        if (!rt.lastRevealedServerSeed.isNullOrBlank()) {
+            _pfLastRevealedServerSeed.value = rt.lastRevealedServerSeed
+        }
         myActiveBet1Id = rt.activeBet1Id
         myActiveBet2Id = rt.activeBet2Id
         lastSettledCrashRoundId = rt.lastSettledRoundId
@@ -660,10 +699,22 @@ class GameRepository private constructor(private val context: Context) {
     private fun recordProviderCrashHistory(
         provider: AviatorProvider,
         crashedAt: Double,
-        writeToCloud: Boolean
+        writeToCloud: Boolean,
+        serverSeedHash: String = "",
+        revealedServerSeed: String = "",
+        clientSeed: String = "",
+        nonce: Long = 0L
     ) {
-        if (crashedAt <= 1.0) return
-        val item = AviatorHistoryItem(crashedAt, isHot = crashedAt >= 2.0)
+        if (crashedAt < 1.00) return
+        val item = AviatorHistoryItem(
+            multiplier = crashedAt,
+            isHot = crashedAt >= 2.0,
+            serverSeedHash = serverSeedHash,
+            revealedServerSeed = revealedServerSeed,
+            clientSeed = clientSeed,
+            nonce = nonce,
+            providerId = provider.id
+        )
         val updatedHist = synchronized(aviatorLock) {
             val currentMap = _providerCrashHistories.value
             val prevList = currentMap[provider] ?: defaultCrashHistoryFor(provider)
@@ -682,6 +733,10 @@ class GameRepository private constructor(private val context: Context) {
                     "isHot" to (crashedAt >= 2.0),
                     "providerId" to provider.id,
                     "providerName" to provider.brandName,
+                    "serverSeedHash" to serverSeedHash,
+                    "revealedServerSeed" to revealedServerSeed,
+                    "clientSeed" to clientSeed,
+                    "nonce" to nonce,
                     "timestamp" to now
                 )
             )
@@ -822,6 +877,14 @@ class GameRepository private constructor(private val context: Context) {
                 put("isLimbo91Enabled", cfg.isLimbo91Enabled)
                 put("isPlinko91Enabled", cfg.isPlinko91Enabled)
                 put("isDice91Enabled", cfg.isDice91Enabled)
+                put("isDamanHiLoEnabled", cfg.isDamanHiLoEnabled)
+                put("isDamanGoalEnabled", cfg.isDamanGoalEnabled)
+                put("isDamanTowerEnabled", cfg.isDamanTowerEnabled)
+                put("isDamanFishingEnabled", cfg.isDamanFishingEnabled)
+                put("isDamanKenoEnabled", cfg.isDamanKenoEnabled)
+                put("isDaman7UpDownEnabled", cfg.isDaman7UpDownEnabled)
+                put("isDamanJhandiMundaEnabled", cfg.isDamanJhandiMundaEnabled)
+                put("isDamanCoinFlipEnabled", cfg.isDamanCoinFlipEnabled)
 
                 // Core & Featured Game Outcomes
                 put("aviatorPlayerWins", cfg.aviatorPlayerWins)
@@ -935,6 +998,28 @@ class GameRepository private constructor(private val context: Context) {
                 put("trxWinOutcomeMode", cfg.trxWinOutcomeMode)
                 put("motoRacingPlayerWins", cfg.motoRacingPlayerWins)
                 put("motoRacingOutcomeMode", cfg.motoRacingOutcomeMode)
+                put("limbo91PlayerWins", cfg.limbo91PlayerWins)
+                put("limbo91OutcomeMode", cfg.limbo91OutcomeMode)
+                put("plinko91PlayerWins", cfg.plinko91PlayerWins)
+                put("plinko91OutcomeMode", cfg.plinko91OutcomeMode)
+                put("dice91PlayerWins", cfg.dice91PlayerWins)
+                put("dice91OutcomeMode", cfg.dice91OutcomeMode)
+                put("damanHiLoPlayerWins", cfg.damanHiLoPlayerWins)
+                put("damanHiLoOutcomeMode", cfg.damanHiLoOutcomeMode)
+                put("damanGoalPlayerWins", cfg.damanGoalPlayerWins)
+                put("damanGoalOutcomeMode", cfg.damanGoalOutcomeMode)
+                put("damanTowerPlayerWins", cfg.damanTowerPlayerWins)
+                put("damanTowerOutcomeMode", cfg.damanTowerOutcomeMode)
+                put("damanFishingPlayerWins", cfg.damanFishingPlayerWins)
+                put("damanFishingOutcomeMode", cfg.damanFishingOutcomeMode)
+                put("damanKenoPlayerWins", cfg.damanKenoPlayerWins)
+                put("damanKenoOutcomeMode", cfg.damanKenoOutcomeMode)
+                put("daman7UpDownPlayerWins", cfg.daman7UpDownPlayerWins)
+                put("daman7UpDownOutcomeMode", cfg.daman7UpDownOutcomeMode)
+                put("damanJhandiMundaPlayerWins", cfg.damanJhandiMundaPlayerWins)
+                put("damanJhandiMundaOutcomeMode", cfg.damanJhandiMundaOutcomeMode)
+                put("damanCoinFlipPlayerWins", cfg.damanCoinFlipPlayerWins)
+                put("damanCoinFlipOutcomeMode", cfg.damanCoinFlipOutcomeMode)
             }
             prefs.edit().putString("admin_game_controls_json", json.toString()).apply()
         } catch (e: Exception) {
@@ -1056,6 +1141,32 @@ class GameRepository private constructor(private val context: Context) {
                 isLimbo91Enabled = j.optBoolean("isLimbo91Enabled", cur.isLimbo91Enabled),
                 isPlinko91Enabled = j.optBoolean("isPlinko91Enabled", cur.isPlinko91Enabled),
                 isDice91Enabled = j.optBoolean("isDice91Enabled", cur.isDice91Enabled),
+                damanSuite = cur.damanSuite.copy(
+                    isDamanHiLoEnabled = j.optBoolean("isDamanHiLoEnabled", cur.isDamanHiLoEnabled),
+                    isDamanGoalEnabled = j.optBoolean("isDamanGoalEnabled", cur.isDamanGoalEnabled),
+                    isDamanTowerEnabled = j.optBoolean("isDamanTowerEnabled", cur.isDamanTowerEnabled),
+                    isDamanFishingEnabled = j.optBoolean("isDamanFishingEnabled", cur.isDamanFishingEnabled),
+                    isDamanKenoEnabled = j.optBoolean("isDamanKenoEnabled", cur.isDamanKenoEnabled),
+                    isDaman7UpDownEnabled = j.optBoolean("isDaman7UpDownEnabled", cur.isDaman7UpDownEnabled),
+                    isDamanJhandiMundaEnabled = j.optBoolean("isDamanJhandiMundaEnabled", cur.isDamanJhandiMundaEnabled),
+                    isDamanCoinFlipEnabled = j.optBoolean("isDamanCoinFlipEnabled", cur.isDamanCoinFlipEnabled),
+                    damanHiLoPlayerWins = j.optBoolean("damanHiLoPlayerWins", cur.damanHiLoPlayerWins),
+                    damanHiLoOutcomeMode = j.optString("damanHiLoOutcomeMode", cur.damanHiLoOutcomeMode),
+                    damanGoalPlayerWins = j.optBoolean("damanGoalPlayerWins", cur.damanGoalPlayerWins),
+                    damanGoalOutcomeMode = j.optString("damanGoalOutcomeMode", cur.damanGoalOutcomeMode),
+                    damanTowerPlayerWins = j.optBoolean("damanTowerPlayerWins", cur.damanTowerPlayerWins),
+                    damanTowerOutcomeMode = j.optString("damanTowerOutcomeMode", cur.damanTowerOutcomeMode),
+                    damanFishingPlayerWins = j.optBoolean("damanFishingPlayerWins", cur.damanFishingPlayerWins),
+                    damanFishingOutcomeMode = j.optString("damanFishingOutcomeMode", cur.damanFishingOutcomeMode),
+                    damanKenoPlayerWins = j.optBoolean("damanKenoPlayerWins", cur.damanKenoPlayerWins),
+                    damanKenoOutcomeMode = j.optString("damanKenoOutcomeMode", cur.damanKenoOutcomeMode),
+                    daman7UpDownPlayerWins = j.optBoolean("daman7UpDownPlayerWins", cur.daman7UpDownPlayerWins),
+                    daman7UpDownOutcomeMode = j.optString("daman7UpDownOutcomeMode", cur.daman7UpDownOutcomeMode),
+                    damanJhandiMundaPlayerWins = j.optBoolean("damanJhandiMundaPlayerWins", cur.damanJhandiMundaPlayerWins),
+                    damanJhandiMundaOutcomeMode = j.optString("damanJhandiMundaOutcomeMode", cur.damanJhandiMundaOutcomeMode),
+                    damanCoinFlipPlayerWins = j.optBoolean("damanCoinFlipPlayerWins", cur.damanCoinFlipPlayerWins),
+                    damanCoinFlipOutcomeMode = j.optString("damanCoinFlipOutcomeMode", cur.damanCoinFlipOutcomeMode)
+                ),
 
                 aviatorPlayerWins = j.optBoolean("aviatorPlayerWins", cur.aviatorPlayerWins),
                 aviatorOutcomeMode = j.optString("aviatorOutcomeMode", cur.aviatorOutcomeMode),
@@ -1726,6 +1837,32 @@ class GameRepository private constructor(private val context: Context) {
                         isLimbo91Enabled = data["isLimbo91Enabled"] as? Boolean ?: _adminConfig.value.isLimbo91Enabled,
                         isPlinko91Enabled = data["isPlinko91Enabled"] as? Boolean ?: _adminConfig.value.isPlinko91Enabled,
                         isDice91Enabled = data["isDice91Enabled"] as? Boolean ?: _adminConfig.value.isDice91Enabled,
+                        damanSuite = _adminConfig.value.damanSuite.copy(
+                            isDamanHiLoEnabled = data["isDamanHiLoEnabled"] as? Boolean ?: _adminConfig.value.isDamanHiLoEnabled,
+                            isDamanGoalEnabled = data["isDamanGoalEnabled"] as? Boolean ?: _adminConfig.value.isDamanGoalEnabled,
+                            isDamanTowerEnabled = data["isDamanTowerEnabled"] as? Boolean ?: _adminConfig.value.isDamanTowerEnabled,
+                            isDamanFishingEnabled = data["isDamanFishingEnabled"] as? Boolean ?: _adminConfig.value.isDamanFishingEnabled,
+                            isDamanKenoEnabled = data["isDamanKenoEnabled"] as? Boolean ?: _adminConfig.value.isDamanKenoEnabled,
+                            isDaman7UpDownEnabled = data["isDaman7UpDownEnabled"] as? Boolean ?: _adminConfig.value.isDaman7UpDownEnabled,
+                            isDamanJhandiMundaEnabled = data["isDamanJhandiMundaEnabled"] as? Boolean ?: _adminConfig.value.isDamanJhandiMundaEnabled,
+                            isDamanCoinFlipEnabled = data["isDamanCoinFlipEnabled"] as? Boolean ?: _adminConfig.value.isDamanCoinFlipEnabled,
+                            damanHiLoPlayerWins = data["damanHiLoPlayerWins"] as? Boolean ?: _adminConfig.value.damanHiLoPlayerWins,
+                            damanHiLoOutcomeMode = data["damanHiLoOutcomeMode"] as? String ?: _adminConfig.value.damanHiLoOutcomeMode,
+                            damanGoalPlayerWins = data["damanGoalPlayerWins"] as? Boolean ?: _adminConfig.value.damanGoalPlayerWins,
+                            damanGoalOutcomeMode = data["damanGoalOutcomeMode"] as? String ?: _adminConfig.value.damanGoalOutcomeMode,
+                            damanTowerPlayerWins = data["damanTowerPlayerWins"] as? Boolean ?: _adminConfig.value.damanTowerPlayerWins,
+                            damanTowerOutcomeMode = data["damanTowerOutcomeMode"] as? String ?: _adminConfig.value.damanTowerOutcomeMode,
+                            damanFishingPlayerWins = data["damanFishingPlayerWins"] as? Boolean ?: _adminConfig.value.damanFishingPlayerWins,
+                            damanFishingOutcomeMode = data["damanFishingOutcomeMode"] as? String ?: _adminConfig.value.damanFishingOutcomeMode,
+                            damanKenoPlayerWins = data["damanKenoPlayerWins"] as? Boolean ?: _adminConfig.value.damanKenoPlayerWins,
+                            damanKenoOutcomeMode = data["damanKenoOutcomeMode"] as? String ?: _adminConfig.value.damanKenoOutcomeMode,
+                            daman7UpDownPlayerWins = data["daman7UpDownPlayerWins"] as? Boolean ?: _adminConfig.value.daman7UpDownPlayerWins,
+                            daman7UpDownOutcomeMode = data["daman7UpDownOutcomeMode"] as? String ?: _adminConfig.value.daman7UpDownOutcomeMode,
+                            damanJhandiMundaPlayerWins = data["damanJhandiMundaPlayerWins"] as? Boolean ?: _adminConfig.value.damanJhandiMundaPlayerWins,
+                            damanJhandiMundaOutcomeMode = data["damanJhandiMundaOutcomeMode"] as? String ?: _adminConfig.value.damanJhandiMundaOutcomeMode,
+                            damanCoinFlipPlayerWins = data["damanCoinFlipPlayerWins"] as? Boolean ?: _adminConfig.value.damanCoinFlipPlayerWins,
+                            damanCoinFlipOutcomeMode = data["damanCoinFlipOutcomeMode"] as? String ?: _adminConfig.value.damanCoinFlipOutcomeMode
+                        ),
                         masterPin = (data["masterPin"] as? String)?.takeIf { it.length == 4 } ?: _adminConfig.value.masterPin,
 
                         minDepositAmount = minDep,
@@ -2271,8 +2408,7 @@ class GameRepository private constructor(private val context: Context) {
                             (localUser.wallet.totalBalance > 0.0 &&
                                 resolvedCloudUser.wallet.totalBalance == 0.0 &&
                                 cloudAdminAt == 0L) ||
-                            (localUpdatedAt > cloudUpdatedAt &&
-                                snapshot.metadata.isFromCache)
+                            (localUpdatedAt > cloudUpdatedAt)
                         )
                         if (keepLocal) {
                             mergedMap[mobile] = localUser
@@ -2389,7 +2525,7 @@ class GameRepository private constructor(private val context: Context) {
         // 5. Listen to live player Aviator & all games bets in Firestore (Cross-phone real-time sync)
         aviatorBetsListener = fs.collection("aviatorBets")
             .orderBy("timestamp", com.google.firebase.firestore.Query.Direction.DESCENDING)
-            .limit(30)
+            .limit(40)
             .addSnapshotListener { snapshot, error ->
                 if (error != null || snapshot == null) return@addSnapshotListener
                 try {
@@ -2410,7 +2546,24 @@ class GameRepository private constructor(private val context: Context) {
                         val isReal = doc.getBoolean("isRealPlayer") ?: (doc.get("isRealPlayer") as? Boolean ?: true)
                         val gName = doc.getString("gameName") ?: "✈️ Spribe Aviator"
                         val bDet = doc.getString("betDetails") ?: "Live Bet"
-                        AviatorLiveBetRecord(bId, uId, uName, uMobile, amt, mult, winAmt, st, ts, isReal, gName, bDet)
+                        val autoCo = (doc.get("autoCashoutTarget") as? Number)?.toDouble()
+                        val rndId = doc.getString("roundId") ?: ""
+                        AviatorLiveBetRecord(
+                            betId = bId,
+                            userId = uId,
+                            userName = uName,
+                            userMobile = uMobile,
+                            amount = amt,
+                            cashedOutMultiplier = mult,
+                            winAmount = winAmt,
+                            status = st,
+                            timestamp = ts,
+                            isRealPlayer = isReal,
+                            gameName = gName,
+                            betDetails = bDet,
+                            autoCashoutTarget = autoCo,
+                            roundId = rndId
+                        )
                     }.filter { it.isRealPlayer && (it.status == "ACTIVE" || (System.currentTimeMillis() - it.timestamp) < 3600000L) }
                      .sortedWith(compareByDescending<AviatorLiveBetRecord> { it.status == "ACTIVE" }.thenByDescending { it.timestamp })
 
@@ -2433,9 +2586,24 @@ class GameRepository private constructor(private val context: Context) {
                         val isHot = doc.getBoolean("isHot") ?: (mult >= 2.0)
                         val ts = doc.getLong("timestamp") ?: 0L
                         val pId = doc.getString("providerId") ?: "spribe"
+                        val hash = doc.getString("serverSeedHash") ?: ""
+                        val seed = doc.getString("revealedServerSeed") ?: ""
+                        val cSeed = doc.getString("clientSeed") ?: ""
+                        val nonce = (doc.get("nonce") as? Number)?.toLong() ?: 0L
                         val prov = AviatorProvider.values().find { it.id == pId } ?: AviatorProvider.SPRIBE
                         grouped.getOrPut(prov) { mutableListOf() }
-                            .add(AviatorHistoryItem(mult, isHot) to ts)
+                            .add(
+                                AviatorHistoryItem(
+                                    multiplier = mult,
+                                    isHot = isHot,
+                                    serverSeedHash = hash,
+                                    revealedServerSeed = seed,
+                                    clientSeed = cSeed,
+                                    nonce = nonce,
+                                    providerId = pId,
+                                    timestamp = ts
+                                ) to ts
+                            )
                     }
                     if (grouped.isNotEmpty()) {
                         val nextMap = _providerCrashHistories.value.toMutableMap()
@@ -2477,11 +2645,15 @@ class GameRepository private constructor(private val context: Context) {
                     val remoteStateStr = snapshot.getString("state") ?: return@addSnapshotListener
                     val remoteMult = sanitizeMoney(snapshot.getDouble("multiplier"), 1000.0).coerceAtLeast(1.00)
                     val remoteCountdown = snapshot.getLong("countdown")?.toInt() ?: 5
-                    val remoteTargetCrash = sanitizeMoney(snapshot.getDouble("targetCrash"), 1000.0).coerceAtLeast(1.01)
+                    val remoteTargetCrash = sanitizeMoney(snapshot.getDouble("targetCrash"), 1000.0).coerceAtLeast(1.00)
                     val remoteRoundId = snapshot.getString("roundId") ?: ""
                     val remoteTs = snapshot.getLong("timestamp") ?: 0L
                     val remoteOnline = snapshot.getLong("onlinePlayers")?.toInt()
                     val remoteProviderId = snapshot.getString("providerId") ?: AviatorProvider.SPRIBE.id
+                    val remoteServerHash = snapshot.getString("serverSeedHash") ?: ""
+                    val remoteClientSeed = snapshot.getString("clientSeed") ?: ""
+                    val remoteNonce = (snapshot.get("nonce") as? Number)?.toLong() ?: 1L
+                    val remoteRevealedSeed = snapshot.getString("revealedServerSeed") ?: ""
                     val remoteProvider = AviatorProvider.values().find { it.id == remoteProviderId } ?: AviatorProvider.SPRIBE
                     val activeProvider = _adminConfig.value.selectedAviatorProvider
 
@@ -2524,6 +2696,9 @@ class GameRepository private constructor(private val context: Context) {
 
                     rt.targetCrash = remoteTargetCrash
                     rt.lastObservedRemoteMult = remoteMult
+                    if (remoteServerHash.isNotBlank()) rt.roundServerHash = remoteServerHash
+                    if (remoteClientSeed.isNotBlank()) rt.roundClientSeed = remoteClientSeed
+                    if (remoteNonce > 0L) rt.roundNonce = remoteNonce
 
                     when (remoteStateStr) {
                         "WAITING_BETS" -> {
@@ -2534,6 +2709,7 @@ class GameRepository private constructor(private val context: Context) {
                             rt.state = AviatorState.WAITING_BETS
                             rt.multiplier = 1.00
                             rt.countdown = remoteCountdown
+                            rt.lastRevealedServerSeed = null
                             if (isNewRound || prevState != AviatorState.WAITING_BETS) {
                                 rt.wonAmount1 = null
                                 rt.wonAmount2 = null
@@ -2559,17 +2735,46 @@ class GameRepository private constructor(private val context: Context) {
                             updateSimulatedCashouts(remoteMult, remoteProvider)
                         }
                         "CRASHED" -> {
+                            val wasAlreadyCrashedThisRound = rt.state == AviatorState.CRASHED && rt.lastObservedRemoteRoundId == remoteRoundId
                             rt.lastObservedRemoteRoundId = remoteRoundId
                             rt.roundId = remoteRoundId
                             rt.state = AviatorState.CRASHED
                             rt.multiplier = remoteMult
+                            if (remoteRevealedSeed.isNotBlank()) {
+                                rt.lastRevealedServerSeed = remoteRevealedSeed
+                                rt.roundServerSeed = remoteRevealedSeed
+                            }
                             if (!isAdminMonitorOnly) {
                                 settleUnclaimedAviatorLosses(remoteRoundId, remoteMult, remoteProvider)
                             }
-                            if (remoteMult > 1.0) {
-                                val exists = _providerCrashHistories.value[remoteProvider]?.firstOrNull()?.multiplier == remoteMult
+                            if (remoteMult >= 1.00 && !wasAlreadyCrashedThisRound) {
+                                val exists = _providerCrashHistories.value[remoteProvider]?.firstOrNull()?.let {
+                                    it.multiplier == remoteMult && it.nonce == remoteNonce && remoteNonce > 0L
+                                } == true
                                 if (!exists) {
-                                    recordProviderCrashHistory(remoteProvider, remoteMult, writeToCloud = false)
+                                    recordProviderCrashHistory(
+                                        provider = remoteProvider,
+                                        crashedAt = remoteMult,
+                                        writeToCloud = false,
+                                        serverSeedHash = remoteServerHash,
+                                        revealedServerSeed = remoteRevealedSeed,
+                                        clientSeed = remoteClientSeed,
+                                        nonce = remoteNonce
+                                    )
+                                }
+                                if (remoteRevealedSeed.isNotBlank() && remoteServerHash.isNotBlank()) {
+                                    val proof = ProvablyFairEngine.createProofSnapshot(
+                                        gameName = remoteProvider.brandName,
+                                        currentServerSeed = remoteRevealedSeed,
+                                        clientSeed = remoteClientSeed.ifBlank { _pfClientSeed.value },
+                                        nonce = remoteNonce.coerceAtLeast(1L),
+                                        summaryOutcome = "Crashed @ ${round2(remoteMult)}x",
+                                        providerId = remoteProvider.id,
+                                        aviatorCrashMultiplierOverride = round2(remoteMult)
+                                    )
+                                    _pfRecentProofs.value = (listOf(proof) + _pfRecentProofs.value.filterNot {
+                                        it.nonce == proof.nonce && it.serverSeedHash == proof.serverSeedHash
+                                    }).take(20)
                                 }
                             }
                         }
@@ -3085,40 +3290,42 @@ class GameRepository private constructor(private val context: Context) {
             return Result.failure(Exception("This mobile number is already registered! Please switch to Login."))
         }
 
-        val cleanRef = referralCode.trim()
+        val cleanRef = extractReferralCode(referralCode)
         var welcomeBonus = 0.0
         var referredByMobile = ""
 
         // Referral reward: 1 refer = 100 rupees for referrer + 100 rupees welcome bonus for new player!
-        if (cleanRef.isNotBlank()) {
-            val referrer = _allUsers.value.find {
-                it.referralCode.equals(cleanRef, ignoreCase = true) || it.mobileNumber == cleanRef
-            } ?: loadUserFromPrefs(cleanRef)
+        val localReferrer = if (cleanRef.isNotBlank()) {
+            val cleanRefDigits = cleanRef.filter { it.isDigit() }.takeLast(10)
+            _allUsers.value.find {
+                it.referralCode.equals(cleanRef, ignoreCase = true) ||
+                    (cleanRefDigits.length == 10 && it.mobileNumber == cleanRefDigits)
+            } ?: (if (cleanRefDigits.length == 10) loadUserFromPrefs(cleanRefDigits) else null)
+        } else null
 
-            if (referrer != null) {
-                referredByMobile = referrer.mobileNumber
-                val updatedReferrer = referrer.copy(
-                    wallet = referrer.wallet.copy(bonusBalance = referrer.wallet.bonusBalance + 100.0),
-                    totalReferrals = referrer.totalReferrals + 1,
-                    referralEarnings = referrer.referralEarnings + 100.0
-                )
-                updateUserInList(updatedReferrer)
-                syncUserToCloud(updatedReferrer)
+        if (localReferrer != null && localReferrer.mobileNumber != cleanMobile) {
+            referredByMobile = localReferrer.mobileNumber
+            val updatedReferrer = localReferrer.copy(
+                wallet = localReferrer.wallet.copy(bonusBalance = localReferrer.wallet.bonusBalance + 100.0),
+                totalReferrals = localReferrer.totalReferrals + 1,
+                referralEarnings = localReferrer.referralEarnings + 100.0
+            )
+            updateUserInList(updatedReferrer)
+            syncUserToCloud(updatedReferrer, isAdminAction = true)
 
-                addTransaction(
-                    TransactionRecord(
-                        id = "REF-${System.currentTimeMillis() % 100000}",
-                        userName = referrer.name,
-                        userMobile = referrer.mobileNumber,
-                        type = TransactionType.GAME_WIN,
-                        amount = 100.0,
-                        status = TransactionStatus.APPROVED,
-                        paymentMethod = "Referral Bonus",
-                        remarks = "1 Refer = ₹100 reward for inviting $name ($cleanMobile)"
-                    )
+            addTransaction(
+                TransactionRecord(
+                    id = "REF-${System.currentTimeMillis() % 100000}",
+                    userName = localReferrer.name,
+                    userMobile = localReferrer.mobileNumber,
+                    type = TransactionType.GAME_WIN,
+                    amount = 100.0,
+                    status = TransactionStatus.APPROVED,
+                    paymentMethod = "Referral Bonus",
+                    remarks = "1 Refer = ₹100 reward for inviting $name ($cleanMobile)"
                 )
-                welcomeBonus = 100.0
-            }
+            )
+            welcomeBonus = 100.0
         }
 
         val newUser = User(
@@ -3163,6 +3370,11 @@ class GameRepository private constructor(private val context: Context) {
 
         syncUserToCloud(newUser)
         setupUserDocListener(newUser.mobileNumber)
+
+        // On a fresh device install, referrer may only exist in Firestore cloud: resolve & credit automatically
+        if (cleanRef.isNotBlank() && localReferrer == null) {
+            applyReferralCodeInSettings(cleanRef) { }
+        }
 
         return Result.success(newUser)
     }
@@ -4153,26 +4365,41 @@ class GameRepository private constructor(private val context: Context) {
     // =========================================================================
 
     fun getReferralLink(user: User): String {
-        return if (_isMiningOnlyMode.value) {
-            "https://angptmining.app/download?ref=${user.referralCode}"
-        } else {
-            "https://51club.app/download?ref=${user.referralCode}"
-        }
+        return getReferralLinkForCode(user.referralCode)
+    }
+
+    fun getReferralLinkForCode(refCode: String): String {
+        val clean = extractReferralCode(refCode).ifBlank { "SG78210" }
+        return "$PUBLIC_APK_RELEASE_URL?ref=$clean"
+    }
+
+    fun getDeepReferralLinkForCode(refCode: String): String {
+        val clean = extractReferralCode(refCode).ifBlank { "SG78210" }
+        return "51club://refer?ref=$clean"
     }
 
     fun getReferralShareMessage(user: User): String {
+        return getReferralShareMessageForCode(user.referralCode)
+    }
+
+    fun getReferralShareMessageForCode(refCode: String): String {
+        val clean = extractReferralCode(refCode).ifBlank { "SG78210" }
+        val downloadUrl = getReferralLinkForCode(clean)
+        val appOpenUrl = getDeepReferralLinkForCode(clean)
         return if (_isMiningOnlyMode.value) {
             "👑 *ANGPT MINING* 👑\n\n" +
                 "Live APY Bitcoin Cloud Mining, 60D / 90D / 180D Plans & Dual ₹ INR + USDT Rewards!\n\n" +
                 "🎁 *Mera Refer Code use karo aur pao ₹100 Free Bonus!*\n" +
-                "👉 Refer Code: *${user.referralCode}*\n\n" +
-                "📲 App Download Link:\nhttps://angptmining.app/download?ref=${user.referralCode}"
+                "👉 Refer Code: *$clean*\n\n" +
+                "📲 App Download Link:\n$downloadUrl\n\n" +
+                "⚡ Direct App Open:\n$appOpenUrl"
         } else {
             "👑 *51CLUB* 👑\n\n" +
-                "Play Aviator, Wingo, Teen Patti, Live Casino & Sports with Instant UPI Withdrawals!\n\n" +
+                "Aviator, Wingo, Limbo 91, Plinko 91, Dice 91 & 45+ Luxury Games khelein aur Instant UPI Payout paayein!\n\n" +
                 "🎁 *Mera Refer Code use karo aur pao ₹100 Free Bonus!*\n" +
-                "👉 Refer Code: *${user.referralCode}*\n\n" +
-                "📲 App Download Link:\nhttps://51club.app/download?ref=${user.referralCode}"
+                "👉 Refer Code: *$clean*\n\n" +
+                "📲 APK Download Link:\n$downloadUrl\n\n" +
+                "⚡ App Me Seedha Kholein:\n$appOpenUrl"
         }
     }
 
@@ -4212,9 +4439,9 @@ class GameRepository private constructor(private val context: Context) {
             onResult(Result.failure(Exception("Pehle account me login karein")))
             return
         }
-        val cleanCode = rawCode.trim()
+        val cleanCode = extractReferralCode(rawCode)
         if (cleanCode.isBlank()) {
-            onResult(Result.failure(Exception("Kripya sahi Refer Code ya Referrer Mobile Number dalein")))
+            onResult(Result.failure(Exception("Kripya sahi Refer Code, Refer Link ya Referrer Mobile Number dalein")))
             return
         }
         if (cur.referredBy.isNotBlank()) {
@@ -4315,26 +4542,60 @@ class GameRepository private constructor(private val context: Context) {
 
         // Fetch freshest referrer record from Firestore so refer count never overwrites an increment
         if (localMatch != null) {
+            val settled = java.util.concurrent.atomic.AtomicBoolean(false)
+            val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+            val timeoutRunnable = Runnable {
+                if (settled.compareAndSet(false, true)) {
+                    finalizeWithReferrer(localMatch)
+                }
+            }
+            mainHandler.postDelayed(timeoutRunnable, 2000L)
             fs.collection("users").document(localMatch.mobileNumber).get(Source.SERVER)
                 .addOnSuccessListener { doc ->
-                    val cloudRef = if (doc != null && doc.exists()) parseFirestoreUserDoc(doc) else null
-                    val mergedRef = if (cloudRef != null) {
-                        cloudRef.copy(
-                            totalReferrals = maxOf(cloudRef.totalReferrals, localMatch.totalReferrals),
-                            referralEarnings = maxOf(cloudRef.referralEarnings, localMatch.referralEarnings)
-                        )
-                    } else localMatch
-                    finalizeWithReferrer(mergedRef)
+                    mainHandler.removeCallbacks(timeoutRunnable)
+                    if (settled.compareAndSet(false, true)) {
+                        val cloudRef = if (doc != null && doc.exists()) parseFirestoreUserDoc(doc) else null
+                        val mergedRef = if (cloudRef != null) {
+                            cloudRef.copy(
+                                totalReferrals = maxOf(cloudRef.totalReferrals, localMatch.totalReferrals),
+                                referralEarnings = maxOf(cloudRef.referralEarnings, localMatch.referralEarnings)
+                            )
+                        } else localMatch
+                        finalizeWithReferrer(mergedRef)
+                    }
                 }
                 .addOnFailureListener {
-                    finalizeWithReferrer(localMatch)
+                    mainHandler.removeCallbacks(timeoutRunnable)
+                    if (settled.compareAndSet(false, true)) {
+                        finalizeWithReferrer(localMatch)
+                    }
                 }
             return
         }
 
         // Not found locally: query Firestore by referralCode (upper & original) or mobile document ID
+        fun tryMobileOrFail() {
+            if (cleanDigits.length == 10) {
+                fs.collection("users").document(cleanDigits).get()
+                    .addOnSuccessListener { mobDoc ->
+                        val byMob = if (mobDoc != null && mobDoc.exists()) parseFirestoreUserDoc(mobDoc) else null
+                        if (byMob != null) {
+                            finalizeWithReferrer(byMob)
+                        } else {
+                            onResult(Result.failure(Exception("Refer Code '$cleanCode' nahi mila! Sahi code ya 10-digit mobile number dalein.")))
+                        }
+                    }
+                    .addOnFailureListener { e ->
+                        onResult(Result.failure(Exception("Refer Code verify failed: ${e.localizedMessage ?: "Network error"}")))
+                    }
+            } else {
+                onResult(Result.failure(Exception("Refer Code '$cleanCode' nahi mila! Sahi code check karein.")))
+            }
+        }
+
+        val upperCode = cleanCode.uppercase(java.util.Locale.US)
         fs.collection("users")
-            .whereEqualTo("referralCode", cleanCode.uppercase(java.util.Locale.US))
+            .whereEqualTo("referralCode", upperCode)
             .limit(1)
             .get()
             .addOnSuccessListener { snap ->
@@ -4342,21 +4603,18 @@ class GameRepository private constructor(private val context: Context) {
                 val parsed = doc?.let { parseFirestoreUserDoc(it) }
                 if (parsed != null) {
                     finalizeWithReferrer(parsed)
-                } else if (cleanDigits.length == 10) {
-                    fs.collection("users").document(cleanDigits).get()
-                        .addOnSuccessListener { mobDoc ->
-                            val byMob = if (mobDoc != null && mobDoc.exists()) parseFirestoreUserDoc(mobDoc) else null
-                            if (byMob != null) {
-                                finalizeWithReferrer(byMob)
-                            } else {
-                                onResult(Result.failure(Exception("Refer Code '$cleanCode' nahi mila! Sahi code ya 10-digit mobile number dalein.")))
-                            }
+                } else if (cleanCode != upperCode) {
+                    fs.collection("users")
+                        .whereEqualTo("referralCode", cleanCode)
+                        .limit(1)
+                        .get()
+                        .addOnSuccessListener { snap2 ->
+                            val parsed2 = snap2.documents.firstOrNull()?.let { parseFirestoreUserDoc(it) }
+                            if (parsed2 != null) finalizeWithReferrer(parsed2) else tryMobileOrFail()
                         }
-                        .addOnFailureListener { e ->
-                            onResult(Result.failure(Exception("Refer Code verify failed: ${e.localizedMessage ?: "Network error"}")))
-                        }
+                        .addOnFailureListener { tryMobileOrFail() }
                 } else {
-                    onResult(Result.failure(Exception("Refer Code '$cleanCode' nahi mila! Sahi code check karein.")))
+                    tryMobileOrFail()
                 }
             }
             .addOnFailureListener { e ->
@@ -4403,25 +4661,54 @@ class GameRepository private constructor(private val context: Context) {
             _aviatorTargetCrashDisplay.value = targetCrash
         }
 
-        firestore?.collection("games")?.document("aviator_state")?.set(
-            hashMapOf(
-                "state" to stateStr,
-                "multiplier" to mult,
-                "countdown" to countdown,
-                "targetCrash" to targetCrash,
-                "roundId" to rt.roundId,
-                "onlinePlayers" to rt.onlinePlayers,
-                "ownerDeviceId" to myDeviceId,
-                "ownerUserId" to userId,
-                "ownerUserName" to userName,
-                "ownerHasBet" to hasBet,
-                "ownerOnAviator" to isOnAviatorScreen,
-                "providerId" to provider.id,
-                "providerName" to provider.brandName,
-                "updatedBy" to myDeviceId,
-                "timestamp" to System.currentTimeMillis()
-            )
+        val payload = hashMapOf<String, Any>(
+            "state" to stateStr,
+            "multiplier" to mult,
+            "countdown" to countdown,
+            "targetCrash" to targetCrash,
+            "roundId" to rt.roundId,
+            "onlinePlayers" to rt.onlinePlayers,
+            "ownerDeviceId" to myDeviceId,
+            "ownerUserId" to userId,
+            "ownerUserName" to userName,
+            "ownerHasBet" to hasBet,
+            "ownerOnAviator" to isOnAviatorScreen,
+            "providerId" to provider.id,
+            "providerName" to provider.brandName,
+            "serverSeedHash" to rt.roundServerHash,
+            "clientSeed" to rt.roundClientSeed.ifBlank { _pfClientSeed.value },
+            "nonce" to rt.roundNonce.coerceAtLeast(1L),
+            "revealedServerSeed" to (if (stateStr == "CRASHED") (rt.lastRevealedServerSeed ?: "") else ""),
+            "updatedBy" to myDeviceId,
+            "timestamp" to System.currentTimeMillis()
         )
+        firestore?.collection("games")?.document("aviator_state")?.set(payload)
+    }
+
+    private fun prepareNewAviatorRound(provider: AviatorProvider, rt: ProviderFlightRuntime) {
+        val seed = ProvablyFairEngine.generateRandomSeed()
+        val hash = ProvablyFairEngine.sha256(seed)
+        val clientSeed = _pfClientSeed.value
+        val nextNonce = rt.roundNonce + 1L
+        rt.roundServerSeed = seed
+        rt.roundServerHash = hash
+        rt.roundClientSeed = clientSeed
+        rt.roundNonce = nextNonce
+        rt.lastRevealedServerSeed = null
+        rt.targetCrash = ProvablyFairEngine.computeAviatorCrashMultiplier(
+            serverSeed = seed,
+            clientSeed = clientSeed,
+            nonce = nextNonce,
+            providerId = provider.id
+        )
+        rt.forceCrashTriggered = false
+        if (provider == _adminConfig.value.selectedAviatorProvider) {
+            pfCurrentServerSeed = seed
+            _pfServerSeedHash.value = hash
+            _pfNonce.value = nextNonce
+            currentTargetCrashMultiplier = rt.targetCrash
+            _aviatorTargetCrashDisplay.value = rt.targetCrash
+        }
     }
 
     private fun settleUnclaimedAviatorLosses(
@@ -4538,8 +4825,9 @@ class GameRepository private constructor(private val context: Context) {
 
         when (rt.state) {
             AviatorState.WAITING_BETS -> {
-                if (rt.roundId.isBlank()) {
+                if (rt.roundId.isBlank() || rt.roundServerHash.isBlank()) {
                     rt.roundId = "RND_${provider.id}_${System.currentTimeMillis()}"
+                    prepareNewAviatorRound(provider, rt)
                     generateSimulatedBets(provider)
                     processQueuedAviatorBets(provider)
                     stateChanged = true
@@ -4561,13 +4849,15 @@ class GameRepository private constructor(private val context: Context) {
                             }
                         }
                     } else {
-                        // Transition to FLYING
+                        // Transition to FLYING using pre-committed SHA-256 crash multiplier (zero bet-based alteration)
                         rt.state = AviatorState.FLYING
                         rt.countdown = 0
                         rt.multiplier = 1.00
                         rt.phaseTimerMs = 0L
                         rt.forceCrashTriggered = false
-                        rt.targetCrash = calculateNextCrashPoint(advancePatternCounter = true, provider = provider)
+                        if (rt.roundServerHash.isBlank()) {
+                            prepareNewAviatorRound(provider, rt)
+                        }
                         stateChanged = true
                         providerMultiplierFlows[provider]?.value = 1.00
                         if (isSelectedProvider) {
@@ -4586,26 +4876,20 @@ class GameRepository private constructor(private val context: Context) {
             }
 
             AviatorState.FLYING -> {
-                val activeBetTotal = (rt.activeBet1 ?: 0.0) + (rt.activeBet2 ?: 0.0)
-                val hasActiveBet = activeBetTotal > 0.0
-                val providerOverrideTarget = cfg.providerCrashOverrides[provider.id]
-                val shouldCrash = rt.forceCrashTriggered ||
-                    rt.multiplier >= rt.targetCrash ||
-                    (cfg.autoKillPlayer && hasActiveBet && rt.multiplier >= 1.01) ||
-                    (cfg.aviatorOutcomeMode == "HOUSE_WIN" && rt.multiplier >= 1.10) ||
-                    (isSelectedProvider && cfg.aviatorOutcomeMode == "AUTO" && cfg.crashMode == CrashControlMode.RIGGED_FIXED && rt.multiplier >= cfg.fixedNextCrashValue) ||
-                    (cfg.aviatorOutcomeMode == "AUTO" && providerOverrideTarget != null && providerOverrideTarget >= 1.01 && rt.multiplier >= providerOverrideTarget) ||
-                    (cfg.aviatorOutcomeMode == "AUTO" && cfg.isAviatorAutoCrashAboveEnabled && activeBetTotal > cfg.aviatorAutoCrashAboveAmount && rt.multiplier >= cfg.aviatorAutoCrashTargetValue)
+                val shouldCrash = rt.multiplier >= rt.targetCrash
 
                 if (shouldCrash) {
                     rt.state = AviatorState.CRASHED
                     rt.phaseTimerMs = 0L
-                    val crashedAt = rt.multiplier
+                    val crashedAt = round2(rt.targetCrash.coerceAtLeast(1.00))
+                    rt.multiplier = crashedAt
+                    rt.lastRevealedServerSeed = rt.roundServerSeed
                     stateChanged = true
                     providerMultiplierFlows[provider]?.value = crashedAt
                     if (isSelectedProvider) {
                         _aviatorState.value = AviatorState.CRASHED
                         _aviatorMultiplier.value = crashedAt
+                        _pfLastRevealedServerSeed.value = rt.roundServerSeed
                         if (canLeadCloud) {
                             broadcastAviatorState("CRASHED", crashedAt, 0, rt.targetCrash, provider)
                         }
@@ -4617,6 +4901,7 @@ class GameRepository private constructor(private val context: Context) {
                     _liveAviatorBets.value = _liveAviatorBets.value.map { bet ->
                         val belongsToProvider = bet.betId == rt.activeBet1Id ||
                             bet.betId == rt.activeBet2Id ||
+                            bet.roundId == rt.roundId ||
                             bet.gameName.contains(provider.brandName, ignoreCase = true)
                         if (bet.status == "ACTIVE" && belongsToProvider) {
                             firestore?.collection("aviatorBets")?.document(bet.betId)?.update(
@@ -4626,7 +4911,30 @@ class GameRepository private constructor(private val context: Context) {
                         } else bet
                     }
 
-                    recordProviderCrashHistory(provider, crashedAt, writeToCloud = canLeadCloud && (isSelectedProvider || hadPlayerBet))
+                    val proof = ProvablyFairEngine.createProofSnapshot(
+                        gameName = provider.brandName,
+                        currentServerSeed = rt.roundServerSeed,
+                        clientSeed = rt.roundClientSeed.ifBlank { _pfClientSeed.value },
+                        nonce = rt.roundNonce.coerceAtLeast(1L),
+                        summaryOutcome = "Crashed @ ${round2(crashedAt)}x",
+                        providerId = provider.id,
+                        aviatorCrashMultiplierOverride = crashedAt
+                    )
+                    if (isSelectedProvider || hadPlayerBet) {
+                        _pfRecentProofs.value = (listOf(proof) + _pfRecentProofs.value.filterNot {
+                            it.nonce == proof.nonce && it.serverSeedHash == proof.serverSeedHash
+                        }).take(20)
+                    }
+
+                    recordProviderCrashHistory(
+                        provider = provider,
+                        crashedAt = crashedAt,
+                        writeToCloud = canLeadCloud && (isSelectedProvider || hadPlayerBet),
+                        serverSeedHash = rt.roundServerHash,
+                        revealedServerSeed = rt.roundServerSeed,
+                        clientSeed = rt.roundClientSeed.ifBlank { _pfClientSeed.value },
+                        nonce = rt.roundNonce.coerceAtLeast(1L)
+                    )
                 } else {
                     val baseInc = when {
                         rt.multiplier < 2.0 -> 0.02
@@ -4635,13 +4943,13 @@ class GameRepository private constructor(private val context: Context) {
                         else -> 0.14
                     }
                     val speedScaled = (baseInc * provider.flightSpeedFactor.toDouble()).coerceAtLeast(0.01)
-                    val nextMult = round2(rt.multiplier + speedScaled)
+                    val nextMult = round2(rt.multiplier + speedScaled).coerceAtMost(rt.targetCrash)
                     rt.multiplier = nextMult
                     providerMultiplierFlows[provider]?.value = nextMult
                     if (isSelectedProvider) {
                         _aviatorMultiplier.value = nextMult
                     }
-                    if (!cfg.autoKillPlayer && nextMult < rt.targetCrash) {
+                    if (nextMult < rt.targetCrash) {
                         checkAndTriggerAutoCashout(nextMult, provider)
                     }
                     if (tickCount % 3 == 0) {
@@ -4666,7 +4974,7 @@ class GameRepository private constructor(private val context: Context) {
                     rt.wonAmount2 = null
                     rt.cashoutMult1 = null
                     rt.cashoutMult2 = null
-                    rt.forceCrashTriggered = false
+                    prepareNewAviatorRound(provider, rt)
                     stateChanged = true
                     providerMultiplierFlows[provider]?.value = 1.00
                     generateSimulatedBets(provider)
@@ -4726,90 +5034,16 @@ class GameRepository private constructor(private val context: Context) {
         advancePatternCounter: Boolean = true,
         provider: AviatorProvider = _adminConfig.value.selectedAviatorProvider
     ): Double {
-        val config = _adminConfig.value
         val rt = runtimeFor(provider)
-        val activeBet = (rt.activeBet1 ?: 0.0) + (rt.activeBet2 ?: 0.0)
-
-        // 0. PLAYER HARANA MODE (KILLER MODE): इस ऑप्शन का मकसद गेम खेलने वाले को हर हाल में हराना है
-        if (config.autoKillPlayer && activeBet > 0.0) {
-            return 1.01
+        if (rt.roundServerHash.isBlank()) {
+            rt.roundServerHash = ProvablyFairEngine.sha256(rt.roundServerSeed)
         }
-
-        // 1. EXPLICIT ADMIN YES / NO MODE
-        if (config.aviatorOutcomeMode == "HOUSE_WIN") {
-            return 1.10
-        } else if (config.aviatorOutcomeMode == "PLAYER_WIN") {
-            return round2(Random.nextDouble(12.0, 25.0))
-        }
-
-        // 2. INDIVIDUAL PROVIDER CRASH OVERRIDE (अलग-अलग कंपनी कंट्रोल)
-        val providerOverride = config.providerCrashOverrides[provider.id]
-        if (providerOverride != null && providerOverride >= 1.01) {
-            return round2(providerOverride.coerceAtLeast(1.01))
-        }
-
-        // 3. BET LIMIT CRASH RULE (₹X से ज्यादा लगाने पर तुरंत क्रैश)
-        if (config.isAviatorAutoCrashAboveEnabled && activeBet > config.aviatorAutoCrashAboveAmount) {
-            return round2(config.aviatorAutoCrashTargetValue.coerceAtLeast(1.01))
-        }
-
-        // 4. GLOBAL FIXED CRASH MULTIPLIER
-        if (config.crashMode == CrashControlMode.RIGGED_FIXED) {
-            return round2(config.fixedNextCrashValue.coerceAtLeast(1.01))
-        }
-
-        // 5. HOUSE ADVANTAGE PROTECT
-        if (config.crashMode == CrashControlMode.HOUSE_PROFIT) {
-            return round2(Random.nextDouble(1.02, 1.20))
-        }
-
-        // 6. BONUS BOOST / PROMOTION RUN
-        if (config.crashMode == CrashControlMode.BONUS_BOOST) {
-            return round2(Random.nextDouble(12.0, 38.0))
-        }
-
-        // 7. 1..10 CRASH : 1 HIGH PATTERN (हर कंपनी का अपना अलग पैटर्न स्टेप!)
-        if (config.isThreeCrashOneHighPatternEnabled || config.crashMode == CrashControlMode.THREE_CRASH_ONE_HIGH) {
-            val patternCount = config.aviatorCrashPatternCount.coerceIn(1, 10)
-            val cycleLen = patternCount + 1
-            val stepCounter = if (advancePatternCounter) {
-                rt.patternCounter = (rt.patternCounter + 1) % cycleLen
-                if (provider == config.selectedAviatorProvider) {
-                    aviator3Crash1HighCounter = rt.patternCounter
-                    _aviator3Crash1HighStep.value = if (rt.patternCounter == 0) cycleLen else rt.patternCounter
-                }
-                rt.patternCounter
-            } else {
-                (rt.patternCounter + 1) % cycleLen
-            }
-
-            return if (stepCounter != 0) {
-                round2(Random.nextDouble(1.01, 1.15))
-            } else {
-                round2(Random.nextDouble(4.50, 18.50))
-            }
-        }
-
-        // 8. If player did not place bet, fly high to attract players
-        if (activeBet <= 0.0) {
-            val rand = Random.nextDouble(0.0, 100.0)
-            val mult = when {
-                rand < 25.0 -> Random.nextDouble(1.25, 3.00)
-                rand < 65.0 -> Random.nextDouble(4.00, 14.00)
-                else -> Random.nextDouble(15.00, 32.00)
-            }
-            return round2(mult)
-        }
-
-        // 9. STANDARD FAIR RNG
-        val rand = Random.nextDouble(0.0, 100.0)
-        val mult = when {
-            rand < 25.0 -> 1.08
-            rand < 65.0 -> Random.nextDouble(1.10, 2.10)
-            rand < 85.0 -> Random.nextDouble(2.10, 5.00)
-            else -> Random.nextDouble(5.00, 18.00)
-        }
-        return round2(mult)
+        return ProvablyFairEngine.computeAviatorCrashMultiplier(
+            serverSeed = rt.roundServerSeed,
+            clientSeed = rt.roundClientSeed.ifBlank { _pfClientSeed.value },
+            nonce = rt.roundNonce.coerceAtLeast(1L),
+            providerId = provider.id
+        )
     }
 
     fun setAviatorAutoCashout(
@@ -4925,6 +5159,7 @@ class GameRepository private constructor(private val context: Context) {
         targetProvider: AviatorProvider = _adminConfig.value.selectedAviatorProvider
     ): Boolean {
         val user = _currentUser.value ?: return false
+        if (user.isFrozen) return false
         val rt = runtimeFor(targetProvider)
         val isSelected = targetProvider == _adminConfig.value.selectedAviatorProvider
         if (rt.state != AviatorState.WAITING_BETS) return false
@@ -4954,14 +5189,15 @@ class GameRepository private constructor(private val context: Context) {
         }
         playGameSound()
 
-        rt.targetCrash = calculateNextCrashPoint(advancePatternCounter = false, provider = targetProvider)
-        rt.forceCrashTriggered = false
+        if (rt.roundServerHash.isBlank()) {
+            prepareNewAviatorRound(targetProvider, rt)
+        }
         if (isSelected) {
             currentTargetCrashMultiplier = rt.targetCrash
-            forceCrashTriggered = false
             broadcastAviatorState(rt.state.name, rt.multiplier, rt.countdown, rt.targetCrash, targetProvider)
         }
 
+        val autoTarget = if (panelIndex == 1) rt.autoCashout1 else rt.autoCashout2
         // Live Real Player Bet Recording for Admin Panel
         val betRecord = AviatorLiveBetRecord(
             betId = "BET_${System.currentTimeMillis()}_${user.id.takeLast(4)}_p$panelIndex",
@@ -4973,7 +5209,9 @@ class GameRepository private constructor(private val context: Context) {
             timestamp = System.currentTimeMillis(),
             isRealPlayer = true,
             gameName = "✈️ ${targetProvider.brandName}",
-            betDetails = "Panel $panelIndex (₹${amount.toInt()})"
+            betDetails = "Panel $panelIndex (₹${amount.toInt()})" + (autoTarget?.let { " • Auto ${it}x" } ?: ""),
+            autoCashoutTarget = autoTarget,
+            roundId = rt.roundId
         )
         if (panelIndex == 1) {
             rt.activeBet1Id = betRecord.betId
@@ -4986,20 +5224,23 @@ class GameRepository private constructor(private val context: Context) {
         publishProviderPublicState(targetProvider)
 
         // Write to Firestore so Admin on separate phone sees it in real time
-        firestore?.collection("aviatorBets")?.document(betRecord.betId)?.set(
-            hashMapOf(
-                "betId" to betRecord.betId,
-                "userId" to betRecord.userId,
-                "userName" to betRecord.userName,
-                "userMobile" to betRecord.userMobile,
-                "amount" to betRecord.amount,
-                "status" to "ACTIVE",
-                "timestamp" to betRecord.timestamp,
-                "isRealPlayer" to true,
-                "gameName" to "✈️ ${targetProvider.brandName}",
-                "betDetails" to "Panel $panelIndex (₹${amount.toInt()})"
-            )
+        val cloudBet = hashMapOf<String, Any>(
+            "betId" to betRecord.betId,
+            "userId" to betRecord.userId,
+            "userName" to betRecord.userName,
+            "userMobile" to betRecord.userMobile,
+            "amount" to betRecord.amount,
+            "status" to "ACTIVE",
+            "timestamp" to betRecord.timestamp,
+            "isRealPlayer" to true,
+            "gameName" to "✈️ ${targetProvider.brandName}",
+            "betDetails" to betRecord.betDetails,
+            "roundId" to rt.roundId
         )
+        if (autoTarget != null) {
+            cloudBet["autoCashoutTarget"] = autoTarget
+        }
+        firestore?.collection("aviatorBets")?.document(betRecord.betId)?.set(cloudBet)
 
         return true
     }
@@ -5017,21 +5258,6 @@ class GameRepository private constructor(private val context: Context) {
         val isSelected = targetProvider == _adminConfig.value.selectedAviatorProvider
         val bet = (if (panelIndex == 1) rt.activeBet1 else rt.activeBet2) ?: return null
         if (rt.state != AviatorState.FLYING) return null
-
-        // PLAYER HARANA MODE (KILLER MODE): यदि ऑन है तो कैशआउट करते ही प्लेन तुरंत क्रैश हो जाएगा!
-        if (_adminConfig.value.autoKillPlayer) {
-            rt.forceCrashTriggered = true
-            rt.targetCrash = rt.multiplier
-            rt.state = AviatorState.CRASHED
-            publishProviderPublicState(targetProvider)
-            if (isSelected) {
-                forceCrashTriggered = true
-                currentTargetCrashMultiplier = rt.multiplier
-                _aviatorState.value = AviatorState.CRASHED
-                broadcastAviatorState("CRASHED", rt.multiplier, 0, rt.targetCrash, targetProvider)
-            }
-            return null
-        }
 
         val currentMult = round2(rt.multiplier.coerceAtLeast(1.00))
         val winnings = sanitizeMoney(round2(bet * currentMult))
@@ -6350,6 +6576,14 @@ class GameRepository private constructor(private val context: Context) {
             "isLimbo91Enabled" to cfg.isLimbo91Enabled,
             "isPlinko91Enabled" to cfg.isPlinko91Enabled,
             "isDice91Enabled" to cfg.isDice91Enabled,
+            "isDamanHiLoEnabled" to cfg.isDamanHiLoEnabled,
+            "isDamanGoalEnabled" to cfg.isDamanGoalEnabled,
+            "isDamanTowerEnabled" to cfg.isDamanTowerEnabled,
+            "isDamanFishingEnabled" to cfg.isDamanFishingEnabled,
+            "isDamanKenoEnabled" to cfg.isDamanKenoEnabled,
+            "isDaman7UpDownEnabled" to cfg.isDaman7UpDownEnabled,
+            "isDamanJhandiMundaEnabled" to cfg.isDamanJhandiMundaEnabled,
+            "isDamanCoinFlipEnabled" to cfg.isDamanCoinFlipEnabled,
 
             "minDepositAmount" to cfg.minDepositAmount,
             "maxDepositAmount" to cfg.maxDepositAmount,
@@ -6512,6 +6746,22 @@ class GameRepository private constructor(private val context: Context) {
             "plinko91OutcomeMode" to cfg.plinko91OutcomeMode,
             "dice91PlayerWins" to cfg.dice91PlayerWins,
             "dice91OutcomeMode" to cfg.dice91OutcomeMode,
+            "damanHiLoPlayerWins" to cfg.damanHiLoPlayerWins,
+            "damanHiLoOutcomeMode" to cfg.damanHiLoOutcomeMode,
+            "damanGoalPlayerWins" to cfg.damanGoalPlayerWins,
+            "damanGoalOutcomeMode" to cfg.damanGoalOutcomeMode,
+            "damanTowerPlayerWins" to cfg.damanTowerPlayerWins,
+            "damanTowerOutcomeMode" to cfg.damanTowerOutcomeMode,
+            "damanFishingPlayerWins" to cfg.damanFishingPlayerWins,
+            "damanFishingOutcomeMode" to cfg.damanFishingOutcomeMode,
+            "damanKenoPlayerWins" to cfg.damanKenoPlayerWins,
+            "damanKenoOutcomeMode" to cfg.damanKenoOutcomeMode,
+            "daman7UpDownPlayerWins" to cfg.daman7UpDownPlayerWins,
+            "daman7UpDownOutcomeMode" to cfg.daman7UpDownOutcomeMode,
+            "damanJhandiMundaPlayerWins" to cfg.damanJhandiMundaPlayerWins,
+            "damanJhandiMundaOutcomeMode" to cfg.damanJhandiMundaOutcomeMode,
+            "damanCoinFlipPlayerWins" to cfg.damanCoinFlipPlayerWins,
+            "damanCoinFlipOutcomeMode" to cfg.damanCoinFlipOutcomeMode,
             "isCryptoMiningEnabled" to cfg.isCryptoMiningEnabled,
             "cryptoMonthlyReturnPct" to cfg.cryptoMonthlyReturnPct,
             "withdrawalGstPercent" to cfg.withdrawalGstPercent,
@@ -6751,6 +7001,14 @@ class GameRepository private constructor(private val context: Context) {
             "limbo91" -> cfg.copy(isLimbo91Enabled = enabled)
             "plinko91" -> cfg.copy(isPlinko91Enabled = enabled)
             "dice91" -> cfg.copy(isDice91Enabled = enabled)
+            "damanHiLo" -> cfg.copy(damanSuite = cfg.damanSuite.copy(isDamanHiLoEnabled = enabled))
+            "damanGoal" -> cfg.copy(damanSuite = cfg.damanSuite.copy(isDamanGoalEnabled = enabled))
+            "damanTower" -> cfg.copy(damanSuite = cfg.damanSuite.copy(isDamanTowerEnabled = enabled))
+            "damanFishing" -> cfg.copy(damanSuite = cfg.damanSuite.copy(isDamanFishingEnabled = enabled))
+            "damanKeno" -> cfg.copy(damanSuite = cfg.damanSuite.copy(isDamanKenoEnabled = enabled))
+            "daman7UpDown" -> cfg.copy(damanSuite = cfg.damanSuite.copy(isDaman7UpDownEnabled = enabled))
+            "damanJhandiMunda" -> cfg.copy(damanSuite = cfg.damanSuite.copy(isDamanJhandiMundaEnabled = enabled))
+            "damanCoinFlip" -> cfg.copy(damanSuite = cfg.damanSuite.copy(isDamanCoinFlipEnabled = enabled))
             else -> cfg
         }
         _adminConfig.value = updated
@@ -6804,6 +7062,14 @@ class GameRepository private constructor(private val context: Context) {
             "limbo91" -> "isLimbo91Enabled"
             "plinko91" -> "isPlinko91Enabled"
             "dice91" -> "isDice91Enabled"
+            "damanHiLo" -> "isDamanHiLoEnabled"
+            "damanGoal" -> "isDamanGoalEnabled"
+            "damanTower" -> "isDamanTowerEnabled"
+            "damanFishing" -> "isDamanFishingEnabled"
+            "damanKeno" -> "isDamanKenoEnabled"
+            "daman7UpDown" -> "isDaman7UpDownEnabled"
+            "damanJhandiMunda" -> "isDamanJhandiMundaEnabled"
+            "damanCoinFlip" -> "isDamanCoinFlipEnabled"
             else -> gameKey
         }
         writeAdminConfigFields(hashMapOf(field to enabled))
@@ -6933,7 +7199,17 @@ class GameRepository private constructor(private val context: Context) {
             isMotoRacingEnabled = enabled,
             isLimbo91Enabled = enabled,
             isPlinko91Enabled = enabled,
-            isDice91Enabled = enabled
+            isDice91Enabled = enabled,
+            damanSuite = _adminConfig.value.damanSuite.copy(
+                isDamanHiLoEnabled = enabled,
+                isDamanGoalEnabled = enabled,
+                isDamanTowerEnabled = enabled,
+                isDamanFishingEnabled = enabled,
+                isDamanKenoEnabled = enabled,
+                isDaman7UpDownEnabled = enabled,
+                isDamanJhandiMundaEnabled = enabled,
+                isDamanCoinFlipEnabled = enabled
+            )
         )
         syncAdminConfigToCloud()
         logAudit("ALL_GAMES_MAINTENANCE", "Admin", if (turnAllOff) "ALL GAMES OFF / MAINTENANCE ON" else "ALL GAMES LIVE ON")
@@ -7755,6 +8031,62 @@ class GameRepository private constructor(private val context: Context) {
         logAudit("DICE91_CTRL", "Admin", "Mode: $mode")
     }
 
+    fun setDamanHiLoControl(mode: String) {
+        val cur = _adminConfig.value
+        _adminConfig.value = cur.copy(damanSuite = cur.damanSuite.copy(damanHiLoOutcomeMode = mode, damanHiLoPlayerWins = (mode == "PLAYER_WIN")))
+        syncAdminConfigToCloud()
+        logAudit("DAMAN_HILO_CTRL", "Admin", "Mode: $mode")
+    }
+
+    fun setDamanGoalControl(mode: String) {
+        val cur = _adminConfig.value
+        _adminConfig.value = cur.copy(damanSuite = cur.damanSuite.copy(damanGoalOutcomeMode = mode, damanGoalPlayerWins = (mode == "PLAYER_WIN")))
+        syncAdminConfigToCloud()
+        logAudit("DAMAN_GOAL_CTRL", "Admin", "Mode: $mode")
+    }
+
+    fun setDamanTowerControl(mode: String) {
+        val cur = _adminConfig.value
+        _adminConfig.value = cur.copy(damanSuite = cur.damanSuite.copy(damanTowerOutcomeMode = mode, damanTowerPlayerWins = (mode == "PLAYER_WIN")))
+        syncAdminConfigToCloud()
+        logAudit("DAMAN_TOWER_CTRL", "Admin", "Mode: $mode")
+    }
+
+    fun setDamanFishingControl(mode: String) {
+        val cur = _adminConfig.value
+        _adminConfig.value = cur.copy(damanSuite = cur.damanSuite.copy(damanFishingOutcomeMode = mode, damanFishingPlayerWins = (mode == "PLAYER_WIN")))
+        syncAdminConfigToCloud()
+        logAudit("DAMAN_FISHING_CTRL", "Admin", "Mode: $mode")
+    }
+
+    fun setDamanKenoControl(mode: String) {
+        val cur = _adminConfig.value
+        _adminConfig.value = cur.copy(damanSuite = cur.damanSuite.copy(damanKenoOutcomeMode = mode, damanKenoPlayerWins = (mode == "PLAYER_WIN")))
+        syncAdminConfigToCloud()
+        logAudit("DAMAN_KENO_CTRL", "Admin", "Mode: $mode")
+    }
+
+    fun setDaman7UpDownControl(mode: String) {
+        val cur = _adminConfig.value
+        _adminConfig.value = cur.copy(damanSuite = cur.damanSuite.copy(daman7UpDownOutcomeMode = mode, daman7UpDownPlayerWins = (mode == "PLAYER_WIN")))
+        syncAdminConfigToCloud()
+        logAudit("DAMAN_7UPDOWN_CTRL", "Admin", "Mode: $mode")
+    }
+
+    fun setDamanJhandiMundaControl(mode: String) {
+        val cur = _adminConfig.value
+        _adminConfig.value = cur.copy(damanSuite = cur.damanSuite.copy(damanJhandiMundaOutcomeMode = mode, damanJhandiMundaPlayerWins = (mode == "PLAYER_WIN")))
+        syncAdminConfigToCloud()
+        logAudit("DAMAN_JHANDI_CTRL", "Admin", "Mode: $mode")
+    }
+
+    fun setDamanCoinFlipControl(mode: String) {
+        val cur = _adminConfig.value
+        _adminConfig.value = cur.copy(damanSuite = cur.damanSuite.copy(damanCoinFlipOutcomeMode = mode, damanCoinFlipPlayerWins = (mode == "PLAYER_WIN")))
+        syncAdminConfigToCloud()
+        logAudit("DAMAN_COINFLIP_CTRL", "Admin", "Mode: $mode")
+    }
+
     fun setAllNewGamesOutcomeMode(mode: String) {
         val wins = mode == "PLAYER_WIN"
         _adminConfig.value = _adminConfig.value.copy(
@@ -7787,7 +8119,17 @@ class GameRepository private constructor(private val context: Context) {
             motoRacingOutcomeMode = mode, motoRacingPlayerWins = wins,
             limbo91OutcomeMode = mode, limbo91PlayerWins = wins,
             plinko91OutcomeMode = mode, plinko91PlayerWins = wins,
-            dice91OutcomeMode = mode, dice91PlayerWins = wins
+            dice91OutcomeMode = mode, dice91PlayerWins = wins,
+            damanSuite = _adminConfig.value.damanSuite.copy(
+                damanHiLoOutcomeMode = mode, damanHiLoPlayerWins = wins,
+                damanGoalOutcomeMode = mode, damanGoalPlayerWins = wins,
+                damanTowerOutcomeMode = mode, damanTowerPlayerWins = wins,
+                damanFishingOutcomeMode = mode, damanFishingPlayerWins = wins,
+                damanKenoOutcomeMode = mode, damanKenoPlayerWins = wins,
+                daman7UpDownOutcomeMode = mode, daman7UpDownPlayerWins = wins,
+                damanJhandiMundaOutcomeMode = mode, damanJhandiMundaPlayerWins = wins,
+                damanCoinFlipOutcomeMode = mode, damanCoinFlipPlayerWins = wins
+            )
         )
         syncAdminConfigToCloud()
         logAudit("ALL_NEW_GAMES_CTRL", "Admin", "Bulk applied mode $mode across all 26 extended games")
@@ -7967,7 +8309,20 @@ class GameRepository private constructor(private val context: Context) {
             k3OutcomeMode = mode, k3PlayerWins = wins,
             fiveDOutcomeMode = mode, fiveDPlayerWins = wins,
             trxWinOutcomeMode = mode, trxWinPlayerWins = wins,
-            motoRacingOutcomeMode = mode, motoRacingPlayerWins = wins
+            motoRacingOutcomeMode = mode, motoRacingPlayerWins = wins,
+            limbo91OutcomeMode = mode, limbo91PlayerWins = wins,
+            plinko91OutcomeMode = mode, plinko91PlayerWins = wins,
+            dice91OutcomeMode = mode, dice91PlayerWins = wins,
+            damanSuite = _adminConfig.value.damanSuite.copy(
+                damanHiLoOutcomeMode = mode, damanHiLoPlayerWins = wins,
+                damanGoalOutcomeMode = mode, damanGoalPlayerWins = wins,
+                damanTowerOutcomeMode = mode, damanTowerPlayerWins = wins,
+                damanFishingOutcomeMode = mode, damanFishingPlayerWins = wins,
+                damanKenoOutcomeMode = mode, damanKenoPlayerWins = wins,
+                daman7UpDownOutcomeMode = mode, daman7UpDownPlayerWins = wins,
+                damanJhandiMundaOutcomeMode = mode, damanJhandiMundaPlayerWins = wins,
+                damanCoinFlipOutcomeMode = mode, damanCoinFlipPlayerWins = wins
+            )
         )
 
         if (isHouse) {
@@ -10808,14 +11163,61 @@ class GameRepository private constructor(private val context: Context) {
         val clean = newSeed.trim().take(36).ifBlank { "CLUB51VIP-777" }
         _pfClientSeed.value = clean
         prefs.edit().putString("pf_client_seed", clean).apply()
+        val actProv = _adminConfig.value.selectedAviatorProvider
+        val rt = synchronized(aviatorLock) {
+            val r = runtimeFor(actProv)
+            if (r.state == AviatorState.WAITING_BETS && r.activeBet1 == null && r.activeBet2 == null) {
+                r.roundClientSeed = clean
+                if (r.roundServerHash.isBlank()) {
+                    r.roundServerHash = ProvablyFairEngine.sha256(r.roundServerSeed)
+                }
+                r.targetCrash = ProvablyFairEngine.computeAviatorCrashMultiplier(
+                    serverSeed = r.roundServerSeed,
+                    clientSeed = clean,
+                    nonce = r.roundNonce.coerceAtLeast(1L),
+                    providerId = actProv.id
+                )
+            }
+            r
+        }
+        currentTargetCrashMultiplier = rt.targetCrash
+        _aviatorTargetCrashDisplay.value = rt.targetCrash
+        publishProviderPublicState(actProv)
     }
 
     fun rotateProvablyFairServerSeed(): String {
-        val revealed = pfCurrentServerSeed
-        _pfLastRevealedServerSeed.value = revealed
-        pfCurrentServerSeed = ProvablyFairEngine.generateRandomSeed()
-        _pfServerSeedHash.value = ProvablyFairEngine.sha256(pfCurrentServerSeed)
-        _pfNonce.value = 1L
+        val actProv = _adminConfig.value.selectedAviatorProvider
+        var newTarget: Double? = null
+        val revealed = synchronized(aviatorLock) {
+            val rt = runtimeFor(actProv)
+            val prev = rt.roundServerSeed.ifBlank { pfCurrentServerSeed }
+            _pfLastRevealedServerSeed.value = prev
+            val fresh = ProvablyFairEngine.generateRandomSeed()
+            val freshHash = ProvablyFairEngine.sha256(fresh)
+            pfCurrentServerSeed = fresh
+            _pfServerSeedHash.value = freshHash
+            _pfNonce.value = 1L
+            if (rt.state != AviatorState.FLYING && rt.activeBet1 == null && rt.activeBet2 == null) {
+                rt.roundServerSeed = fresh
+                rt.roundServerHash = freshHash
+                rt.roundClientSeed = _pfClientSeed.value
+                rt.roundNonce = 1L
+                rt.lastRevealedServerSeed = prev
+                rt.targetCrash = ProvablyFairEngine.computeAviatorCrashMultiplier(
+                    serverSeed = fresh,
+                    clientSeed = _pfClientSeed.value,
+                    nonce = 1L,
+                    providerId = actProv.id
+                )
+                newTarget = rt.targetCrash
+            }
+            prev
+        }
+        newTarget?.let { target ->
+            currentTargetCrashMultiplier = target
+            _aviatorTargetCrashDisplay.value = target
+        }
+        publishProviderPublicState(actProv)
         return revealed
     }
 
@@ -10829,7 +11231,7 @@ class GameRepository private constructor(private val context: Context) {
             summaryOutcome = summaryOutcome
         )
         _pfNonce.value = currentNonce + 1L
-        _pfRecentProofs.value = (listOf(proof) + _pfRecentProofs.value).take(12)
+        _pfRecentProofs.value = (listOf(proof) + _pfRecentProofs.value).take(20)
         return proof
     }
 
@@ -12164,6 +12566,8 @@ class GameRepository private constructor(private val context: Context) {
     }
 
     companion object {
+        const val PUBLIC_APK_RELEASE_URL = "https://github.com/shribhagwanv5-collab/Shri/releases/latest"
+
         @Volatile
         private var instance: GameRepository? = null
 
@@ -12171,6 +12575,72 @@ class GameRepository private constructor(private val context: Context) {
             return instance ?: synchronized(this) {
                 instance ?: GameRepository(context.applicationContext).also { instance = it }
             }
+        }
+
+        fun extractReferralCode(rawInput: String?): String {
+            val trimmed = rawInput.orEmpty().trim()
+            if (trimmed.isBlank()) return ""
+
+            // 1. Check URL query parameter inside whole string or pasted invite message
+            val queryRegex = Regex(
+                pattern = """(?:[?&\s]|^)(?:ref|invitationCode|referCode|refer|invite|code)=([A-Za-z0-9_-]{3,24})""",
+                option = RegexOption.IGNORE_CASE
+            )
+            queryRegex.find(trimmed)?.groupValues?.getOrNull(1)?.let { found ->
+                val clean = found.trim()
+                if (clean.isNotBlank()) return clean
+            }
+
+            // 2. Try parsing directly as a URI/URL
+            if (trimmed.contains("://") || trimmed.contains("?")) {
+                try {
+                    val uri = android.net.Uri.parse(trimmed)
+                    val keys = listOf("ref", "invitationCode", "referCode", "refer", "invite", "code")
+                    for (k in keys) {
+                        val v = uri.getQueryParameter(k)?.trim()
+                        if (!v.isNullOrBlank()) return v
+                    }
+                    val lastSeg = uri.lastPathSegment?.trim().orEmpty()
+                    if (lastSeg.matches(Regex("""(?:SG|51C|CLUB|ANG)[A-Za-z0-9]{3,12}""", RegexOption.IGNORE_CASE))) {
+                        return lastSeg
+                    }
+                } catch (_: Exception) {
+                }
+            }
+
+            // 3. Check if user pasted a multi-line WhatsApp share message containing "Refer Code: *SG12345*"
+            if (trimmed.contains("\n") || trimmed.contains(" ")) {
+                val msgCodeRegex = Regex(
+                    pattern = """(?:Refer\s*Code\s*[:\-]?\s*\*?|invitationCode\s*[:=]\s*)([A-Za-z0-9]{4,16})""",
+                    option = RegexOption.IGNORE_CASE
+                )
+                msgCodeRegex.find(trimmed)?.groupValues?.getOrNull(1)?.let { found ->
+                    if (found.isNotBlank()) return found.trim()
+                }
+                val knownPrefixRegex = Regex("""\b(?:SG|51C|CLUB|ANG)\d{4,8}\b""", RegexOption.IGNORE_CASE)
+                knownPrefixRegex.find(trimmed)?.value?.let { found ->
+                    return found.trim()
+                }
+            }
+
+            return trimmed
+        }
+
+        fun extractReferralFromIntent(intent: android.content.Intent?): String? {
+            if (intent == null) return null
+            val dataStr = intent.dataString
+            if (!dataStr.isNullOrBlank()) {
+                val fromUri = extractReferralCode(dataStr)
+                if (fromUri.isNotBlank() && !fromUri.contains("://")) return fromUri
+            }
+            val extraRef = intent.getStringExtra("ref")
+                ?: intent.getStringExtra("referralCode")
+                ?: intent.getStringExtra("invitationCode")
+            if (!extraRef.isNullOrBlank()) {
+                val cleaned = extractReferralCode(extraRef)
+                if (cleaned.isNotBlank()) return cleaned
+            }
+            return null
         }
     }
 }

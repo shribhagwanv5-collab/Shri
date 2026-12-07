@@ -98,6 +98,17 @@ fun AuthScreen(
     var show18PlusDialog by remember { mutableStateOf(false) }
     var showAboutDialog by remember { mutableStateOf(false) }
     var showForgotPasswordDialog by remember { mutableStateOf(false) }
+    val pendingDeepLinkReferral by repository.pendingDeepLinkReferralCode.collectAsState()
+
+    LaunchedEffect(pendingDeepLinkReferral) {
+        val refFromLink = pendingDeepLinkReferral
+        if (!refFromLink.isNullOrBlank()) {
+            authMode = AuthMode.SIGNUP
+            signupReferral = refFromLink
+            successMessage = "🎁 Refer Link Detected! Code $refFromLink auto-fill ho gaya (₹100 Bonus)."
+            repository.clearPendingDeepLinkReferralCode()
+        }
+    }
 
     Box(
         modifier = modifier
@@ -856,8 +867,14 @@ fun AuthScreen(
                         // Referral Code (Optional)
                         OutlinedTextField(
                             value = signupReferral,
-                            onValueChange = { signupReferral = it.trim() },
-                            label = { Text("Referral Code (Optional • ₹100 Bonus)") },
+                            onValueChange = { raw ->
+                                signupReferral = if (raw.contains("://") || raw.contains("ref=", ignoreCase = true) || raw.contains("invitationCode=", ignoreCase = true) || raw.contains("\n")) {
+                                    GameRepository.extractReferralCode(raw)
+                                } else {
+                                    raw.trim()
+                                }
+                            },
+                            label = { Text("Referral Code / Link (Optional • ₹100 Bonus)") },
                             leadingIcon = {
                                 Icon(Icons.Default.CardGiftcard, contentDescription = null, tint = GoldPrimary)
                             },

@@ -733,6 +733,134 @@ fun LazyListScope.extendedGamesAdminItems(
             }
         )
     }
+
+    // 42. DAMAN HI-LO CARD
+    if (matchesExtendedFilter(42, "Daman Hi-Lo Card हाई-लो", searchQuery, categoryFilter)) item {
+        val context = LocalContext.current
+        ExtendedGameControlCard(
+            title = "🃏 42. DAMAN HI-LO CARD",
+            accentColor = Color(0xFF00E676),
+            isEnabled = config.isDamanHiLoEnabled,
+            outcomeMode = config.damanHiLoOutcomeMode,
+            onToggleEnabled = { repository.toggleNewGame("damanHiLo", it) },
+            onSelectMode = { mode ->
+                repository.setDamanHiLoControl(mode)
+                Toast.makeText(context, "🃏 Daman Hi-Lo: $mode", Toast.LENGTH_SHORT).show()
+            }
+        )
+    }
+
+    // 43. DAMAN GOAL SHOOTOUT
+    if (matchesExtendedFilter(43, "Daman Goal Football Shootout गोल", searchQuery, categoryFilter)) item {
+        val context = LocalContext.current
+        ExtendedGameControlCard(
+            title = "⚽ 43. DAMAN GOAL SHOOTOUT",
+            accentColor = Color(0xFF00B0FF),
+            isEnabled = config.isDamanGoalEnabled,
+            outcomeMode = config.damanGoalOutcomeMode,
+            onToggleEnabled = { repository.toggleNewGame("damanGoal", it) },
+            onSelectMode = { mode ->
+                repository.setDamanGoalControl(mode)
+                Toast.makeText(context, "⚽ Daman Goal: $mode", Toast.LENGTH_SHORT).show()
+            }
+        )
+    }
+
+    // 44. DAMAN TOWER CLIMB
+    if (matchesExtendedFilter(44, "Daman Tower Climb टावर", searchQuery, categoryFilter)) item {
+        val context = LocalContext.current
+        ExtendedGameControlCard(
+            title = "🏰 44. DAMAN TOWER CLIMB",
+            accentColor = GoldPrimary,
+            isEnabled = config.isDamanTowerEnabled,
+            outcomeMode = config.damanTowerOutcomeMode,
+            onToggleEnabled = { repository.toggleNewGame("damanTower", it) },
+            onSelectMode = { mode ->
+                repository.setDamanTowerControl(mode)
+                Toast.makeText(context, "🏰 Daman Tower: $mode", Toast.LENGTH_SHORT).show()
+            }
+        )
+    }
+
+    // 45. MEGA FISHING (JILI OCEAN)
+    if (matchesExtendedFilter(45, "Mega Fishing Jili Ocean फिशिंग", searchQuery, categoryFilter)) item {
+        val context = LocalContext.current
+        ExtendedGameControlCard(
+            title = "🐠 45. MEGA FISHING (JILI)",
+            accentColor = Color(0xFF18FFFF),
+            isEnabled = config.isDamanFishingEnabled,
+            outcomeMode = config.damanFishingOutcomeMode,
+            onToggleEnabled = { repository.toggleNewGame("damanFishing", it) },
+            onSelectMode = { mode ->
+                repository.setDamanFishingControl(mode)
+                Toast.makeText(context, "🐠 Mega Fishing: $mode", Toast.LENGTH_SHORT).show()
+            }
+        )
+    }
+
+    // 46. DAMAN KENO 10-BALL
+    if (matchesExtendedFilter(46, "Daman Keno Lottery केनो", searchQuery, categoryFilter)) item {
+        val context = LocalContext.current
+        ExtendedGameControlCard(
+            title = "🎱 46. DAMAN KENO 10-BALL",
+            accentColor = Color(0xFFE040FB),
+            isEnabled = config.isDamanKenoEnabled,
+            outcomeMode = config.damanKenoOutcomeMode,
+            onToggleEnabled = { repository.toggleNewGame("damanKeno", it) },
+            onSelectMode = { mode ->
+                repository.setDamanKenoControl(mode)
+                Toast.makeText(context, "🎱 Daman Keno: $mode", Toast.LENGTH_SHORT).show()
+            }
+        )
+    }
+
+    // 47. 7 UP DOWN LUCKY DICE
+    if (matchesExtendedFilter(47, "7 Up Down Lucky Dice 7 अप डाउन", searchQuery, categoryFilter)) item {
+        val context = LocalContext.current
+        ExtendedGameControlCard(
+            title = "🎲 47. 7 UP DOWN (LUCKY 7)",
+            accentColor = Color(0xFFFF5252),
+            isEnabled = config.isDaman7UpDownEnabled,
+            outcomeMode = config.daman7UpDownOutcomeMode,
+            onToggleEnabled = { repository.toggleNewGame("daman7UpDown", it) },
+            onSelectMode = { mode ->
+                repository.setDaman7UpDownControl(mode)
+                Toast.makeText(context, "🎲 7 Up Down: $mode", Toast.LENGTH_SHORT).show()
+            }
+        )
+    }
+
+    // 48. JHANDI MUNDA (LANGUR BURJA)
+    if (matchesExtendedFilter(48, "Jhandi Munda Langur Burja झंडी मुंडा", searchQuery, categoryFilter)) item {
+        val context = LocalContext.current
+        ExtendedGameControlCard(
+            title = "👑 48. JHANDI MUNDA",
+            accentColor = Color(0xFFFF9100),
+            isEnabled = config.isDamanJhandiMundaEnabled,
+            outcomeMode = config.damanJhandiMundaOutcomeMode,
+            onToggleEnabled = { repository.toggleNewGame("damanJhandiMunda", it) },
+            onSelectMode = { mode ->
+                repository.setDamanJhandiMundaControl(mode)
+                Toast.makeText(context, "👑 Jhandi Munda: $mode", Toast.LENGTH_SHORT).show()
+            }
+        )
+    }
+
+    // 49. DAMAN COIN FLIP STREAK
+    if (matchesExtendedFilter(49, "Coin Flip Heads Tails कॉइन फ्लिप", searchQuery, categoryFilter)) item {
+        val context = LocalContext.current
+        ExtendedGameControlCard(
+            title = "🪙 49. DAMAN COIN FLIP",
+            accentColor = GoldPrimary,
+            isEnabled = config.isDamanCoinFlipEnabled,
+            outcomeMode = config.damanCoinFlipOutcomeMode,
+            onToggleEnabled = { repository.toggleNewGame("damanCoinFlip", it) },
+            onSelectMode = { mode ->
+                repository.setDamanCoinFlipControl(mode)
+                Toast.makeText(context, "🪙 Coin Flip: $mode", Toast.LENGTH_SHORT).show()
+            }
+        )
+    }
 }
 
 @Composable

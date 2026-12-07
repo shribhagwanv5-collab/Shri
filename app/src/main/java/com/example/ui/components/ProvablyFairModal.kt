@@ -2,7 +2,6 @@ package com.example.ui.components
 
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -33,11 +32,13 @@ import com.example.data.GameRepository
 import com.example.ui.theme.*
 import com.example.util.ProvablyFairEngine
 import com.example.util.ProvablyFairVerificationResult
+import java.util.Locale
 
 @Composable
 fun ProvablyFairModal(
     repository: GameRepository,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    initialProviderId: String? = null
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -47,12 +48,19 @@ fun ProvablyFairModal(
     val nonce by repository.pfNonce.collectAsState()
     val revealedSeed by repository.pfLastRevealedServerSeed.collectAsState()
     val recentProofs by repository.pfRecentProofs.collectAsState()
+    val adminConfig by repository.adminConfig.collectAsState()
 
+    val latestProof = recentProofs.firstOrNull()
     var editableClientSeed by remember(clientSeed) { mutableStateOf(clientSeed) }
-    var verifyServerSeedInput by remember { mutableStateOf(revealedSeed ?: "") }
-    var verifyClientSeedInput by remember { mutableStateOf(clientSeed) }
-    var verifyNonceInput by remember { mutableStateOf(recentProofs.firstOrNull()?.nonce?.toString() ?: "1") }
-    var verifyExpectedHashInput by remember { mutableStateOf(recentProofs.firstOrNull()?.serverSeedHash ?: serverSeedHash) }
+    var verifyServerSeedInput by remember { mutableStateOf(latestProof?.serverSeed ?: revealedSeed ?: "") }
+    var verifyClientSeedInput by remember { mutableStateOf(latestProof?.clientSeed ?: clientSeed) }
+    var verifyNonceInput by remember { mutableStateOf(latestProof?.nonce?.toString() ?: "1") }
+    var verifyExpectedHashInput by remember { mutableStateOf(latestProof?.serverSeedHash ?: serverSeedHash) }
+    var verifyProviderId by remember {
+        mutableStateOf(
+            initialProviderId ?: latestProof?.providerId ?: adminConfig.selectedAviatorProvider.id
+        )
+    }
     var verificationResult by remember { mutableStateOf<ProvablyFairVerificationResult?>(null) }
 
     Dialog(
@@ -80,8 +88,8 @@ fun ProvablyFairModal(
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Icon(Icons.Default.Security, contentDescription = "Provably Fair", tint = EmeraldAccent)
                         Column {
-                            Text("PROVABLY FAIR BLOCKCHAIN", color = GoldLight, fontWeight = FontWeight.Black, fontSize = 14.sp)
-                            Text("SHA-256 Commit-Reveal • HmacSHA256", color = TextSecondary, fontSize = 10.sp)
+                            Text("PROVABLY FAIR SHA-256", color = GoldLight, fontWeight = FontWeight.Black, fontSize = 14.sp)
+                            Text("Pre-Committed Hash • HmacSHA256 Verifiable Crash", color = TextSecondary, fontSize = 10.sp)
                         }
                     }
                     IconButton(
@@ -185,11 +193,13 @@ fun ProvablyFairModal(
                                 OutlinedButton(
                                     onClick = {
                                         val lastProofHash = serverSeedHash
+                                        val prevNonce = nonce
                                         val revealed = repository.rotateProvablyFairServerSeed()
                                         verifyServerSeedInput = revealed
                                         verifyExpectedHashInput = lastProofHash
                                         verifyClientSeedInput = clientSeed
-                                        verifyNonceInput = "1"
+                                        verifyNonceInput = prevNonce.toString()
+                                        verifyProviderId = adminConfig.selectedAviatorProvider.id
                                         Toast.makeText(context, "🔓 Previous Server Seed Revealed for Audit!", Toast.LENGTH_SHORT).show()
                                     },
                                     border = BorderStroke(1.dp, EmeraldAccent),
@@ -213,20 +223,24 @@ fun ProvablyFairModal(
                         border = BorderStroke(1.dp, ChampagneGold.copy(alpha = 0.5f))
                     ) {
                         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("ON-DEVICE SHA-256 VERIFIER", color = GoldLight, fontWeight = FontWeight.Black, fontSize = 12.sp)
+                            Text("INDEPENDENT SHA-256 CRASH VERIFIER", color = GoldLight, fontWeight = FontWeight.Black, fontSize = 12.sp)
                             OutlinedTextField(
                                 value = verifyServerSeedInput,
                                 onValueChange = { verifyServerSeedInput = it },
                                 label = { Text("Revealed Server Seed") },
                                 singleLine = true,
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("pf_server_seed_input")
                             )
                             OutlinedTextField(
                                 value = verifyExpectedHashInput,
                                 onValueChange = { verifyExpectedHashInput = it },
                                 label = { Text("Committed Server Hash (SHA-256)") },
                                 singleLine = true,
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("pf_expected_hash_input")
                             )
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedTextField(
@@ -234,26 +248,34 @@ fun ProvablyFairModal(
                                     onValueChange = { verifyClientSeedInput = it },
                                     label = { Text("Client Seed") },
                                     singleLine = true,
-                                    modifier = Modifier.weight(0.65f)
+                                    modifier = Modifier.weight(0.55f)
                                 )
                                 OutlinedTextField(
                                     value = verifyNonceInput,
                                     onValueChange = { verifyNonceInput = it.filter { ch -> ch.isDigit() } },
                                     label = { Text("Nonce") },
                                     singleLine = true,
-                                    modifier = Modifier.weight(0.35f)
+                                    modifier = Modifier.weight(0.22f)
+                                )
+                                OutlinedTextField(
+                                    value = verifyProviderId,
+                                    onValueChange = { verifyProviderId = it },
+                                    label = { Text("Engine") },
+                                    singleLine = true,
+                                    modifier = Modifier.weight(0.23f)
                                 )
                             }
                             Button(
                                 onClick = {
                                     if (verifyServerSeedInput.isBlank()) {
-                                        Toast.makeText(context, "Tap 'Reveal & Rotate' or select a past round first.", Toast.LENGTH_SHORT).show()
+                                        Toast.makeText(context, "Tap 'Reveal & Rotate' or tap any settled round below.", Toast.LENGTH_SHORT).show()
                                     } else {
-                                        verificationResult = ProvablyFairEngine.verifyRound(
+                                        verificationResult = ProvablyFairEngine.verifyAviatorCrash(
                                             serverSeed = verifyServerSeedInput,
                                             clientSeed = verifyClientSeedInput,
                                             nonce = verifyNonceInput.toLongOrNull() ?: 1L,
-                                            expectedServerHash = verifyExpectedHashInput
+                                            expectedServerHash = verifyExpectedHashInput,
+                                            providerId = verifyProviderId
                                         )
                                     }
                                 },
@@ -282,16 +304,22 @@ fun ProvablyFairModal(
                                             fontSize = 12.sp
                                         )
                                         Text(
-                                            text = "HMAC-SHA256: ${res.computedHmacHex.take(24)}...",
+                                            text = "✈️ Verified Crash Multiplier: ${String.format(Locale.US, "%.2f", res.aviatorCrashMultiplier)}x (${res.providerId})",
+                                            color = GoldPrimary,
+                                            fontWeight = FontWeight.Black,
+                                            fontSize = 13.sp
+                                        )
+                                        Text(
+                                            text = "HMAC-SHA256: ${res.computedHmacHex.take(28)}...",
                                             color = TextPrimary,
                                             fontFamily = FontFamily.Monospace,
                                             fontSize = 10.sp
                                         )
                                         Text(
-                                            text = "Deterministic Outcome: Roll ${res.normalizedRoll} | Pocket #${res.roulettePocket}",
+                                            text = "Roll ${res.normalizedRoll} | Roulette Pocket #${res.roulettePocket}",
                                             color = GoldLight,
                                             fontWeight = FontWeight.Bold,
-                                            fontSize = 11.sp
+                                            fontSize = 10.sp
                                         )
                                     }
                                 }
@@ -300,8 +328,8 @@ fun ProvablyFairModal(
                     }
 
                     if (recentProofs.isNotEmpty()) {
-                        Text("RECENT BLOCKCHAIN ANCHORED ROUNDS", color = GoldLight, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                        recentProofs.take(6).forEach { proof ->
+                        Text("RECENT VERIFIABLE SETTLED ROUNDS (TAP TO AUDIT)", color = GoldLight, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        recentProofs.take(10).forEach { proof ->
                             Surface(
                                 color = EmeraldCardSurface,
                                 shape = RoundedCornerShape(10.dp),
@@ -313,8 +341,13 @@ fun ProvablyFairModal(
                                         verifyExpectedHashInput = proof.serverSeedHash
                                         verifyClientSeedInput = proof.clientSeed
                                         verifyNonceInput = proof.nonce.toString()
-                                        verificationResult = ProvablyFairEngine.verifyRound(
-                                            proof.serverSeed, proof.clientSeed, proof.nonce, proof.serverSeedHash
+                                        verifyProviderId = proof.providerId
+                                        verificationResult = ProvablyFairEngine.verifyAviatorCrash(
+                                            serverSeed = proof.serverSeed,
+                                            clientSeed = proof.clientSeed,
+                                            nonce = proof.nonce,
+                                            expectedServerHash = proof.serverSeedHash,
+                                            providerId = proof.providerId
                                         )
                                     }
                             ) {
@@ -324,7 +357,7 @@ fun ProvablyFairModal(
                                         Text(proof.summaryOutcome, color = NeonGreen, fontWeight = FontWeight.Bold, fontSize = 11.sp)
                                     }
                                     Text(
-                                        text = "Tx: ${proof.blockchainAnchorTx.take(22)}... • Pocket #${proof.roulettePocket}",
+                                        text = "Crash ${String.format(Locale.US, "%.2f", proof.aviatorCrashMultiplier)}x • Hash: ${proof.serverSeedHash.take(18)}...",
                                         color = GoldLight,
                                         fontFamily = FontFamily.Monospace,
                                         fontSize = 10.sp

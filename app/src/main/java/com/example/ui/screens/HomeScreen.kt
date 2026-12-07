@@ -1153,6 +1153,7 @@ fun HomeScreen(
                         description = "Play Teen Patti Royal and classic VIP card tables crafted with silky obsidian luxury.",
                         icon = Icons.Default.Style,
                         accentColor = Color(0xFFE53935),
+                        logoResId = R.drawable.img_luxury_poker_lounge_1796646848683,
                         onExplore = { onNavigate(AppScreen.TEEN_PATTI) }
                     )
                 }
@@ -1165,6 +1166,7 @@ fun HomeScreen(
                         description = "4K Multi-Angle Dealers, Invitation-Only Private Tables, Monte Carlo 3D/VR Lounge & Emerald Haptics.",
                         icon = Icons.Default.Casino,
                         accentColor = EmeraldAccent,
+                        logoResId = R.drawable.img_luxury_salon_prive_1796646848083,
                         onExplore = { onNavigate(AppScreen.LIVE_CASINO) }
                     )
                 }
@@ -1794,6 +1796,7 @@ fun CategoryExploreCard(
     description: String,
     icon: ImageVector,
     accentColor: Color = ChampagneGold,
+    @androidx.annotation.DrawableRes logoResId: Int? = null,
     onExplore: () -> Unit
 ) {
     val cardShape = RoundedCornerShape(20.dp)
@@ -1813,23 +1816,44 @@ fun CategoryExploreCard(
                 .padding(18.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Box(
-                modifier = Modifier
-                    .size(58.dp)
-                    .clip(CircleShape)
-                    .background(DarkCardSurface)
-                    .border(1.5.dp, LuxuryBrushes.goldBezelHorizontal, CircleShape),
-                contentAlignment = Alignment.Center
-            ) {
+            if (logoResId != null) {
                 Box(
                     modifier = Modifier
-                        .size(42.dp)
+                        .size(86.dp)
                         .clip(CircleShape)
-                        .background(accentColor.copy(alpha = 0.22f))
-                        .border(1.dp, accentColor.copy(alpha = 0.75f), CircleShape),
+                        .background(DarkCardSurface)
+                        .border(2.dp, LuxuryBrushes.goldBezelHorizontal, CircleShape)
+                        .padding(3.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(icon, contentDescription = title, tint = GoldCream, modifier = Modifier.size(22.dp))
+                    Image(
+                        painter = painterResource(id = logoResId),
+                        contentDescription = title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(CircleShape)
+                    )
+                }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(58.dp)
+                        .clip(CircleShape)
+                        .background(DarkCardSurface)
+                        .border(1.5.dp, LuxuryBrushes.goldBezelHorizontal, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(CircleShape)
+                            .background(accentColor.copy(alpha = 0.22f))
+                            .border(1.dp, accentColor.copy(alpha = 0.75f), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(icon, contentDescription = title, tint = GoldCream, modifier = Modifier.size(22.dp))
+                    }
                 }
             }
 

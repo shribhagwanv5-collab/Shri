@@ -46,7 +46,7 @@ object ProfileAvatarCatalog {
         ProfileAvatarPreset("dragon_king", "Dragon King", R.drawable.img_dragon_tiger_logo),
         ProfileAvatarPreset("teen_patti", "Poker Ace", R.drawable.img_teenpatti_royal_logo),
         ProfileAvatarPreset("chicken_hero", "Lucky Mascot", R.drawable.img_chicken_road_logo),
-        ProfileAvatarPreset("club51_vip", "51CLUB VIP", R.drawable.img_club51_logo_1795389438837)
+        ProfileAvatarPreset("club51_vip", "51CLUB VIP", R.drawable.img_club51_luxury_seal_1796646848497)
     )
 
     fun findById(avatarId: String?): ProfileAvatarPreset {

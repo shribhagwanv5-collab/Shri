@@ -128,13 +128,14 @@ fun AuthScreen(
             // Logo & Title
             androidx.compose.foundation.Image(
                 painter = androidx.compose.ui.res.painterResource(
-                    id = if (isMiningOnly) com.example.R.drawable.app_logo else com.example.R.drawable.img_club51_logo_1795389438837
+                    id = if (isMiningOnly) com.example.R.drawable.app_logo else com.example.R.drawable.img_club51_luxury_seal_1796646848497
                 ),
                 contentDescription = if (isMiningOnly) "ANGPT MINING Logo" else "51CLUB Logo",
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
                 modifier = Modifier
                     .size(94.dp)
                     .clip(CircleShape)
-                    .border(3.dp, GoldPrimary, CircleShape)
+                    .border(2.5.dp, LuxuryBrushes.goldBezelHorizontal, CircleShape)
             )
 
             Spacer(modifier = Modifier.height(12.dp))

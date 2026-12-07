@@ -18,8 +18,11 @@ import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.Source
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
@@ -128,6 +131,102 @@ class GameRepository private constructor(private val context: Context) {
         if (enabled) {
             userDocListener?.remove()
             userDocListener = null
+        }
+        seedTransactionBaseline(_transactions.value)
+    }
+
+    private val sessionStartTimeMs = System.currentTimeMillis()
+    private val txnRingtoneLock = Any()
+    private val knownTxnStatuses = mutableMapOf<String, TransactionStatus>()
+    private val emittedRingtoneKeys = mutableSetOf<String>()
+
+    private val _paymentRingtoneEvents = MutableSharedFlow<PaymentRingtoneEvent>(extraBufferCapacity = 16)
+    val paymentRingtoneEvents: SharedFlow<PaymentRingtoneEvent> = _paymentRingtoneEvents.asSharedFlow()
+
+    private val _latestPaymentAlert = MutableStateFlow<PaymentRingtoneEvent?>(null)
+    val latestPaymentAlert: StateFlow<PaymentRingtoneEvent?> = _latestPaymentAlert.asStateFlow()
+
+    private val _approvedDepositPopup = MutableStateFlow<PaymentRingtoneEvent?>(null)
+    val approvedDepositPopup: StateFlow<PaymentRingtoneEvent?> = _approvedDepositPopup.asStateFlow()
+
+    fun dismissLatestPaymentAlert() {
+        _latestPaymentAlert.value = null
+    }
+
+    fun dismissApprovedDepositPopup() {
+        _approvedDepositPopup.value = null
+    }
+
+    private fun isSameNormalizedMobile(first: String, second: String): Boolean {
+        val a = first.filter { it.isDigit() }
+        val b = second.filter { it.isDigit() }
+        if (a.isBlank() || b.isBlank()) return false
+        return if (a.length >= 10 && b.length >= 10) {
+            a.takeLast(10) == b.takeLast(10)
+        } else {
+            a == b
+        }
+    }
+
+    private fun seedTransactionBaseline(list: List<TransactionRecord>) {
+        synchronized(txnRingtoneLock) {
+            list.forEach { txn ->
+                knownTxnStatuses[txn.id] = txn.status
+            }
+        }
+    }
+
+    private fun maybeEmitPaymentRingtoneForTxn(
+        txn: TransactionRecord,
+        prevStatus: TransactionStatus?,
+        fromCloudSnapshot: Boolean = false
+    ) {
+        if (txn.type != TransactionType.DEPOSIT) return
+        val adminMode = isAdminMonitorOnly
+        val activeUserMobile = _currentUser.value?.mobileNumber.orEmpty()
+
+        val shouldEmit = if (adminMode) {
+            // Admin ringtone ONLY when a new QR/UPI payment is received (never after approval)
+            prevStatus == null &&
+                (!fromCloudSnapshot || txn.timestamp >= sessionStartTimeMs - 15_000L)
+        } else {
+            // Player / Game APK Congratulations popup when deposit is approved
+            val belongsToActivePlayer = activeUserMobile.isNotBlank() &&
+                isSameNormalizedMobile(txn.userMobile, activeUserMobile)
+            val isNewApprovedDeposit = prevStatus == null &&
+                txn.status == TransactionStatus.APPROVED &&
+                (!fromCloudSnapshot || txn.timestamp >= sessionStartTimeMs - 15_000L)
+            val transitionedToApproved = prevStatus != null &&
+                prevStatus != TransactionStatus.APPROVED &&
+                txn.status == TransactionStatus.APPROVED
+            belongsToActivePlayer && (isNewApprovedDeposit || transitionedToApproved)
+        }
+
+        val event = synchronized(txnRingtoneLock) {
+            knownTxnStatuses[txn.id] = txn.status
+            if (!shouldEmit) return@synchronized null
+            val dedupKey = "${txn.id}_${txn.status.name}_$adminMode"
+            if (!emittedRingtoneKeys.add(dedupKey)) return@synchronized null
+            PaymentRingtoneEvent(
+                eventId = "RING-${txn.id}-${txn.status.name}",
+                txnId = txn.id,
+                userName = txn.userName.ifBlank { "Player" },
+                userMobile = txn.userMobile,
+                amount = txn.amount,
+                statusLabel = if (txn.status == TransactionStatus.APPROVED) {
+                    "QR PAYMENT APPROVED & CREDITED"
+                } else {
+                    "NEW QR PAYMENT RECEIVED"
+                },
+                isAdminSide = adminMode
+            )
+        } ?: return
+
+        if (adminMode) {
+            _latestPaymentAlert.value = event
+            _paymentRingtoneEvents.tryEmit(event)
+        } else {
+            _approvedDepositPopup.value = event
         }
     }
 
@@ -885,6 +984,14 @@ class GameRepository private constructor(private val context: Context) {
                 put("isDaman7UpDownEnabled", cfg.isDaman7UpDownEnabled)
                 put("isDamanJhandiMundaEnabled", cfg.isDamanJhandiMundaEnabled)
                 put("isDamanCoinFlipEnabled", cfg.isDamanCoinFlipEnabled)
+                put("isWinfixExchangeEnabled", cfg.isWinfixExchangeEnabled)
+                put("isWinfixAaaEnabled", cfg.isWinfixAaaEnabled)
+                put("isWinfix32CardsEnabled", cfg.isWinfix32CardsEnabled)
+                put("isWinfixTp2020Enabled", cfg.isWinfixTp2020Enabled)
+                put("isWinfixAndarBaharEnabled", cfg.isWinfixAndarBaharEnabled)
+                put("isWinfixLucky7Enabled", cfg.isWinfixLucky7Enabled)
+                put("isWinfixWorliMatkaEnabled", cfg.isWinfixWorliMatkaEnabled)
+                put("isWinfixBaccaratEnabled", cfg.isWinfixBaccaratEnabled)
 
                 // Core & Featured Game Outcomes
                 put("aviatorPlayerWins", cfg.aviatorPlayerWins)
@@ -1020,6 +1127,22 @@ class GameRepository private constructor(private val context: Context) {
                 put("damanJhandiMundaOutcomeMode", cfg.damanJhandiMundaOutcomeMode)
                 put("damanCoinFlipPlayerWins", cfg.damanCoinFlipPlayerWins)
                 put("damanCoinFlipOutcomeMode", cfg.damanCoinFlipOutcomeMode)
+                put("winfixExchangePlayerWins", cfg.winfixExchangePlayerWins)
+                put("winfixExchangeOutcomeMode", cfg.winfixExchangeOutcomeMode)
+                put("winfixAaaPlayerWins", cfg.winfixAaaPlayerWins)
+                put("winfixAaaOutcomeMode", cfg.winfixAaaOutcomeMode)
+                put("winfix32CardsPlayerWins", cfg.winfix32CardsPlayerWins)
+                put("winfix32CardsOutcomeMode", cfg.winfix32CardsOutcomeMode)
+                put("winfixTp2020PlayerWins", cfg.winfixTp2020PlayerWins)
+                put("winfixTp2020OutcomeMode", cfg.winfixTp2020OutcomeMode)
+                put("winfixAndarBaharPlayerWins", cfg.winfixAndarBaharPlayerWins)
+                put("winfixAndarBaharOutcomeMode", cfg.winfixAndarBaharOutcomeMode)
+                put("winfixLucky7PlayerWins", cfg.winfixLucky7PlayerWins)
+                put("winfixLucky7OutcomeMode", cfg.winfixLucky7OutcomeMode)
+                put("winfixWorliMatkaPlayerWins", cfg.winfixWorliMatkaPlayerWins)
+                put("winfixWorliMatkaOutcomeMode", cfg.winfixWorliMatkaOutcomeMode)
+                put("winfixBaccaratPlayerWins", cfg.winfixBaccaratPlayerWins)
+                put("winfixBaccaratOutcomeMode", cfg.winfixBaccaratOutcomeMode)
             }
             prefs.edit().putString("admin_game_controls_json", json.toString()).apply()
         } catch (e: Exception) {
@@ -1132,15 +1255,35 @@ class GameRepository private constructor(private val context: Context) {
                 isFruitChopEnabled = j.optBoolean("isFruitChopEnabled", cur.isFruitChopEnabled),
                 isBlockPuzzleEnabled = j.optBoolean("isBlockPuzzleEnabled", cur.isBlockPuzzleEnabled),
                 isSurferSharkEnabled = j.optBoolean("isSurferSharkEnabled", cur.isSurferSharkEnabled),
-                isDragonGemsEnabled = j.optBoolean("isDragonGemsEnabled", cur.isDragonGemsEnabled),
-                isVortexEnabled = j.optBoolean("isVortexEnabled", cur.isVortexEnabled),
-                isK3Enabled = j.optBoolean("isK3Enabled", cur.isK3Enabled),
-                is5DEnabled = j.optBoolean("is5DEnabled", cur.is5DEnabled),
-                isTrxWinEnabled = j.optBoolean("isTrxWinEnabled", cur.isTrxWinEnabled),
-                isMotoRacingEnabled = j.optBoolean("isMotoRacingEnabled", cur.isMotoRacingEnabled),
-                isLimbo91Enabled = j.optBoolean("isLimbo91Enabled", cur.isLimbo91Enabled),
-                isPlinko91Enabled = j.optBoolean("isPlinko91Enabled", cur.isPlinko91Enabled),
-                isDice91Enabled = j.optBoolean("isDice91Enabled", cur.isDice91Enabled),
+                lotteryClub91Suite = cur.lotteryClub91Suite.copy(
+                    isDragonGemsEnabled = j.optBoolean("isDragonGemsEnabled", cur.isDragonGemsEnabled),
+                    isVortexEnabled = j.optBoolean("isVortexEnabled", cur.isVortexEnabled),
+                    isK3Enabled = j.optBoolean("isK3Enabled", cur.isK3Enabled),
+                    is5DEnabled = j.optBoolean("is5DEnabled", cur.is5DEnabled),
+                    isTrxWinEnabled = j.optBoolean("isTrxWinEnabled", cur.isTrxWinEnabled),
+                    isMotoRacingEnabled = j.optBoolean("isMotoRacingEnabled", cur.isMotoRacingEnabled),
+                    isLimbo91Enabled = j.optBoolean("isLimbo91Enabled", cur.isLimbo91Enabled),
+                    isPlinko91Enabled = j.optBoolean("isPlinko91Enabled", cur.isPlinko91Enabled),
+                    isDice91Enabled = j.optBoolean("isDice91Enabled", cur.isDice91Enabled),
+                    dragonGemsPlayerWins = j.optBoolean("dragonGemsPlayerWins", cur.dragonGemsPlayerWins),
+                    dragonGemsOutcomeMode = j.optString("dragonGemsOutcomeMode", cur.dragonGemsOutcomeMode),
+                    vortexPlayerWins = j.optBoolean("vortexPlayerWins", cur.vortexPlayerWins),
+                    vortexOutcomeMode = j.optString("vortexOutcomeMode", cur.vortexOutcomeMode),
+                    k3PlayerWins = j.optBoolean("k3PlayerWins", cur.k3PlayerWins),
+                    k3OutcomeMode = j.optString("k3OutcomeMode", cur.k3OutcomeMode),
+                    fiveDPlayerWins = j.optBoolean("fiveDPlayerWins", cur.fiveDPlayerWins),
+                    fiveDOutcomeMode = j.optString("fiveDOutcomeMode", cur.fiveDOutcomeMode),
+                    trxWinPlayerWins = j.optBoolean("trxWinPlayerWins", cur.trxWinPlayerWins),
+                    trxWinOutcomeMode = j.optString("trxWinOutcomeMode", cur.trxWinOutcomeMode),
+                    motoRacingPlayerWins = j.optBoolean("motoRacingPlayerWins", cur.motoRacingPlayerWins),
+                    motoRacingOutcomeMode = j.optString("motoRacingOutcomeMode", cur.motoRacingOutcomeMode),
+                    limbo91PlayerWins = j.optBoolean("limbo91PlayerWins", cur.limbo91PlayerWins),
+                    limbo91OutcomeMode = j.optString("limbo91OutcomeMode", cur.limbo91OutcomeMode),
+                    plinko91PlayerWins = j.optBoolean("plinko91PlayerWins", cur.plinko91PlayerWins),
+                    plinko91OutcomeMode = j.optString("plinko91OutcomeMode", cur.plinko91OutcomeMode),
+                    dice91PlayerWins = j.optBoolean("dice91PlayerWins", cur.dice91PlayerWins),
+                    dice91OutcomeMode = j.optString("dice91OutcomeMode", cur.dice91OutcomeMode)
+                ),
                 damanSuite = cur.damanSuite.copy(
                     isDamanHiLoEnabled = j.optBoolean("isDamanHiLoEnabled", cur.isDamanHiLoEnabled),
                     isDamanGoalEnabled = j.optBoolean("isDamanGoalEnabled", cur.isDamanGoalEnabled),
@@ -1166,6 +1309,32 @@ class GameRepository private constructor(private val context: Context) {
                     damanJhandiMundaOutcomeMode = j.optString("damanJhandiMundaOutcomeMode", cur.damanJhandiMundaOutcomeMode),
                     damanCoinFlipPlayerWins = j.optBoolean("damanCoinFlipPlayerWins", cur.damanCoinFlipPlayerWins),
                     damanCoinFlipOutcomeMode = j.optString("damanCoinFlipOutcomeMode", cur.damanCoinFlipOutcomeMode)
+                ),
+                winfixSuite = cur.winfixSuite.copy(
+                    isWinfixExchangeEnabled = j.optBoolean("isWinfixExchangeEnabled", cur.isWinfixExchangeEnabled),
+                    isWinfixAaaEnabled = j.optBoolean("isWinfixAaaEnabled", cur.isWinfixAaaEnabled),
+                    isWinfix32CardsEnabled = j.optBoolean("isWinfix32CardsEnabled", cur.isWinfix32CardsEnabled),
+                    isWinfixTp2020Enabled = j.optBoolean("isWinfixTp2020Enabled", cur.isWinfixTp2020Enabled),
+                    isWinfixAndarBaharEnabled = j.optBoolean("isWinfixAndarBaharEnabled", cur.isWinfixAndarBaharEnabled),
+                    isWinfixLucky7Enabled = j.optBoolean("isWinfixLucky7Enabled", cur.isWinfixLucky7Enabled),
+                    isWinfixWorliMatkaEnabled = j.optBoolean("isWinfixWorliMatkaEnabled", cur.isWinfixWorliMatkaEnabled),
+                    isWinfixBaccaratEnabled = j.optBoolean("isWinfixBaccaratEnabled", cur.isWinfixBaccaratEnabled),
+                    winfixExchangePlayerWins = j.optBoolean("winfixExchangePlayerWins", cur.winfixExchangePlayerWins),
+                    winfixExchangeOutcomeMode = j.optString("winfixExchangeOutcomeMode", cur.winfixExchangeOutcomeMode),
+                    winfixAaaPlayerWins = j.optBoolean("winfixAaaPlayerWins", cur.winfixAaaPlayerWins),
+                    winfixAaaOutcomeMode = j.optString("winfixAaaOutcomeMode", cur.winfixAaaOutcomeMode),
+                    winfix32CardsPlayerWins = j.optBoolean("winfix32CardsPlayerWins", cur.winfix32CardsPlayerWins),
+                    winfix32CardsOutcomeMode = j.optString("winfix32CardsOutcomeMode", cur.winfix32CardsOutcomeMode),
+                    winfixTp2020PlayerWins = j.optBoolean("winfixTp2020PlayerWins", cur.winfixTp2020PlayerWins),
+                    winfixTp2020OutcomeMode = j.optString("winfixTp2020OutcomeMode", cur.winfixTp2020OutcomeMode),
+                    winfixAndarBaharPlayerWins = j.optBoolean("winfixAndarBaharPlayerWins", cur.winfixAndarBaharPlayerWins),
+                    winfixAndarBaharOutcomeMode = j.optString("winfixAndarBaharOutcomeMode", cur.winfixAndarBaharOutcomeMode),
+                    winfixLucky7PlayerWins = j.optBoolean("winfixLucky7PlayerWins", cur.winfixLucky7PlayerWins),
+                    winfixLucky7OutcomeMode = j.optString("winfixLucky7OutcomeMode", cur.winfixLucky7OutcomeMode),
+                    winfixWorliMatkaPlayerWins = j.optBoolean("winfixWorliMatkaPlayerWins", cur.winfixWorliMatkaPlayerWins),
+                    winfixWorliMatkaOutcomeMode = j.optString("winfixWorliMatkaOutcomeMode", cur.winfixWorliMatkaOutcomeMode),
+                    winfixBaccaratPlayerWins = j.optBoolean("winfixBaccaratPlayerWins", cur.winfixBaccaratPlayerWins),
+                    winfixBaccaratOutcomeMode = j.optString("winfixBaccaratOutcomeMode", cur.winfixBaccaratOutcomeMode)
                 ),
 
                 aviatorPlayerWins = j.optBoolean("aviatorPlayerWins", cur.aviatorPlayerWins),
@@ -1263,25 +1432,7 @@ class GameRepository private constructor(private val context: Context) {
                 blockPuzzlePlayerWins = j.optBoolean("blockPuzzlePlayerWins", cur.blockPuzzlePlayerWins),
                 blockPuzzleOutcomeMode = j.optString("blockPuzzleOutcomeMode", cur.blockPuzzleOutcomeMode),
                 surferSharkPlayerWins = j.optBoolean("surferSharkPlayerWins", cur.surferSharkPlayerWins),
-                surferSharkOutcomeMode = j.optString("surferSharkOutcomeMode", cur.surferSharkOutcomeMode),
-                dragonGemsPlayerWins = j.optBoolean("dragonGemsPlayerWins", cur.dragonGemsPlayerWins),
-                dragonGemsOutcomeMode = j.optString("dragonGemsOutcomeMode", cur.dragonGemsOutcomeMode),
-                vortexPlayerWins = j.optBoolean("vortexPlayerWins", cur.vortexPlayerWins),
-                vortexOutcomeMode = j.optString("vortexOutcomeMode", cur.vortexOutcomeMode),
-                k3PlayerWins = j.optBoolean("k3PlayerWins", cur.k3PlayerWins),
-                k3OutcomeMode = j.optString("k3OutcomeMode", cur.k3OutcomeMode),
-                fiveDPlayerWins = j.optBoolean("fiveDPlayerWins", cur.fiveDPlayerWins),
-                fiveDOutcomeMode = j.optString("fiveDOutcomeMode", cur.fiveDOutcomeMode),
-                trxWinPlayerWins = j.optBoolean("trxWinPlayerWins", cur.trxWinPlayerWins),
-                trxWinOutcomeMode = j.optString("trxWinOutcomeMode", cur.trxWinOutcomeMode),
-                motoRacingPlayerWins = j.optBoolean("motoRacingPlayerWins", cur.motoRacingPlayerWins),
-                motoRacingOutcomeMode = j.optString("motoRacingOutcomeMode", cur.motoRacingOutcomeMode),
-                limbo91PlayerWins = j.optBoolean("limbo91PlayerWins", cur.limbo91PlayerWins),
-                limbo91OutcomeMode = j.optString("limbo91OutcomeMode", cur.limbo91OutcomeMode),
-                plinko91PlayerWins = j.optBoolean("plinko91PlayerWins", cur.plinko91PlayerWins),
-                plinko91OutcomeMode = j.optString("plinko91OutcomeMode", cur.plinko91OutcomeMode),
-                dice91PlayerWins = j.optBoolean("dice91PlayerWins", cur.dice91PlayerWins),
-                dice91OutcomeMode = j.optString("dice91OutcomeMode", cur.dice91OutcomeMode)
+                surferSharkOutcomeMode = j.optString("surferSharkOutcomeMode", cur.surferSharkOutcomeMode)
             )
         } catch (e: Exception) {
             Log.e("GameRepo", "restoreAdminConfigGameControlsLocal failed: ${e.message}")
@@ -1565,6 +1716,7 @@ class GameRepository private constructor(private val context: Context) {
                 )
             )
         }
+        seedTransactionBaseline(_transactions.value)
 
         // AUTO-RESTORE LOGGED-IN SESSION (Never logout on account refresh or app relaunch)
         var activeMobile = prefs.getString("active_session_mobile", null)
@@ -1828,15 +1980,35 @@ class GameRepository private constructor(private val context: Context) {
                         isFruitChopEnabled = data["isFruitChopEnabled"] as? Boolean ?: _adminConfig.value.isFruitChopEnabled,
                         isBlockPuzzleEnabled = data["isBlockPuzzleEnabled"] as? Boolean ?: _adminConfig.value.isBlockPuzzleEnabled,
                         isSurferSharkEnabled = data["isSurferSharkEnabled"] as? Boolean ?: _adminConfig.value.isSurferSharkEnabled,
-                        isDragonGemsEnabled = data["isDragonGemsEnabled"] as? Boolean ?: _adminConfig.value.isDragonGemsEnabled,
-                        isVortexEnabled = data["isVortexEnabled"] as? Boolean ?: _adminConfig.value.isVortexEnabled,
-                        isK3Enabled = data["isK3Enabled"] as? Boolean ?: _adminConfig.value.isK3Enabled,
-                        is5DEnabled = data["is5DEnabled"] as? Boolean ?: _adminConfig.value.is5DEnabled,
-                        isTrxWinEnabled = data["isTrxWinEnabled"] as? Boolean ?: _adminConfig.value.isTrxWinEnabled,
-                        isMotoRacingEnabled = data["isMotoRacingEnabled"] as? Boolean ?: _adminConfig.value.isMotoRacingEnabled,
-                        isLimbo91Enabled = data["isLimbo91Enabled"] as? Boolean ?: _adminConfig.value.isLimbo91Enabled,
-                        isPlinko91Enabled = data["isPlinko91Enabled"] as? Boolean ?: _adminConfig.value.isPlinko91Enabled,
-                        isDice91Enabled = data["isDice91Enabled"] as? Boolean ?: _adminConfig.value.isDice91Enabled,
+                        lotteryClub91Suite = _adminConfig.value.lotteryClub91Suite.copy(
+                            isDragonGemsEnabled = data["isDragonGemsEnabled"] as? Boolean ?: _adminConfig.value.isDragonGemsEnabled,
+                            isVortexEnabled = data["isVortexEnabled"] as? Boolean ?: _adminConfig.value.isVortexEnabled,
+                            isK3Enabled = data["isK3Enabled"] as? Boolean ?: _adminConfig.value.isK3Enabled,
+                            is5DEnabled = data["is5DEnabled"] as? Boolean ?: _adminConfig.value.is5DEnabled,
+                            isTrxWinEnabled = data["isTrxWinEnabled"] as? Boolean ?: _adminConfig.value.isTrxWinEnabled,
+                            isMotoRacingEnabled = data["isMotoRacingEnabled"] as? Boolean ?: _adminConfig.value.isMotoRacingEnabled,
+                            isLimbo91Enabled = data["isLimbo91Enabled"] as? Boolean ?: _adminConfig.value.isLimbo91Enabled,
+                            isPlinko91Enabled = data["isPlinko91Enabled"] as? Boolean ?: _adminConfig.value.isPlinko91Enabled,
+                            isDice91Enabled = data["isDice91Enabled"] as? Boolean ?: _adminConfig.value.isDice91Enabled,
+                            dragonGemsPlayerWins = data["dragonGemsPlayerWins"] as? Boolean ?: _adminConfig.value.dragonGemsPlayerWins,
+                            dragonGemsOutcomeMode = data["dragonGemsOutcomeMode"] as? String ?: _adminConfig.value.dragonGemsOutcomeMode,
+                            vortexPlayerWins = data["vortexPlayerWins"] as? Boolean ?: _adminConfig.value.vortexPlayerWins,
+                            vortexOutcomeMode = data["vortexOutcomeMode"] as? String ?: _adminConfig.value.vortexOutcomeMode,
+                            k3PlayerWins = data["k3PlayerWins"] as? Boolean ?: _adminConfig.value.k3PlayerWins,
+                            k3OutcomeMode = data["k3OutcomeMode"] as? String ?: _adminConfig.value.k3OutcomeMode,
+                            fiveDPlayerWins = data["fiveDPlayerWins"] as? Boolean ?: _adminConfig.value.fiveDPlayerWins,
+                            fiveDOutcomeMode = data["fiveDOutcomeMode"] as? String ?: _adminConfig.value.fiveDOutcomeMode,
+                            trxWinPlayerWins = data["trxWinPlayerWins"] as? Boolean ?: _adminConfig.value.trxWinPlayerWins,
+                            trxWinOutcomeMode = data["trxWinOutcomeMode"] as? String ?: _adminConfig.value.trxWinOutcomeMode,
+                            motoRacingPlayerWins = data["motoRacingPlayerWins"] as? Boolean ?: _adminConfig.value.motoRacingPlayerWins,
+                            motoRacingOutcomeMode = data["motoRacingOutcomeMode"] as? String ?: _adminConfig.value.motoRacingOutcomeMode,
+                            limbo91PlayerWins = data["limbo91PlayerWins"] as? Boolean ?: _adminConfig.value.limbo91PlayerWins,
+                            limbo91OutcomeMode = data["limbo91OutcomeMode"] as? String ?: _adminConfig.value.limbo91OutcomeMode,
+                            plinko91PlayerWins = data["plinko91PlayerWins"] as? Boolean ?: _adminConfig.value.plinko91PlayerWins,
+                            plinko91OutcomeMode = data["plinko91OutcomeMode"] as? String ?: _adminConfig.value.plinko91OutcomeMode,
+                            dice91PlayerWins = data["dice91PlayerWins"] as? Boolean ?: _adminConfig.value.dice91PlayerWins,
+                            dice91OutcomeMode = data["dice91OutcomeMode"] as? String ?: _adminConfig.value.dice91OutcomeMode
+                        ),
                         damanSuite = _adminConfig.value.damanSuite.copy(
                             isDamanHiLoEnabled = data["isDamanHiLoEnabled"] as? Boolean ?: _adminConfig.value.isDamanHiLoEnabled,
                             isDamanGoalEnabled = data["isDamanGoalEnabled"] as? Boolean ?: _adminConfig.value.isDamanGoalEnabled,
@@ -1862,6 +2034,32 @@ class GameRepository private constructor(private val context: Context) {
                             damanJhandiMundaOutcomeMode = data["damanJhandiMundaOutcomeMode"] as? String ?: _adminConfig.value.damanJhandiMundaOutcomeMode,
                             damanCoinFlipPlayerWins = data["damanCoinFlipPlayerWins"] as? Boolean ?: _adminConfig.value.damanCoinFlipPlayerWins,
                             damanCoinFlipOutcomeMode = data["damanCoinFlipOutcomeMode"] as? String ?: _adminConfig.value.damanCoinFlipOutcomeMode
+                        ),
+                        winfixSuite = _adminConfig.value.winfixSuite.copy(
+                            isWinfixExchangeEnabled = data["isWinfixExchangeEnabled"] as? Boolean ?: _adminConfig.value.isWinfixExchangeEnabled,
+                            isWinfixAaaEnabled = data["isWinfixAaaEnabled"] as? Boolean ?: _adminConfig.value.isWinfixAaaEnabled,
+                            isWinfix32CardsEnabled = data["isWinfix32CardsEnabled"] as? Boolean ?: _adminConfig.value.isWinfix32CardsEnabled,
+                            isWinfixTp2020Enabled = data["isWinfixTp2020Enabled"] as? Boolean ?: _adminConfig.value.isWinfixTp2020Enabled,
+                            isWinfixAndarBaharEnabled = data["isWinfixAndarBaharEnabled"] as? Boolean ?: _adminConfig.value.isWinfixAndarBaharEnabled,
+                            isWinfixLucky7Enabled = data["isWinfixLucky7Enabled"] as? Boolean ?: _adminConfig.value.isWinfixLucky7Enabled,
+                            isWinfixWorliMatkaEnabled = data["isWinfixWorliMatkaEnabled"] as? Boolean ?: _adminConfig.value.isWinfixWorliMatkaEnabled,
+                            isWinfixBaccaratEnabled = data["isWinfixBaccaratEnabled"] as? Boolean ?: _adminConfig.value.isWinfixBaccaratEnabled,
+                            winfixExchangePlayerWins = data["winfixExchangePlayerWins"] as? Boolean ?: _adminConfig.value.winfixExchangePlayerWins,
+                            winfixExchangeOutcomeMode = data["winfixExchangeOutcomeMode"] as? String ?: _adminConfig.value.winfixExchangeOutcomeMode,
+                            winfixAaaPlayerWins = data["winfixAaaPlayerWins"] as? Boolean ?: _adminConfig.value.winfixAaaPlayerWins,
+                            winfixAaaOutcomeMode = data["winfixAaaOutcomeMode"] as? String ?: _adminConfig.value.winfixAaaOutcomeMode,
+                            winfix32CardsPlayerWins = data["winfix32CardsPlayerWins"] as? Boolean ?: _adminConfig.value.winfix32CardsPlayerWins,
+                            winfix32CardsOutcomeMode = data["winfix32CardsOutcomeMode"] as? String ?: _adminConfig.value.winfix32CardsOutcomeMode,
+                            winfixTp2020PlayerWins = data["winfixTp2020PlayerWins"] as? Boolean ?: _adminConfig.value.winfixTp2020PlayerWins,
+                            winfixTp2020OutcomeMode = data["winfixTp2020OutcomeMode"] as? String ?: _adminConfig.value.winfixTp2020OutcomeMode,
+                            winfixAndarBaharPlayerWins = data["winfixAndarBaharPlayerWins"] as? Boolean ?: _adminConfig.value.winfixAndarBaharPlayerWins,
+                            winfixAndarBaharOutcomeMode = data["winfixAndarBaharOutcomeMode"] as? String ?: _adminConfig.value.winfixAndarBaharOutcomeMode,
+                            winfixLucky7PlayerWins = data["winfixLucky7PlayerWins"] as? Boolean ?: _adminConfig.value.winfixLucky7PlayerWins,
+                            winfixLucky7OutcomeMode = data["winfixLucky7OutcomeMode"] as? String ?: _adminConfig.value.winfixLucky7OutcomeMode,
+                            winfixWorliMatkaPlayerWins = data["winfixWorliMatkaPlayerWins"] as? Boolean ?: _adminConfig.value.winfixWorliMatkaPlayerWins,
+                            winfixWorliMatkaOutcomeMode = data["winfixWorliMatkaOutcomeMode"] as? String ?: _adminConfig.value.winfixWorliMatkaOutcomeMode,
+                            winfixBaccaratPlayerWins = data["winfixBaccaratPlayerWins"] as? Boolean ?: _adminConfig.value.winfixBaccaratPlayerWins,
+                            winfixBaccaratOutcomeMode = data["winfixBaccaratOutcomeMode"] as? String ?: _adminConfig.value.winfixBaccaratOutcomeMode
                         ),
                         masterPin = (data["masterPin"] as? String)?.takeIf { it.length == 4 } ?: _adminConfig.value.masterPin,
 
@@ -2048,24 +2246,6 @@ class GameRepository private constructor(private val context: Context) {
                         blockPuzzleOutcomeMode = data["blockPuzzleOutcomeMode"] as? String ?: _adminConfig.value.blockPuzzleOutcomeMode,
                         surferSharkPlayerWins = data["surferSharkPlayerWins"] as? Boolean ?: _adminConfig.value.surferSharkPlayerWins,
                         surferSharkOutcomeMode = data["surferSharkOutcomeMode"] as? String ?: _adminConfig.value.surferSharkOutcomeMode,
-                        dragonGemsPlayerWins = data["dragonGemsPlayerWins"] as? Boolean ?: _adminConfig.value.dragonGemsPlayerWins,
-                        dragonGemsOutcomeMode = data["dragonGemsOutcomeMode"] as? String ?: _adminConfig.value.dragonGemsOutcomeMode,
-                        vortexPlayerWins = data["vortexPlayerWins"] as? Boolean ?: _adminConfig.value.vortexPlayerWins,
-                        vortexOutcomeMode = data["vortexOutcomeMode"] as? String ?: _adminConfig.value.vortexOutcomeMode,
-                        k3PlayerWins = data["k3PlayerWins"] as? Boolean ?: _adminConfig.value.k3PlayerWins,
-                        k3OutcomeMode = data["k3OutcomeMode"] as? String ?: _adminConfig.value.k3OutcomeMode,
-                        fiveDPlayerWins = data["fiveDPlayerWins"] as? Boolean ?: _adminConfig.value.fiveDPlayerWins,
-                        fiveDOutcomeMode = data["fiveDOutcomeMode"] as? String ?: _adminConfig.value.fiveDOutcomeMode,
-                        trxWinPlayerWins = data["trxWinPlayerWins"] as? Boolean ?: _adminConfig.value.trxWinPlayerWins,
-                        trxWinOutcomeMode = data["trxWinOutcomeMode"] as? String ?: _adminConfig.value.trxWinOutcomeMode,
-                        motoRacingPlayerWins = data["motoRacingPlayerWins"] as? Boolean ?: _adminConfig.value.motoRacingPlayerWins,
-                        motoRacingOutcomeMode = data["motoRacingOutcomeMode"] as? String ?: _adminConfig.value.motoRacingOutcomeMode,
-                        limbo91PlayerWins = data["limbo91PlayerWins"] as? Boolean ?: _adminConfig.value.limbo91PlayerWins,
-                        limbo91OutcomeMode = data["limbo91OutcomeMode"] as? String ?: _adminConfig.value.limbo91OutcomeMode,
-                        plinko91PlayerWins = data["plinko91PlayerWins"] as? Boolean ?: _adminConfig.value.plinko91PlayerWins,
-                        plinko91OutcomeMode = data["plinko91OutcomeMode"] as? String ?: _adminConfig.value.plinko91OutcomeMode,
-                        dice91PlayerWins = data["dice91PlayerWins"] as? Boolean ?: _adminConfig.value.dice91PlayerWins,
-                        dice91OutcomeMode = data["dice91OutcomeMode"] as? String ?: _adminConfig.value.dice91OutcomeMode,
 
                         otpBackendProxyUrl = (data["otpBackendProxyUrl"] as? String)?.takeIf { it.isNotBlank() }
                             ?: _adminConfig.value.otpBackendProxyUrl,
@@ -2281,8 +2461,18 @@ class GameRepository private constructor(private val context: Context) {
             if (cloudTxns.isNotEmpty()) {
                 val filtered = filterTransactionsForMode(cloudTxns)
                 val sorted = filtered.sortedByDescending { it.timestamp }
+                val prevSnapshotMap = synchronized(txnRingtoneLock) {
+                    knownTxnStatuses.toMap()
+                }
                 _transactions.value = sorted
                 saveTransactionsLocal(sorted)
+                sorted.forEach { cloudTxn ->
+                    maybeEmitPaymentRingtoneForTxn(
+                        txn = cloudTxn,
+                        prevStatus = prevSnapshotMap[cloudTxn.id],
+                        fromCloudSnapshot = true
+                    )
+                }
 
                 // Enrich any existing user whose name fell back to a generic placeholder using historical transaction names
                 val nameByMobile = sorted
@@ -2402,7 +2592,9 @@ class GameRepository private constructor(private val context: Context) {
                         val cloudUpdatedAt = doc?.let { readFirestoreLong(it, "lastUpdatedAt") } ?: 0L
                         val localUpdatedAt = prefs.getLong("u_${mobile}_updated_at", 0L)
                         val lastAppliedAdminAt = prefs.getLong("u_${mobile}_applied_admin_at", 0L)
-                        val hasUnappliedAdminAdjustment = cloudAdminAt > 0L && cloudAdminAt != lastAppliedAdminAt
+                        val hasUnappliedAdminAdjustment = cloudAdminAt > 0L &&
+                            cloudAdminAt != lastAppliedAdminAt &&
+                            cloudAdminAt >= localUpdatedAt
 
                         val keepLocal = !hasUnappliedAdminAdjustment && (
                             (localUser.wallet.totalBalance > 0.0 &&
@@ -2410,18 +2602,22 @@ class GameRepository private constructor(private val context: Context) {
                                 cloudAdminAt == 0L) ||
                             (localUpdatedAt > cloudUpdatedAt)
                         )
+                        val mergedResolved = resolvedCloudUser.copy(
+                            totalReferrals = maxOf(resolvedCloudUser.totalReferrals, localUser.totalReferrals),
+                            referralEarnings = maxOf(resolvedCloudUser.referralEarnings, localUser.referralEarnings)
+                        )
                         if (keepLocal) {
                             mergedMap[mobile] = localUser
                             if (!snapshot.metadata.isFromCache) {
                                 syncUserToCloud(localUser)
                             }
                         } else {
-                            mergedMap[mobile] = resolvedCloudUser
-                            if (!snapshot.metadata.isFromCache && resolvedCloudUser.name != cloudUser.name) {
-                                syncUserToCloud(resolvedCloudUser)
+                            mergedMap[mobile] = mergedResolved
+                            if (!snapshot.metadata.isFromCache && mergedResolved.name != cloudUser.name) {
+                                syncUserToCloud(mergedResolved)
                             }
-                            if (hasUnappliedAdminAdjustment || cloudUpdatedAt > localUpdatedAt || resolvedCloudUser.name != localUser.name) {
-                                saveUserLocal(resolvedCloudUser)
+                            if (hasUnappliedAdminAdjustment || cloudUpdatedAt > localUpdatedAt || mergedResolved.name != localUser.name) {
+                                saveUserLocal(mergedResolved)
                                 val ed = prefs.edit()
                                 if (cloudUpdatedAt > localUpdatedAt) {
                                     ed.putLong("u_${mobile}_updated_at", cloudUpdatedAt)
@@ -4200,7 +4396,11 @@ class GameRepository private constructor(private val context: Context) {
     private fun syncUserToCloud(user: User, isAdminAction: Boolean = false) {
         if (user.mobileNumber.isBlank()) return
         val now = System.currentTimeMillis()
-        prefs.edit().putLong("u_${user.mobileNumber}_updated_at", now).apply()
+        val localEditor = prefs.edit().putLong("u_${user.mobileNumber}_updated_at", now)
+        if (isAdminAction) {
+            localEditor.putLong("u_${user.mobileNumber}_applied_admin_at", now)
+        }
+        localEditor.apply()
         saveUserLocal(user)
 
         val fs = firestore ?: return
@@ -5974,6 +6174,7 @@ class GameRepository private constructor(private val context: Context) {
             agentRemark = "Awaiting Admin Verification"
         )
         addTransaction(txn)
+        maybeEmitPaymentRingtoneForTxn(txn, prevStatus = null, fromCloudSnapshot = false)
 
         if (activeCoupon != null) {
             markTopUpCouponUsed(activeCoupon.code)
@@ -6112,6 +6313,7 @@ class GameRepository private constructor(private val context: Context) {
             agentRemark = agentRemarkText
         )
         addTransaction(txn)
+        maybeEmitPaymentRingtoneForTxn(txn, prevStatus = null, fromCloudSnapshot = false)
 
         val updatedWallet = user.wallet.copy(
             depositBalance = sanitizeMoney(user.wallet.depositBalance + amount),
@@ -6328,6 +6530,7 @@ class GameRepository private constructor(private val context: Context) {
         val txn = _transactions.value.find { it.id == txnId } ?: return
         if (txn.status != TransactionStatus.PENDING) return
 
+        val prevStatus = txn.status
         val finalAgentRemark = agentRemark.trim().ifBlank { "Success" }
         val updatedTxn = txn.copy(
             status = TransactionStatus.APPROVED,
@@ -6337,6 +6540,11 @@ class GameRepository private constructor(private val context: Context) {
         val updatedList = _transactions.value.map { if (it.id == txnId) updatedTxn else it }
         _transactions.value = updatedList
         saveTransactionsLocal(updatedList)
+        if (isAdminMonitorOnly && _latestPaymentAlert.value?.txnId == txnId) {
+            _latestPaymentAlert.value = null
+            com.example.util.PaymentRingtonePlayer.stop()
+        }
+        maybeEmitPaymentRingtoneForTxn(updatedTxn, prevStatus = prevStatus, fromCloudSnapshot = false)
 
         // Update Firestore transaction status safely with merge
         firestore?.collection("transactions")?.document(txnId)?.set(
@@ -6400,6 +6608,10 @@ class GameRepository private constructor(private val context: Context) {
         val updatedList = _transactions.value.map { if (it.id == txnId) updatedTxn else it }
         _transactions.value = updatedList
         saveTransactionsLocal(updatedList)
+        if (isAdminMonitorOnly && _latestPaymentAlert.value?.txnId == txnId) {
+            _latestPaymentAlert.value = null
+            com.example.util.PaymentRingtonePlayer.stop()
+        }
 
         firestore?.collection("transactions")?.document(txnId)?.set(
             hashMapOf(
@@ -6584,6 +6796,14 @@ class GameRepository private constructor(private val context: Context) {
             "isDaman7UpDownEnabled" to cfg.isDaman7UpDownEnabled,
             "isDamanJhandiMundaEnabled" to cfg.isDamanJhandiMundaEnabled,
             "isDamanCoinFlipEnabled" to cfg.isDamanCoinFlipEnabled,
+            "isWinfixExchangeEnabled" to cfg.isWinfixExchangeEnabled,
+            "isWinfixAaaEnabled" to cfg.isWinfixAaaEnabled,
+            "isWinfix32CardsEnabled" to cfg.isWinfix32CardsEnabled,
+            "isWinfixTp2020Enabled" to cfg.isWinfixTp2020Enabled,
+            "isWinfixAndarBaharEnabled" to cfg.isWinfixAndarBaharEnabled,
+            "isWinfixLucky7Enabled" to cfg.isWinfixLucky7Enabled,
+            "isWinfixWorliMatkaEnabled" to cfg.isWinfixWorliMatkaEnabled,
+            "isWinfixBaccaratEnabled" to cfg.isWinfixBaccaratEnabled,
 
             "minDepositAmount" to cfg.minDepositAmount,
             "maxDepositAmount" to cfg.maxDepositAmount,
@@ -6762,6 +6982,22 @@ class GameRepository private constructor(private val context: Context) {
             "damanJhandiMundaOutcomeMode" to cfg.damanJhandiMundaOutcomeMode,
             "damanCoinFlipPlayerWins" to cfg.damanCoinFlipPlayerWins,
             "damanCoinFlipOutcomeMode" to cfg.damanCoinFlipOutcomeMode,
+            "winfixExchangePlayerWins" to cfg.winfixExchangePlayerWins,
+            "winfixExchangeOutcomeMode" to cfg.winfixExchangeOutcomeMode,
+            "winfixAaaPlayerWins" to cfg.winfixAaaPlayerWins,
+            "winfixAaaOutcomeMode" to cfg.winfixAaaOutcomeMode,
+            "winfix32CardsPlayerWins" to cfg.winfix32CardsPlayerWins,
+            "winfix32CardsOutcomeMode" to cfg.winfix32CardsOutcomeMode,
+            "winfixTp2020PlayerWins" to cfg.winfixTp2020PlayerWins,
+            "winfixTp2020OutcomeMode" to cfg.winfixTp2020OutcomeMode,
+            "winfixAndarBaharPlayerWins" to cfg.winfixAndarBaharPlayerWins,
+            "winfixAndarBaharOutcomeMode" to cfg.winfixAndarBaharOutcomeMode,
+            "winfixLucky7PlayerWins" to cfg.winfixLucky7PlayerWins,
+            "winfixLucky7OutcomeMode" to cfg.winfixLucky7OutcomeMode,
+            "winfixWorliMatkaPlayerWins" to cfg.winfixWorliMatkaPlayerWins,
+            "winfixWorliMatkaOutcomeMode" to cfg.winfixWorliMatkaOutcomeMode,
+            "winfixBaccaratPlayerWins" to cfg.winfixBaccaratPlayerWins,
+            "winfixBaccaratOutcomeMode" to cfg.winfixBaccaratOutcomeMode,
             "isCryptoMiningEnabled" to cfg.isCryptoMiningEnabled,
             "cryptoMonthlyReturnPct" to cfg.cryptoMonthlyReturnPct,
             "withdrawalGstPercent" to cfg.withdrawalGstPercent,
@@ -6992,15 +7228,15 @@ class GameRepository private constructor(private val context: Context) {
             "fruitChop" -> cfg.copy(isFruitChopEnabled = enabled)
             "blockPuzzle" -> cfg.copy(isBlockPuzzleEnabled = enabled)
             "surferShark" -> cfg.copy(isSurferSharkEnabled = enabled)
-            "dragonGems" -> cfg.copy(isDragonGemsEnabled = enabled)
-            "vortex" -> cfg.copy(isVortexEnabled = enabled)
-            "k3" -> cfg.copy(isK3Enabled = enabled)
-            "fiveD", "5d" -> cfg.copy(is5DEnabled = enabled)
-            "trxWin", "trx" -> cfg.copy(isTrxWinEnabled = enabled)
-            "motoRacing" -> cfg.copy(isMotoRacingEnabled = enabled)
-            "limbo91" -> cfg.copy(isLimbo91Enabled = enabled)
-            "plinko91" -> cfg.copy(isPlinko91Enabled = enabled)
-            "dice91" -> cfg.copy(isDice91Enabled = enabled)
+            "dragonGems" -> cfg.copy(lotteryClub91Suite = cfg.lotteryClub91Suite.copy(isDragonGemsEnabled = enabled))
+            "vortex" -> cfg.copy(lotteryClub91Suite = cfg.lotteryClub91Suite.copy(isVortexEnabled = enabled))
+            "k3" -> cfg.copy(lotteryClub91Suite = cfg.lotteryClub91Suite.copy(isK3Enabled = enabled))
+            "fiveD", "5d" -> cfg.copy(lotteryClub91Suite = cfg.lotteryClub91Suite.copy(is5DEnabled = enabled))
+            "trxWin", "trx" -> cfg.copy(lotteryClub91Suite = cfg.lotteryClub91Suite.copy(isTrxWinEnabled = enabled))
+            "motoRacing" -> cfg.copy(lotteryClub91Suite = cfg.lotteryClub91Suite.copy(isMotoRacingEnabled = enabled))
+            "limbo91" -> cfg.copy(lotteryClub91Suite = cfg.lotteryClub91Suite.copy(isLimbo91Enabled = enabled))
+            "plinko91" -> cfg.copy(lotteryClub91Suite = cfg.lotteryClub91Suite.copy(isPlinko91Enabled = enabled))
+            "dice91" -> cfg.copy(lotteryClub91Suite = cfg.lotteryClub91Suite.copy(isDice91Enabled = enabled))
             "damanHiLo" -> cfg.copy(damanSuite = cfg.damanSuite.copy(isDamanHiLoEnabled = enabled))
             "damanGoal" -> cfg.copy(damanSuite = cfg.damanSuite.copy(isDamanGoalEnabled = enabled))
             "damanTower" -> cfg.copy(damanSuite = cfg.damanSuite.copy(isDamanTowerEnabled = enabled))
@@ -7009,6 +7245,14 @@ class GameRepository private constructor(private val context: Context) {
             "daman7UpDown" -> cfg.copy(damanSuite = cfg.damanSuite.copy(isDaman7UpDownEnabled = enabled))
             "damanJhandiMunda" -> cfg.copy(damanSuite = cfg.damanSuite.copy(isDamanJhandiMundaEnabled = enabled))
             "damanCoinFlip" -> cfg.copy(damanSuite = cfg.damanSuite.copy(isDamanCoinFlipEnabled = enabled))
+            "winfixExchange" -> cfg.copy(winfixSuite = cfg.winfixSuite.copy(isWinfixExchangeEnabled = enabled))
+            "winfixAaa" -> cfg.copy(winfixSuite = cfg.winfixSuite.copy(isWinfixAaaEnabled = enabled))
+            "winfix32Cards" -> cfg.copy(winfixSuite = cfg.winfixSuite.copy(isWinfix32CardsEnabled = enabled))
+            "winfixTp2020" -> cfg.copy(winfixSuite = cfg.winfixSuite.copy(isWinfixTp2020Enabled = enabled))
+            "winfixAndarBahar" -> cfg.copy(winfixSuite = cfg.winfixSuite.copy(isWinfixAndarBaharEnabled = enabled))
+            "winfixLucky7" -> cfg.copy(winfixSuite = cfg.winfixSuite.copy(isWinfixLucky7Enabled = enabled))
+            "winfixWorliMatka" -> cfg.copy(winfixSuite = cfg.winfixSuite.copy(isWinfixWorliMatkaEnabled = enabled))
+            "winfixBaccarat" -> cfg.copy(winfixSuite = cfg.winfixSuite.copy(isWinfixBaccaratEnabled = enabled))
             else -> cfg
         }
         _adminConfig.value = updated
@@ -7070,6 +7314,14 @@ class GameRepository private constructor(private val context: Context) {
             "daman7UpDown" -> "isDaman7UpDownEnabled"
             "damanJhandiMunda" -> "isDamanJhandiMundaEnabled"
             "damanCoinFlip" -> "isDamanCoinFlipEnabled"
+            "winfixExchange" -> "isWinfixExchangeEnabled"
+            "winfixAaa" -> "isWinfixAaaEnabled"
+            "winfix32Cards" -> "isWinfix32CardsEnabled"
+            "winfixTp2020" -> "isWinfixTp2020Enabled"
+            "winfixAndarBahar" -> "isWinfixAndarBaharEnabled"
+            "winfixLucky7" -> "isWinfixLucky7Enabled"
+            "winfixWorliMatka" -> "isWinfixWorliMatkaEnabled"
+            "winfixBaccarat" -> "isWinfixBaccaratEnabled"
             else -> gameKey
         }
         writeAdminConfigFields(hashMapOf(field to enabled))
@@ -7191,15 +7443,17 @@ class GameRepository private constructor(private val context: Context) {
             isFruitChopEnabled = enabled,
             isBlockPuzzleEnabled = enabled,
             isSurferSharkEnabled = enabled,
-            isDragonGemsEnabled = enabled,
-            isVortexEnabled = enabled,
-            isK3Enabled = enabled,
-            is5DEnabled = enabled,
-            isTrxWinEnabled = enabled,
-            isMotoRacingEnabled = enabled,
-            isLimbo91Enabled = enabled,
-            isPlinko91Enabled = enabled,
-            isDice91Enabled = enabled,
+            lotteryClub91Suite = _adminConfig.value.lotteryClub91Suite.copy(
+                isDragonGemsEnabled = enabled,
+                isVortexEnabled = enabled,
+                isK3Enabled = enabled,
+                is5DEnabled = enabled,
+                isTrxWinEnabled = enabled,
+                isMotoRacingEnabled = enabled,
+                isLimbo91Enabled = enabled,
+                isPlinko91Enabled = enabled,
+                isDice91Enabled = enabled
+            ),
             damanSuite = _adminConfig.value.damanSuite.copy(
                 isDamanHiLoEnabled = enabled,
                 isDamanGoalEnabled = enabled,
@@ -7209,6 +7463,16 @@ class GameRepository private constructor(private val context: Context) {
                 isDaman7UpDownEnabled = enabled,
                 isDamanJhandiMundaEnabled = enabled,
                 isDamanCoinFlipEnabled = enabled
+            ),
+            winfixSuite = _adminConfig.value.winfixSuite.copy(
+                isWinfixExchangeEnabled = enabled,
+                isWinfixAaaEnabled = enabled,
+                isWinfix32CardsEnabled = enabled,
+                isWinfixTp2020Enabled = enabled,
+                isWinfixAndarBaharEnabled = enabled,
+                isWinfixLucky7Enabled = enabled,
+                isWinfixWorliMatkaEnabled = enabled,
+                isWinfixBaccaratEnabled = enabled
             )
         )
         syncAdminConfigToCloud()
@@ -7951,81 +8215,108 @@ class GameRepository private constructor(private val context: Context) {
     }
 
     fun setDragonGemsControl(mode: String) {
-        _adminConfig.value = _adminConfig.value.copy(
-            dragonGemsOutcomeMode = mode,
-            dragonGemsPlayerWins = (mode == "PLAYER_WIN")
+        val cur = _adminConfig.value
+        _adminConfig.value = cur.copy(
+            lotteryClub91Suite = cur.lotteryClub91Suite.copy(
+                dragonGemsOutcomeMode = mode,
+                dragonGemsPlayerWins = (mode == "PLAYER_WIN")
+            )
         )
         syncAdminConfigToCloud()
         logAudit("DRAGON_GEMS_CTRL", "Admin", "Mode: $mode")
     }
 
     fun setVortexControl(mode: String) {
-        _adminConfig.value = _adminConfig.value.copy(
-            vortexOutcomeMode = mode,
-            vortexPlayerWins = (mode == "PLAYER_WIN")
+        val cur = _adminConfig.value
+        _adminConfig.value = cur.copy(
+            lotteryClub91Suite = cur.lotteryClub91Suite.copy(
+                vortexOutcomeMode = mode,
+                vortexPlayerWins = (mode == "PLAYER_WIN")
+            )
         )
         syncAdminConfigToCloud()
         logAudit("VORTEX_CTRL", "Admin", "Mode: $mode")
     }
 
     fun setK3Control(mode: String) {
-        _adminConfig.value = _adminConfig.value.copy(
-            k3OutcomeMode = mode,
-            k3PlayerWins = (mode == "PLAYER_WIN")
+        val cur = _adminConfig.value
+        _adminConfig.value = cur.copy(
+            lotteryClub91Suite = cur.lotteryClub91Suite.copy(
+                k3OutcomeMode = mode,
+                k3PlayerWins = (mode == "PLAYER_WIN")
+            )
         )
         syncAdminConfigToCloud()
         logAudit("K3_LOTTERY_CTRL", "Admin", "Mode: $mode")
     }
 
     fun set5DControl(mode: String) {
-        _adminConfig.value = _adminConfig.value.copy(
-            fiveDOutcomeMode = mode,
-            fiveDPlayerWins = (mode == "PLAYER_WIN")
+        val cur = _adminConfig.value
+        _adminConfig.value = cur.copy(
+            lotteryClub91Suite = cur.lotteryClub91Suite.copy(
+                fiveDOutcomeMode = mode,
+                fiveDPlayerWins = (mode == "PLAYER_WIN")
+            )
         )
         syncAdminConfigToCloud()
         logAudit("FIVE_D_LOTTERY_CTRL", "Admin", "Mode: $mode")
     }
 
     fun setTrxWinControl(mode: String) {
-        _adminConfig.value = _adminConfig.value.copy(
-            trxWinOutcomeMode = mode,
-            trxWinPlayerWins = (mode == "PLAYER_WIN")
+        val cur = _adminConfig.value
+        _adminConfig.value = cur.copy(
+            lotteryClub91Suite = cur.lotteryClub91Suite.copy(
+                trxWinOutcomeMode = mode,
+                trxWinPlayerWins = (mode == "PLAYER_WIN")
+            )
         )
         syncAdminConfigToCloud()
         logAudit("TRX_WIN_CTRL", "Admin", "Mode: $mode")
     }
 
     fun setMotoRacingControl(mode: String) {
-        _adminConfig.value = _adminConfig.value.copy(
-            motoRacingOutcomeMode = mode,
-            motoRacingPlayerWins = (mode == "PLAYER_WIN")
+        val cur = _adminConfig.value
+        _adminConfig.value = cur.copy(
+            lotteryClub91Suite = cur.lotteryClub91Suite.copy(
+                motoRacingOutcomeMode = mode,
+                motoRacingPlayerWins = (mode == "PLAYER_WIN")
+            )
         )
         syncAdminConfigToCloud()
         logAudit("MOTO_RACING_CTRL", "Admin", "Mode: $mode")
     }
 
     fun setLimbo91Control(mode: String) {
-        _adminConfig.value = _adminConfig.value.copy(
-            limbo91OutcomeMode = mode,
-            limbo91PlayerWins = (mode == "PLAYER_WIN")
+        val cur = _adminConfig.value
+        _adminConfig.value = cur.copy(
+            lotteryClub91Suite = cur.lotteryClub91Suite.copy(
+                limbo91OutcomeMode = mode,
+                limbo91PlayerWins = (mode == "PLAYER_WIN")
+            )
         )
         syncAdminConfigToCloud()
         logAudit("LIMBO91_CTRL", "Admin", "Mode: $mode")
     }
 
     fun setPlinko91Control(mode: String) {
-        _adminConfig.value = _adminConfig.value.copy(
-            plinko91OutcomeMode = mode,
-            plinko91PlayerWins = (mode == "PLAYER_WIN")
+        val cur = _adminConfig.value
+        _adminConfig.value = cur.copy(
+            lotteryClub91Suite = cur.lotteryClub91Suite.copy(
+                plinko91OutcomeMode = mode,
+                plinko91PlayerWins = (mode == "PLAYER_WIN")
+            )
         )
         syncAdminConfigToCloud()
         logAudit("PLINKO91_CTRL", "Admin", "Mode: $mode")
     }
 
     fun setDice91Control(mode: String) {
-        _adminConfig.value = _adminConfig.value.copy(
-            dice91OutcomeMode = mode,
-            dice91PlayerWins = (mode == "PLAYER_WIN")
+        val cur = _adminConfig.value
+        _adminConfig.value = cur.copy(
+            lotteryClub91Suite = cur.lotteryClub91Suite.copy(
+                dice91OutcomeMode = mode,
+                dice91PlayerWins = (mode == "PLAYER_WIN")
+            )
         )
         syncAdminConfigToCloud()
         logAudit("DICE91_CTRL", "Admin", "Mode: $mode")
@@ -8087,6 +8378,62 @@ class GameRepository private constructor(private val context: Context) {
         logAudit("DAMAN_COINFLIP_CTRL", "Admin", "Mode: $mode")
     }
 
+    fun setWinfixExchangeControl(mode: String) {
+        val cur = _adminConfig.value
+        _adminConfig.value = cur.copy(winfixSuite = cur.winfixSuite.copy(winfixExchangeOutcomeMode = mode, winfixExchangePlayerWins = (mode == "PLAYER_WIN")))
+        syncAdminConfigToCloud()
+        logAudit("WINFIX_EXCHANGE_CTRL", "Admin", "Mode: $mode")
+    }
+
+    fun setWinfixAaaControl(mode: String) {
+        val cur = _adminConfig.value
+        _adminConfig.value = cur.copy(winfixSuite = cur.winfixSuite.copy(winfixAaaOutcomeMode = mode, winfixAaaPlayerWins = (mode == "PLAYER_WIN")))
+        syncAdminConfigToCloud()
+        logAudit("WINFIX_AAA_CTRL", "Admin", "Mode: $mode")
+    }
+
+    fun setWinfix32CardsControl(mode: String) {
+        val cur = _adminConfig.value
+        _adminConfig.value = cur.copy(winfixSuite = cur.winfixSuite.copy(winfix32CardsOutcomeMode = mode, winfix32CardsPlayerWins = (mode == "PLAYER_WIN")))
+        syncAdminConfigToCloud()
+        logAudit("WINFIX_32CARDS_CTRL", "Admin", "Mode: $mode")
+    }
+
+    fun setWinfixTp2020Control(mode: String) {
+        val cur = _adminConfig.value
+        _adminConfig.value = cur.copy(winfixSuite = cur.winfixSuite.copy(winfixTp2020OutcomeMode = mode, winfixTp2020PlayerWins = (mode == "PLAYER_WIN")))
+        syncAdminConfigToCloud()
+        logAudit("WINFIX_TP2020_CTRL", "Admin", "Mode: $mode")
+    }
+
+    fun setWinfixAndarBaharControl(mode: String) {
+        val cur = _adminConfig.value
+        _adminConfig.value = cur.copy(winfixSuite = cur.winfixSuite.copy(winfixAndarBaharOutcomeMode = mode, winfixAndarBaharPlayerWins = (mode == "PLAYER_WIN")))
+        syncAdminConfigToCloud()
+        logAudit("WINFIX_ANDAR_BAHAR_CTRL", "Admin", "Mode: $mode")
+    }
+
+    fun setWinfixLucky7Control(mode: String) {
+        val cur = _adminConfig.value
+        _adminConfig.value = cur.copy(winfixSuite = cur.winfixSuite.copy(winfixLucky7OutcomeMode = mode, winfixLucky7PlayerWins = (mode == "PLAYER_WIN")))
+        syncAdminConfigToCloud()
+        logAudit("WINFIX_LUCKY7_CTRL", "Admin", "Mode: $mode")
+    }
+
+    fun setWinfixWorliMatkaControl(mode: String) {
+        val cur = _adminConfig.value
+        _adminConfig.value = cur.copy(winfixSuite = cur.winfixSuite.copy(winfixWorliMatkaOutcomeMode = mode, winfixWorliMatkaPlayerWins = (mode == "PLAYER_WIN")))
+        syncAdminConfigToCloud()
+        logAudit("WINFIX_WORLI_MATKA_CTRL", "Admin", "Mode: $mode")
+    }
+
+    fun setWinfixBaccaratControl(mode: String) {
+        val cur = _adminConfig.value
+        _adminConfig.value = cur.copy(winfixSuite = cur.winfixSuite.copy(winfixBaccaratOutcomeMode = mode, winfixBaccaratPlayerWins = (mode == "PLAYER_WIN")))
+        syncAdminConfigToCloud()
+        logAudit("WINFIX_BACCARAT_CTRL", "Admin", "Mode: $mode")
+    }
+
     fun setAllNewGamesOutcomeMode(mode: String) {
         val wins = mode == "PLAYER_WIN"
         _adminConfig.value = _adminConfig.value.copy(
@@ -8111,15 +8458,17 @@ class GameRepository private constructor(private val context: Context) {
             fruitChopOutcomeMode = mode, fruitChopPlayerWins = wins,
             blockPuzzleOutcomeMode = mode, blockPuzzlePlayerWins = wins,
             surferSharkOutcomeMode = mode, surferSharkPlayerWins = wins,
-            dragonGemsOutcomeMode = mode, dragonGemsPlayerWins = wins,
-            vortexOutcomeMode = mode, vortexPlayerWins = wins,
-            k3OutcomeMode = mode, k3PlayerWins = wins,
-            fiveDOutcomeMode = mode, fiveDPlayerWins = wins,
-            trxWinOutcomeMode = mode, trxWinPlayerWins = wins,
-            motoRacingOutcomeMode = mode, motoRacingPlayerWins = wins,
-            limbo91OutcomeMode = mode, limbo91PlayerWins = wins,
-            plinko91OutcomeMode = mode, plinko91PlayerWins = wins,
-            dice91OutcomeMode = mode, dice91PlayerWins = wins,
+            lotteryClub91Suite = _adminConfig.value.lotteryClub91Suite.copy(
+                dragonGemsOutcomeMode = mode, dragonGemsPlayerWins = wins,
+                vortexOutcomeMode = mode, vortexPlayerWins = wins,
+                k3OutcomeMode = mode, k3PlayerWins = wins,
+                fiveDOutcomeMode = mode, fiveDPlayerWins = wins,
+                trxWinOutcomeMode = mode, trxWinPlayerWins = wins,
+                motoRacingOutcomeMode = mode, motoRacingPlayerWins = wins,
+                limbo91OutcomeMode = mode, limbo91PlayerWins = wins,
+                plinko91OutcomeMode = mode, plinko91PlayerWins = wins,
+                dice91OutcomeMode = mode, dice91PlayerWins = wins
+            ),
             damanSuite = _adminConfig.value.damanSuite.copy(
                 damanHiLoOutcomeMode = mode, damanHiLoPlayerWins = wins,
                 damanGoalOutcomeMode = mode, damanGoalPlayerWins = wins,
@@ -8129,6 +8478,16 @@ class GameRepository private constructor(private val context: Context) {
                 daman7UpDownOutcomeMode = mode, daman7UpDownPlayerWins = wins,
                 damanJhandiMundaOutcomeMode = mode, damanJhandiMundaPlayerWins = wins,
                 damanCoinFlipOutcomeMode = mode, damanCoinFlipPlayerWins = wins
+            ),
+            winfixSuite = _adminConfig.value.winfixSuite.copy(
+                winfixExchangeOutcomeMode = mode, winfixExchangePlayerWins = wins,
+                winfixAaaOutcomeMode = mode, winfixAaaPlayerWins = wins,
+                winfix32CardsOutcomeMode = mode, winfix32CardsPlayerWins = wins,
+                winfixTp2020OutcomeMode = mode, winfixTp2020PlayerWins = wins,
+                winfixAndarBaharOutcomeMode = mode, winfixAndarBaharPlayerWins = wins,
+                winfixLucky7OutcomeMode = mode, winfixLucky7PlayerWins = wins,
+                winfixWorliMatkaOutcomeMode = mode, winfixWorliMatkaPlayerWins = wins,
+                winfixBaccaratOutcomeMode = mode, winfixBaccaratPlayerWins = wins
             )
         )
         syncAdminConfigToCloud()
@@ -8304,15 +8663,17 @@ class GameRepository private constructor(private val context: Context) {
             fruitChopOutcomeMode = mode, fruitChopPlayerWins = wins,
             blockPuzzleOutcomeMode = mode, blockPuzzlePlayerWins = wins,
             surferSharkOutcomeMode = mode, surferSharkPlayerWins = wins,
-            dragonGemsOutcomeMode = mode, dragonGemsPlayerWins = wins,
-            vortexOutcomeMode = mode, vortexPlayerWins = wins,
-            k3OutcomeMode = mode, k3PlayerWins = wins,
-            fiveDOutcomeMode = mode, fiveDPlayerWins = wins,
-            trxWinOutcomeMode = mode, trxWinPlayerWins = wins,
-            motoRacingOutcomeMode = mode, motoRacingPlayerWins = wins,
-            limbo91OutcomeMode = mode, limbo91PlayerWins = wins,
-            plinko91OutcomeMode = mode, plinko91PlayerWins = wins,
-            dice91OutcomeMode = mode, dice91PlayerWins = wins,
+            lotteryClub91Suite = _adminConfig.value.lotteryClub91Suite.copy(
+                dragonGemsOutcomeMode = mode, dragonGemsPlayerWins = wins,
+                vortexOutcomeMode = mode, vortexPlayerWins = wins,
+                k3OutcomeMode = mode, k3PlayerWins = wins,
+                fiveDOutcomeMode = mode, fiveDPlayerWins = wins,
+                trxWinOutcomeMode = mode, trxWinPlayerWins = wins,
+                motoRacingOutcomeMode = mode, motoRacingPlayerWins = wins,
+                limbo91OutcomeMode = mode, limbo91PlayerWins = wins,
+                plinko91OutcomeMode = mode, plinko91PlayerWins = wins,
+                dice91OutcomeMode = mode, dice91PlayerWins = wins
+            ),
             damanSuite = _adminConfig.value.damanSuite.copy(
                 damanHiLoOutcomeMode = mode, damanHiLoPlayerWins = wins,
                 damanGoalOutcomeMode = mode, damanGoalPlayerWins = wins,
@@ -8322,6 +8683,16 @@ class GameRepository private constructor(private val context: Context) {
                 daman7UpDownOutcomeMode = mode, daman7UpDownPlayerWins = wins,
                 damanJhandiMundaOutcomeMode = mode, damanJhandiMundaPlayerWins = wins,
                 damanCoinFlipOutcomeMode = mode, damanCoinFlipPlayerWins = wins
+            ),
+            winfixSuite = _adminConfig.value.winfixSuite.copy(
+                winfixExchangeOutcomeMode = mode, winfixExchangePlayerWins = wins,
+                winfixAaaOutcomeMode = mode, winfixAaaPlayerWins = wins,
+                winfix32CardsOutcomeMode = mode, winfix32CardsPlayerWins = wins,
+                winfixTp2020OutcomeMode = mode, winfixTp2020PlayerWins = wins,
+                winfixAndarBaharOutcomeMode = mode, winfixAndarBaharPlayerWins = wins,
+                winfixLucky7OutcomeMode = mode, winfixLucky7PlayerWins = wins,
+                winfixWorliMatkaOutcomeMode = mode, winfixWorliMatkaPlayerWins = wins,
+                winfixBaccaratOutcomeMode = mode, winfixBaccaratPlayerWins = wins
             )
         )
 

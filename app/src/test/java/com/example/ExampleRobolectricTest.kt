@@ -1598,5 +1598,164 @@ class ExampleRobolectricTest {
     repo.unfreezeUserAccount("9876509988")
     assertEquals(false, repo.currentUser.value?.isFrozen)
   }
+
+  @Test
+  fun winfixSuiteGamesSupportTogglesOutcomeControlsAndHistoryMatching() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val repo = GameRepository.getInstance(context)
+
+    val winfixKeys = listOf(
+      "winfixExchange", "winfixAaa", "winfix32Cards", "winfixTp2020",
+      "winfixAndarBahar", "winfixLucky7", "winfixWorliMatka", "winfixBaccarat"
+    )
+    winfixKeys.forEach { repo.toggleNewGame(it, false) }
+    val offCfg = repo.adminConfig.value
+    assertEquals(false, offCfg.isWinfixExchangeEnabled)
+    assertEquals(false, offCfg.isWinfixAaaEnabled)
+    assertEquals(false, offCfg.isWinfix32CardsEnabled)
+    assertEquals(false, offCfg.isWinfixTp2020Enabled)
+    assertEquals(false, offCfg.isWinfixAndarBaharEnabled)
+    assertEquals(false, offCfg.isWinfixLucky7Enabled)
+    assertEquals(false, offCfg.isWinfixWorliMatkaEnabled)
+    assertEquals(false, offCfg.isWinfixBaccaratEnabled)
+
+    winfixKeys.forEach { repo.toggleNewGame(it, true) }
+    val onCfg = repo.adminConfig.value
+    assertEquals(true, onCfg.isWinfixExchangeEnabled)
+    assertEquals(true, onCfg.isWinfixAaaEnabled)
+    assertEquals(true, onCfg.isWinfix32CardsEnabled)
+    assertEquals(true, onCfg.isWinfixTp2020Enabled)
+    assertEquals(true, onCfg.isWinfixAndarBaharEnabled)
+    assertEquals(true, onCfg.isWinfixLucky7Enabled)
+    assertEquals(true, onCfg.isWinfixWorliMatkaEnabled)
+    assertEquals(true, onCfg.isWinfixBaccaratEnabled)
+
+    repo.setWinfixExchangeControl("PLAYER_WIN")
+    repo.setWinfixAaaControl("FAIR")
+    repo.setWinfix32CardsControl("HOUSE_WIN")
+    repo.setWinfixTp2020Control("PLAYER_WIN")
+    repo.setWinfixAndarBaharControl("FAIR")
+    repo.setWinfixLucky7Control("PLAYER_WIN")
+    repo.setWinfixWorliMatkaControl("HOUSE_WIN")
+    repo.setWinfixBaccaratControl("PLAYER_WIN")
+
+    val ctrlCfg = repo.adminConfig.value
+    assertEquals("PLAYER_WIN", ctrlCfg.winfixExchangeOutcomeMode)
+    assertEquals(true, ctrlCfg.winfixExchangePlayerWins)
+    assertEquals("FAIR", ctrlCfg.winfixAaaOutcomeMode)
+    assertEquals("HOUSE_WIN", ctrlCfg.winfix32CardsOutcomeMode)
+    assertEquals(false, ctrlCfg.winfix32CardsPlayerWins)
+    assertEquals("PLAYER_WIN", ctrlCfg.winfixTp2020OutcomeMode)
+    assertEquals("FAIR", ctrlCfg.winfixAndarBaharOutcomeMode)
+    assertEquals("PLAYER_WIN", ctrlCfg.winfixLucky7OutcomeMode)
+    assertEquals("HOUSE_WIN", ctrlCfg.winfixWorliMatkaOutcomeMode)
+    assertEquals("PLAYER_WIN", ctrlCfg.winfixBaccaratOutcomeMode)
+
+    assertEquals(true, com.example.ui.components.matchesGameScreen(AppScreen.WINFIX_EXCHANGE_CRICKET, "Winfix Exchange Back"))
+    assertEquals(true, com.example.ui.components.matchesGameScreen(AppScreen.WINFIX_AAA, "Amar Akbar Anthony Win"))
+    assertEquals(true, com.example.ui.components.matchesGameScreen(AppScreen.WINFIX_32_CARDS, "32 Cards Player 9"))
+    assertEquals(true, com.example.ui.components.matchesGameScreen(AppScreen.WINFIX_TP_2020, "Teen Patti 20-20 Won"))
+    assertEquals(true, com.example.ui.components.matchesGameScreen(AppScreen.WINFIX_ANDAR_BAHAR, "Winfix Andar Bahar Won"))
+    assertEquals(true, com.example.ui.components.matchesGameScreen(AppScreen.WINFIX_LUCKY7, "Winfix Lucky 7 Entry"))
+    assertEquals(true, com.example.ui.components.matchesGameScreen(AppScreen.WINFIX_WORLI_MATKA, "Worli Matka Bet"))
+    assertEquals(true, com.example.ui.components.matchesGameScreen(AppScreen.WINFIX_BACCARAT, "Winfix Baccarat Banker"))
+  }
+
+  @Test
+  fun qrPaymentRingtoneConfigPersistsAndEmitsOnDepositApprovalAndAdminReceive() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    com.example.util.PaymentRingtonePlayer.stop()
+    com.example.util.PaymentRingtonePlayer.clearCustomRingtone(context)
+    com.example.util.PaymentRingtonePlayer.setEnabled(context, true)
+    com.example.util.PaymentRingtonePlayer.setMode(context, com.example.util.PaymentRingtoneMode.ROMANTIC_CHIME)
+
+    val chimeCfg = com.example.util.PaymentRingtonePlayer.refreshConfig(context)
+    assertEquals(true, chimeCfg.isEnabled)
+    assertEquals(com.example.util.PaymentRingtoneMode.ROMANTIC_CHIME, chimeCfg.mode)
+
+    val customSongUri = android.net.Uri.parse("content://media/external/audio/media/9012")
+    com.example.util.PaymentRingtonePlayer.setCustomRingtoneUri(
+      context,
+      customSongUri,
+      explicitName = "Pal Pal Dil Ke Paas.mp3"
+    )
+    val customCfg = com.example.util.PaymentRingtonePlayer.refreshConfig(context)
+    assertEquals(com.example.util.PaymentRingtoneMode.MOBILE_RINGTONE, customCfg.mode)
+    assertEquals(customSongUri.toString(), customCfg.customUriString)
+    assertEquals("Pal Pal Dil Ke Paas.mp3", customCfg.customDisplayName)
+
+    val repo = GameRepository.getInstance(context)
+    repo.setAdminMonitorMode(false)
+    repo.dismissLatestPaymentAlert()
+    repo.dismissApprovedDepositPopup()
+
+    // Ensure active player session
+    if (repo.currentUser.value == null) {
+      repo.loginWithMobile("9876543210", "Test Player")
+    }
+    val playerMobile = repo.currentUser.value?.mobileNumber ?: "9876543210"
+
+    // 1. Game APK: AI-verified QR deposit auto-approved -> Congratulations popup emitted, NO ringtone
+    val aiRes = repo.depositAndAutoApproveByAi(
+      amount = 500.0,
+      utrNumber = "UTR554433221100",
+      paymentMethod = "BharatPe QR",
+      receiptImageBase64 = "data:image/jpeg;base64,AAAA"
+    )
+    assertEquals(true, aiRes.isSuccess)
+    val playerPopup = repo.approvedDepositPopup.value
+    assertNotNull(playerPopup)
+    assertEquals(500.0, playerPopup?.amount ?: 0.0, 0.01)
+    assertEquals(false, playerPopup?.isAdminSide)
+    assertEquals(null, repo.latestPaymentAlert.value)
+
+    // 2. Game APK: Pending deposit approved -> Congratulations popup emitted, NO ringtone
+    repo.dismissApprovedDepositPopup()
+    val pendingOk = repo.depositViaGateway(
+      amount = 750.0,
+      utrNumber = "UTR887766554433",
+      paymentMethod = "UPI QR"
+    )
+    assertEquals(true, pendingOk)
+    assertEquals(null, repo.approvedDepositPopup.value)
+    val pendingTxn = repo.transactions.value.firstOrNull {
+      it.utrNumber == "UTR887766554433" && it.userMobile == playerMobile
+    }
+    assertNotNull(pendingTxn)
+    repo.approveTransaction(pendingTxn!!.id, agentRemark = "Verified QR")
+    val approvedPopup = repo.approvedDepositPopup.value
+    assertNotNull(approvedPopup)
+    assertEquals(pendingTxn.id, approvedPopup?.txnId)
+    assertEquals(750.0, approvedPopup?.amount ?: 0.0, 0.01)
+    assertEquals(null, repo.latestPaymentAlert.value)
+
+    // 3. Admin Panel: incoming QR payment triggers ringtone; approving does NOT ring
+    repo.dismissApprovedDepositPopup()
+    repo.dismissLatestPaymentAlert()
+    repo.setAdminMonitorMode(true)
+    val adminIncomingOk = repo.depositViaGateway(
+      amount = 1200.0,
+      utrNumber = "UTR998877665544",
+      paymentMethod = "PhonePe QR"
+    )
+    assertEquals(true, adminIncomingOk)
+    val adminAlert = repo.latestPaymentAlert.value
+    assertNotNull(adminAlert)
+    assertEquals(true, adminAlert?.isAdminSide)
+    assertEquals(1200.0, adminAlert?.amount ?: 0.0, 0.01)
+
+    // Admin approves the incoming QR deposit -> alert clears and NO ringtone fires on approval
+    val incomingAdminTxn = repo.transactions.value.firstOrNull { it.utrNumber == "UTR998877665544" }
+    assertNotNull(incomingAdminTxn)
+    repo.approveTransaction(incomingAdminTxn!!.id, agentRemark = "Received & Approved")
+    assertEquals(null, repo.latestPaymentAlert.value)
+
+    // Clean up state for subsequent tests
+    repo.setAdminMonitorMode(false)
+    repo.dismissLatestPaymentAlert()
+    repo.dismissApprovedDepositPopup()
+    com.example.util.PaymentRingtonePlayer.clearCustomRingtone(context)
+    com.example.util.PaymentRingtonePlayer.stop()
+  }
 }
 

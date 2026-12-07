@@ -1,0 +1,28 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:pathData="M0,0h108v108h-108z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:endX="108" android:endY="108" android:startX="0" android:startY="0" android:type="linear">
+                <item android:color="#FF3A091B" android:offset="0.0" />
+                <item android:color="#FF0E1320" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M54,10 A44,44 0 1,1 53.99,10 Z"
+        android:strokeColor="#FFD700"
+        android:strokeWidth="3.2" />
+    <!-- Left & Right Golden Casino Dice -->
+    <path android:fillColor="#FF5252" android:pathData="M24,38 h26 a5,5 0 0,1 5,5 v26 a5,5 0 0,1 -5,5 h-26 a5,5 0 0,1 -5,-5 v-26 a5,5 0 0,1 5,-5 z" android:strokeColor="#FFD700" android:strokeWidth="1.8" />
+    <path android:fillColor="#FFFFFF" android:pathData="M37,56 m-3.5,0 a3.5,3.5 0 1,0 7,0 a3.5,3.5 0 1,0 -7,0" />
+    <path android:fillColor="#FFFFFF" android:pathData="M29,47 m-2.8,0 a2.8,2.8 0 1,0 5.6,0 a2.8,2.8 0 1,0 -5.6,0" />
+    <path android:fillColor="#FFFFFF" android:pathData="M45,65 m-2.8,0 a2.8,2.8 0 1,0 5.6,0 a2.8,2.8 0 1,0 -5.6,0" />
+    <path android:fillColor="#1E293B" android:pathData="M58,34 h26 a5,5 0 0,1 5,5 v26 a5,5 0 0,1 -5,5 h-26 a5,5 0 0,1 -5,-5 v-26 a5,5 0 0,1 5,-5 z" android:strokeColor="#FFD700" android:strokeWidth="2.0" />
+    <!-- Bold Gold Lucky 7 -->
+    <path android:fillColor="#FFD700" android:pathData="M64,41 L80,41 L80,45 L71,63 L66,63 L74,45 L64,45 Z" />
+</vector>

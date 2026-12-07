@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.GameRepository
 import com.example.ui.components.CustomerServiceBotDialog
+import com.example.ui.components.DepositApprovedCongratulationsDialog
 import com.example.ui.components.FirstDepositBonusPopup
 import com.example.ui.components.InGameBetHistorySection
 import com.example.ui.components.LocalOpenAllGameHistory
@@ -96,6 +97,7 @@ fun MainAppRoot(repository: GameRepository) {
     var isVaultLocked by remember { mutableStateOf(biometricAppLockEnabled && currentUser != null) }
 
     val pendingDeepLinkReferral by repository.pendingDeepLinkReferralCode.collectAsState()
+    val approvedDepositPopup by repository.approvedDepositPopup.collectAsState()
 
     LaunchedEffect(currentUser?.mobileNumber, pendingDeepLinkReferral) {
         val activeUser = currentUser
@@ -353,6 +355,14 @@ fun MainAppRoot(repository: GameRepository) {
                     AppScreen.DAMAN_7UP_DOWN -> !adminConfig.isDaman7UpDownEnabled
                     AppScreen.DAMAN_JHANDI_MUNDA -> !adminConfig.isDamanJhandiMundaEnabled
                     AppScreen.DAMAN_COIN_FLIP -> !adminConfig.isDamanCoinFlipEnabled
+                    AppScreen.WINFIX_EXCHANGE_CRICKET -> !adminConfig.isWinfixExchangeEnabled
+                    AppScreen.WINFIX_AAA -> !adminConfig.isWinfixAaaEnabled
+                    AppScreen.WINFIX_32_CARDS -> !adminConfig.isWinfix32CardsEnabled
+                    AppScreen.WINFIX_TP_2020 -> !adminConfig.isWinfixTp2020Enabled
+                    AppScreen.WINFIX_ANDAR_BAHAR -> !adminConfig.isWinfixAndarBaharEnabled
+                    AppScreen.WINFIX_LUCKY7 -> !adminConfig.isWinfixLucky7Enabled
+                    AppScreen.WINFIX_WORLI_MATKA -> !adminConfig.isWinfixWorliMatkaEnabled
+                    AppScreen.WINFIX_BACCARAT -> !adminConfig.isWinfixBaccaratEnabled
                     else -> false
                 }
 
@@ -901,6 +911,62 @@ fun MainAppRoot(repository: GameRepository) {
                             onNavigateToWallet = { currentScreen = AppScreen.WALLET_DEPOSIT }
                         )
                     }
+                    AppScreen.WINFIX_EXCHANGE_CRICKET -> {
+                        WinfixExchangeCricketScreen(
+                            repository = repository,
+                            onBack = { currentScreen = AppScreen.HOME },
+                            onNavigateToWallet = { currentScreen = AppScreen.WALLET_DEPOSIT }
+                        )
+                    }
+                    AppScreen.WINFIX_AAA -> {
+                        WinfixAaaScreen(
+                            repository = repository,
+                            onBack = { currentScreen = AppScreen.HOME },
+                            onNavigateToWallet = { currentScreen = AppScreen.WALLET_DEPOSIT }
+                        )
+                    }
+                    AppScreen.WINFIX_32_CARDS -> {
+                        Winfix32CardsScreen(
+                            repository = repository,
+                            onBack = { currentScreen = AppScreen.HOME },
+                            onNavigateToWallet = { currentScreen = AppScreen.WALLET_DEPOSIT }
+                        )
+                    }
+                    AppScreen.WINFIX_TP_2020 -> {
+                        WinfixTp2020Screen(
+                            repository = repository,
+                            onBack = { currentScreen = AppScreen.HOME },
+                            onNavigateToWallet = { currentScreen = AppScreen.WALLET_DEPOSIT }
+                        )
+                    }
+                    AppScreen.WINFIX_ANDAR_BAHAR -> {
+                        WinfixAndarBaharScreen(
+                            repository = repository,
+                            onBack = { currentScreen = AppScreen.HOME },
+                            onNavigateToWallet = { currentScreen = AppScreen.WALLET_DEPOSIT }
+                        )
+                    }
+                    AppScreen.WINFIX_LUCKY7 -> {
+                        WinfixLucky7Screen(
+                            repository = repository,
+                            onBack = { currentScreen = AppScreen.HOME },
+                            onNavigateToWallet = { currentScreen = AppScreen.WALLET_DEPOSIT }
+                        )
+                    }
+                    AppScreen.WINFIX_WORLI_MATKA -> {
+                        WinfixWorliMatkaScreen(
+                            repository = repository,
+                            onBack = { currentScreen = AppScreen.HOME },
+                            onNavigateToWallet = { currentScreen = AppScreen.WALLET_DEPOSIT }
+                        )
+                    }
+                    AppScreen.WINFIX_BACCARAT -> {
+                        WinfixBaccaratScreen(
+                            repository = repository,
+                            onBack = { currentScreen = AppScreen.HOME },
+                            onNavigateToWallet = { currentScreen = AppScreen.WALLET_DEPOSIT }
+                        )
+                    }
                     else -> {
                         currentScreen = AppScreen.HOME
                     }
@@ -956,6 +1022,23 @@ fun MainAppRoot(repository: GameRepository) {
                 onOpenActivity = {
                     showFirstDepositPopup = false
                     currentScreen = AppScreen.VIP_LEVEL
+                }
+            )
+        }
+
+        // Payment Approved Congratulations Popup (Game APK)
+        val approvedAlert = approvedDepositPopup
+        val activeUserForPopup = currentUser
+        if (approvedAlert != null && activeUserForPopup != null) {
+            DepositApprovedCongratulationsDialog(
+                event = approvedAlert,
+                walletBalance = activeUserForPopup.wallet.totalBalance,
+                onPlayGames = {
+                    repository.dismissApprovedDepositPopup()
+                    currentScreen = AppScreen.HOME
+                },
+                onDismiss = {
+                    repository.dismissApprovedDepositPopup()
                 }
             )
         }

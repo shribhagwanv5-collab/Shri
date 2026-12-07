@@ -36,6 +36,7 @@ private fun matchesExtendedFilter(
         "NEW_26" -> true
         "NEW_11" -> indexNum >= 23
         "EXT_10" -> indexNum in 13..22
+        "WINFIX" -> indexNum in 50..57
         else -> true
     }
     if (!categoryOk) return false
@@ -858,6 +859,134 @@ fun LazyListScope.extendedGamesAdminItems(
             onSelectMode = { mode ->
                 repository.setDamanCoinFlipControl(mode)
                 Toast.makeText(context, "🪙 Coin Flip: $mode", Toast.LENGTH_SHORT).show()
+            }
+        )
+    }
+
+    // 50. WINFIX EXCHANGE CRICKET
+    if (matchesExtendedFilter(50, "Winfix Cricket Exchange Back Lay विनफिक्स क्रिकेट", searchQuery, categoryFilter)) item {
+        val context = LocalContext.current
+        ExtendedGameControlCard(
+            title = "🏏 50. WINFIX CRICKET EXCHANGE",
+            accentColor = Color(0xFF00E5FF),
+            isEnabled = config.isWinfixExchangeEnabled,
+            outcomeMode = config.winfixExchangeOutcomeMode,
+            onToggleEnabled = { repository.toggleNewGame("winfixExchange", it) },
+            onSelectMode = { mode ->
+                repository.setWinfixExchangeControl(mode)
+                Toast.makeText(context, "🏏 Winfix Exchange: $mode", Toast.LENGTH_SHORT).show()
+            }
+        )
+    }
+
+    // 51. WINFIX AMAR AKBAR ANTHONY
+    if (matchesExtendedFilter(51, "Winfix Amar Akbar Anthony AAA अमर अकबर एंथनी", searchQuery, categoryFilter)) item {
+        val context = LocalContext.current
+        ExtendedGameControlCard(
+            title = "🎬 51. AMAR AKBAR ANTHONY (WINFIX)",
+            accentColor = Color(0xFFE040FB),
+            isEnabled = config.isWinfixAaaEnabled,
+            outcomeMode = config.winfixAaaOutcomeMode,
+            onToggleEnabled = { repository.toggleNewGame("winfixAaa", it) },
+            onSelectMode = { mode ->
+                repository.setWinfixAaaControl(mode)
+                Toast.makeText(context, "🎬 Winfix AAA: $mode", Toast.LENGTH_SHORT).show()
+            }
+        )
+    }
+
+    // 52. WINFIX 32 CARDS CASINO
+    if (matchesExtendedFilter(52, "Winfix 32 Cards Casino Player 8 9 10 11", searchQuery, categoryFilter)) item {
+        val context = LocalContext.current
+        ExtendedGameControlCard(
+            title = "🃏 52. WINFIX 32 CARDS CASINO",
+            accentColor = Color(0xFFFFD54F),
+            isEnabled = config.isWinfix32CardsEnabled,
+            outcomeMode = config.winfix32CardsOutcomeMode,
+            onToggleEnabled = { repository.toggleNewGame("winfix32Cards", it) },
+            onSelectMode = { mode ->
+                repository.setWinfix32CardsControl(mode)
+                Toast.makeText(context, "🃏 Winfix 32 Cards: $mode", Toast.LENGTH_SHORT).show()
+            }
+        )
+    }
+
+    // 53. WINFIX TEEN PATTI 20-20
+    if (matchesExtendedFilter(53, "Winfix Teen Patti 20-20 तीन पत्ती", searchQuery, categoryFilter)) item {
+        val context = LocalContext.current
+        ExtendedGameControlCard(
+            title = "♠️ 53. TEEN PATTI 20-20 (WINFIX)",
+            accentColor = Color(0xFF00E676),
+            isEnabled = config.isWinfixTp2020Enabled,
+            outcomeMode = config.winfixTp2020OutcomeMode,
+            onToggleEnabled = { repository.toggleNewGame("winfixTp2020", it) },
+            onSelectMode = { mode ->
+                repository.setWinfixTp2020Control(mode)
+                Toast.makeText(context, "♠️ Winfix TP 20-20: $mode", Toast.LENGTH_SHORT).show()
+            }
+        )
+    }
+
+    // 54. WINFIX ANDAR BAHAR EXPRESS
+    if (matchesExtendedFilter(54, "Winfix Andar Bahar Express अंदर बाहर", searchQuery, categoryFilter)) item {
+        val context = LocalContext.current
+        ExtendedGameControlCard(
+            title = "🔴 54. ANDAR BAHAR EXPRESS (WINFIX)",
+            accentColor = Color(0xFFFF5252),
+            isEnabled = config.isWinfixAndarBaharEnabled,
+            outcomeMode = config.winfixAndarBaharOutcomeMode,
+            onToggleEnabled = { repository.toggleNewGame("winfixAndarBahar", it) },
+            onSelectMode = { mode ->
+                repository.setWinfixAndarBaharControl(mode)
+                Toast.makeText(context, "🔴 Winfix Andar Bahar: $mode", Toast.LENGTH_SHORT).show()
+            }
+        )
+    }
+
+    // 55. WINFIX LUCKY 7 CARD
+    if (matchesExtendedFilter(55, "Winfix Lucky 7 Card High Low लकी 7", searchQuery, categoryFilter)) item {
+        val context = LocalContext.current
+        ExtendedGameControlCard(
+            title = "7️⃣ 55. WINFIX LUCKY 7 CARD",
+            accentColor = GoldPrimary,
+            isEnabled = config.isWinfixLucky7Enabled,
+            outcomeMode = config.winfixLucky7OutcomeMode,
+            onToggleEnabled = { repository.toggleNewGame("winfixLucky7", it) },
+            onSelectMode = { mode ->
+                repository.setWinfixLucky7Control(mode)
+                Toast.makeText(context, "7️⃣ Winfix Lucky 7: $mode", Toast.LENGTH_SHORT).show()
+            }
+        )
+    }
+
+    // 56. WINFIX INSTANT WORLI MATKA
+    if (matchesExtendedFilter(56, "Winfix Instant Worli Matka वरली मटका", searchQuery, categoryFilter)) item {
+        val context = LocalContext.current
+        ExtendedGameControlCard(
+            title = "🔮 56. INSTANT WORLI MATKA (WINFIX)",
+            accentColor = Color(0xFFFF9100),
+            isEnabled = config.isWinfixWorliMatkaEnabled,
+            outcomeMode = config.winfixWorliMatkaOutcomeMode,
+            onToggleEnabled = { repository.toggleNewGame("winfixWorliMatka", it) },
+            onSelectMode = { mode ->
+                repository.setWinfixWorliMatkaControl(mode)
+                Toast.makeText(context, "🔮 Winfix Worli Matka: $mode", Toast.LENGTH_SHORT).show()
+            }
+        )
+    }
+
+    // 57. WINFIX BACCARAT PRO
+    if (matchesExtendedFilter(57, "Winfix Baccarat Pro VIP बकाराट", searchQuery, categoryFilter)) item {
+        val context = LocalContext.current
+        ExtendedGameControlCard(
+            title = "👑 57. WINFIX BACCARAT PRO",
+            accentColor = Color(0xFF00B0FF),
+            isEnabled = config.isWinfixBaccaratEnabled,
+            outcomeMode = config.winfixBaccaratOutcomeMode,
+            onToggleEnabled = { repository.toggleNewGame("winfixBaccarat", it) },
+            onSelectMode = { mode ->
+                repository.setWinfixBaccaratControl(mode)
+                Toast.makeText(context, "👑 Winfix Baccarat: $mode", Toast.LENGTH_SHORT).show()
             }
         )
     }

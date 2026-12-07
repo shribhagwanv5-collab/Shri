@@ -28,9 +28,11 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.GameRepository
+import com.example.ui.components.PaymentRingtoneLiveBanner
 import com.example.ui.screens.AdminPanelScreen
 import com.example.ui.theme.*
 import com.example.util.LuxuryImageLoader
+import com.example.util.PaymentRingtonePlayer
 import com.example.util.configureAppCheck
 
 class MasterAdminActivity : ComponentActivity() {
@@ -93,6 +95,16 @@ fun MasterAdminAppRoot(
     var isAuthenticated by remember { mutableStateOf(false) }
     var pinInput by remember { mutableStateOf("") }
     var pinError by remember { mutableStateOf<String?>(null) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val latestPaymentAlert by repository.latestPaymentAlert.collectAsState()
+    val isRingtonePlaying by PaymentRingtonePlayer.isPlaying.collectAsState()
+
+    LaunchedEffect(repository) {
+        PaymentRingtonePlayer.refreshConfig(context)
+        repository.paymentRingtoneEvents.collect { _ ->
+            PaymentRingtonePlayer.playPaymentRingtone(context)
+        }
+    }
 
     Scaffold(
         contentWindowInsets = WindowInsets.safeDrawing,
@@ -236,6 +248,24 @@ fun MasterAdminAppRoot(
                     repository = repository,
                     onExitAdmin = onExit
                 )
+            }
+
+            val activePaymentAlert = latestPaymentAlert
+            if (activePaymentAlert != null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.TopCenter)
+                ) {
+                    PaymentRingtoneLiveBanner(
+                        event = activePaymentAlert,
+                        isPlaying = isRingtonePlaying,
+                        onStopAndDismiss = {
+                            PaymentRingtonePlayer.stop()
+                            repository.dismissLatestPaymentAlert()
+                        }
+                    )
+                }
             }
         }
     }

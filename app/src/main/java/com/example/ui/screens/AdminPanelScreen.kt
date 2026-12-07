@@ -49,6 +49,7 @@ import com.example.data.GameRepository
 import com.example.model.*
 import com.example.ui.components.GameLogoBadge
 import com.example.ui.components.GameLogoType
+import com.example.ui.components.PaymentRingtoneAlertCard
 import com.example.ui.theme.*
 import com.example.util.GmailAlertSender
 import com.example.util.ImageUtils
@@ -975,9 +976,10 @@ fun NewGamesControlTab(
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(
                             listOf(
-                                "ALL" to "ALL (46)",
+                                "ALL" to "ALL (57)",
+                                "WINFIX" to "⚡ WINFIX.ONE (8)",
                                 "CORE_20" to "⭐ CORE 20 (#1-20)",
-                                "NEW_26" to "🎰 EXTENDED 26 (#21-46)",
+                                "NEW_26" to "🎰 EXTENDED (#21-57)",
                                 "EXT_10" to "🎲 CASINO 10",
                                 "NEW_11" to "🆕 ARCADE & LOTTERY"
                             )
@@ -4334,6 +4336,13 @@ fun ApprovalsTab(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        item {
+            PaymentRingtoneAlertCard(
+                title = "🔔 ADMIN QR PAYMENT RINGTONE",
+                subtitle = "Nayi QR/UPI payment receive hote hi turant Selected Song (jaise 'Pal Pal Dil Ke Paas') ya Mobile Ringtone bajega — Approve karne ke baad nahi bajega."
+            )
+        }
+
         // Summary Totals Header: Approved Deposits vs Approved Withdrawals ALAG ALAG
         item {
             Row(

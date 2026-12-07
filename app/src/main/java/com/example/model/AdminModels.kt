@@ -271,6 +271,63 @@ data class DamanSuiteConfig(
     val damanCoinFlipOutcomeMode: String = "HOUSE_WIN"
 )
 
+data class WinfixSuiteConfig(
+    val isWinfixExchangeEnabled: Boolean = true,
+    val winfixExchangePlayerWins: Boolean = false,
+    val winfixExchangeOutcomeMode: String = "FAIR",
+    val isWinfixAaaEnabled: Boolean = true,
+    val winfixAaaPlayerWins: Boolean = false,
+    val winfixAaaOutcomeMode: String = "FAIR",
+    val isWinfix32CardsEnabled: Boolean = true,
+    val winfix32CardsPlayerWins: Boolean = false,
+    val winfix32CardsOutcomeMode: String = "FAIR",
+    val isWinfixTp2020Enabled: Boolean = true,
+    val winfixTp2020PlayerWins: Boolean = false,
+    val winfixTp2020OutcomeMode: String = "FAIR",
+    val isWinfixAndarBaharEnabled: Boolean = true,
+    val winfixAndarBaharPlayerWins: Boolean = false,
+    val winfixAndarBaharOutcomeMode: String = "FAIR",
+    val isWinfixLucky7Enabled: Boolean = true,
+    val winfixLucky7PlayerWins: Boolean = false,
+    val winfixLucky7OutcomeMode: String = "FAIR",
+    val isWinfixWorliMatkaEnabled: Boolean = true,
+    val winfixWorliMatkaPlayerWins: Boolean = false,
+    val winfixWorliMatkaOutcomeMode: String = "FAIR",
+    val isWinfixBaccaratEnabled: Boolean = true,
+    val winfixBaccaratPlayerWins: Boolean = false,
+    val winfixBaccaratOutcomeMode: String = "FAIR"
+)
+
+data class LotteryClub91SuiteConfig(
+    val isDragonGemsEnabled: Boolean = true,
+    val dragonGemsPlayerWins: Boolean = false,
+    val dragonGemsOutcomeMode: String = "HOUSE_WIN",
+    val isVortexEnabled: Boolean = true,
+    val vortexPlayerWins: Boolean = false,
+    val vortexOutcomeMode: String = "HOUSE_WIN",
+    val isK3Enabled: Boolean = true,
+    val k3PlayerWins: Boolean = false,
+    val k3OutcomeMode: String = "HOUSE_WIN",
+    val is5DEnabled: Boolean = true,
+    val fiveDPlayerWins: Boolean = false,
+    val fiveDOutcomeMode: String = "HOUSE_WIN",
+    val isTrxWinEnabled: Boolean = true,
+    val trxWinPlayerWins: Boolean = false,
+    val trxWinOutcomeMode: String = "HOUSE_WIN",
+    val isMotoRacingEnabled: Boolean = true,
+    val motoRacingPlayerWins: Boolean = false,
+    val motoRacingOutcomeMode: String = "HOUSE_WIN",
+    val isLimbo91Enabled: Boolean = true,
+    val limbo91PlayerWins: Boolean = false,
+    val limbo91OutcomeMode: String = "HOUSE_WIN",
+    val isPlinko91Enabled: Boolean = true,
+    val plinko91PlayerWins: Boolean = false,
+    val plinko91OutcomeMode: String = "HOUSE_WIN",
+    val isDice91Enabled: Boolean = true,
+    val dice91PlayerWins: Boolean = false,
+    val dice91OutcomeMode: String = "HOUSE_WIN"
+)
+
 data class AdminConfig(
     val masterPin: String = "8888",
     val maintenanceMode: Boolean = false,
@@ -512,46 +569,14 @@ data class AdminConfig(
     val requireWhatsAppOtpOnSignup: Boolean = false,
     val adminWhatsAppNumber: String = "",
 
-    // New Slots, Vortex & Lottery Suite Toggles & Admin Outcomes
-    val isDragonGemsEnabled: Boolean = true,
-    val dragonGemsPlayerWins: Boolean = false,
-    val dragonGemsOutcomeMode: String = "HOUSE_WIN",
-
-    val isVortexEnabled: Boolean = true,
-    val vortexPlayerWins: Boolean = false,
-    val vortexOutcomeMode: String = "HOUSE_WIN",
-
-    val isK3Enabled: Boolean = true,
-    val k3PlayerWins: Boolean = false,
-    val k3OutcomeMode: String = "HOUSE_WIN",
-
-    val is5DEnabled: Boolean = true,
-    val fiveDPlayerWins: Boolean = false,
-    val fiveDOutcomeMode: String = "HOUSE_WIN",
-
-    val isTrxWinEnabled: Boolean = true,
-    val trxWinPlayerWins: Boolean = false,
-    val trxWinOutcomeMode: String = "HOUSE_WIN",
-
-    val isMotoRacingEnabled: Boolean = true,
-    val motoRacingPlayerWins: Boolean = false,
-    val motoRacingOutcomeMode: String = "HOUSE_WIN",
-
-    // 91 Club Originals Suite (Limbo 91, Plinko 91 Pro, Dice 91)
-    val isLimbo91Enabled: Boolean = true,
-    val limbo91PlayerWins: Boolean = false,
-    val limbo91OutcomeMode: String = "HOUSE_WIN",
-
-    val isPlinko91Enabled: Boolean = true,
-    val plinko91PlayerWins: Boolean = false,
-    val plinko91OutcomeMode: String = "HOUSE_WIN",
-
-    val isDice91Enabled: Boolean = true,
-    val dice91PlayerWins: Boolean = false,
-    val dice91OutcomeMode: String = "HOUSE_WIN",
+    // New Slots, Vortex, Lottery & 91 Club Originals Suite Toggles & Admin Outcomes
+    val lotteryClub91Suite: LotteryClub91SuiteConfig = LotteryClub91SuiteConfig(),
 
     // Daman Game Suite (Hi-Lo, Goal, Tower, Mega Fishing, Keno, 7 Up Down, Jhandi Munda, Coin Flip)
     val damanSuite: DamanSuiteConfig = DamanSuiteConfig(),
+
+    // Winfix.one Exchange & Live Casino Suite (Cricket Exchange, AAA, 32 Cards, 20-20 TP, Andar Bahar, Lucky 7, Worli Matka, Baccarat)
+    val winfixSuite: WinfixSuiteConfig = WinfixSuiteConfig(),
 
     // Crypto Cloud Mining & Investment Hub + Account Payout GST (3% on Account Payout Only)
     val isCryptoMiningEnabled: Boolean = true,
@@ -593,6 +618,59 @@ data class AdminConfig(
     val isDamanCoinFlipEnabled: Boolean get() = damanSuite.isDamanCoinFlipEnabled
     val damanCoinFlipPlayerWins: Boolean get() = damanSuite.damanCoinFlipPlayerWins
     val damanCoinFlipOutcomeMode: String get() = damanSuite.damanCoinFlipOutcomeMode
+
+    val isWinfixExchangeEnabled: Boolean get() = winfixSuite.isWinfixExchangeEnabled
+    val winfixExchangePlayerWins: Boolean get() = winfixSuite.winfixExchangePlayerWins
+    val winfixExchangeOutcomeMode: String get() = winfixSuite.winfixExchangeOutcomeMode
+    val isWinfixAaaEnabled: Boolean get() = winfixSuite.isWinfixAaaEnabled
+    val winfixAaaPlayerWins: Boolean get() = winfixSuite.winfixAaaPlayerWins
+    val winfixAaaOutcomeMode: String get() = winfixSuite.winfixAaaOutcomeMode
+    val isWinfix32CardsEnabled: Boolean get() = winfixSuite.isWinfix32CardsEnabled
+    val winfix32CardsPlayerWins: Boolean get() = winfixSuite.winfix32CardsPlayerWins
+    val winfix32CardsOutcomeMode: String get() = winfixSuite.winfix32CardsOutcomeMode
+    val isWinfixTp2020Enabled: Boolean get() = winfixSuite.isWinfixTp2020Enabled
+    val winfixTp2020PlayerWins: Boolean get() = winfixSuite.winfixTp2020PlayerWins
+    val winfixTp2020OutcomeMode: String get() = winfixSuite.winfixTp2020OutcomeMode
+    val isWinfixAndarBaharEnabled: Boolean get() = winfixSuite.isWinfixAndarBaharEnabled
+    val winfixAndarBaharPlayerWins: Boolean get() = winfixSuite.winfixAndarBaharPlayerWins
+    val winfixAndarBaharOutcomeMode: String get() = winfixSuite.winfixAndarBaharOutcomeMode
+    val isWinfixLucky7Enabled: Boolean get() = winfixSuite.isWinfixLucky7Enabled
+    val winfixLucky7PlayerWins: Boolean get() = winfixSuite.winfixLucky7PlayerWins
+    val winfixLucky7OutcomeMode: String get() = winfixSuite.winfixLucky7OutcomeMode
+    val isWinfixWorliMatkaEnabled: Boolean get() = winfixSuite.isWinfixWorliMatkaEnabled
+    val winfixWorliMatkaPlayerWins: Boolean get() = winfixSuite.winfixWorliMatkaPlayerWins
+    val winfixWorliMatkaOutcomeMode: String get() = winfixSuite.winfixWorliMatkaOutcomeMode
+    val isWinfixBaccaratEnabled: Boolean get() = winfixSuite.isWinfixBaccaratEnabled
+    val winfixBaccaratPlayerWins: Boolean get() = winfixSuite.winfixBaccaratPlayerWins
+    val winfixBaccaratOutcomeMode: String get() = winfixSuite.winfixBaccaratOutcomeMode
+
+    val isDragonGemsEnabled: Boolean get() = lotteryClub91Suite.isDragonGemsEnabled
+    val dragonGemsPlayerWins: Boolean get() = lotteryClub91Suite.dragonGemsPlayerWins
+    val dragonGemsOutcomeMode: String get() = lotteryClub91Suite.dragonGemsOutcomeMode
+    val isVortexEnabled: Boolean get() = lotteryClub91Suite.isVortexEnabled
+    val vortexPlayerWins: Boolean get() = lotteryClub91Suite.vortexPlayerWins
+    val vortexOutcomeMode: String get() = lotteryClub91Suite.vortexOutcomeMode
+    val isK3Enabled: Boolean get() = lotteryClub91Suite.isK3Enabled
+    val k3PlayerWins: Boolean get() = lotteryClub91Suite.k3PlayerWins
+    val k3OutcomeMode: String get() = lotteryClub91Suite.k3OutcomeMode
+    val is5DEnabled: Boolean get() = lotteryClub91Suite.is5DEnabled
+    val fiveDPlayerWins: Boolean get() = lotteryClub91Suite.fiveDPlayerWins
+    val fiveDOutcomeMode: String get() = lotteryClub91Suite.fiveDOutcomeMode
+    val isTrxWinEnabled: Boolean get() = lotteryClub91Suite.isTrxWinEnabled
+    val trxWinPlayerWins: Boolean get() = lotteryClub91Suite.trxWinPlayerWins
+    val trxWinOutcomeMode: String get() = lotteryClub91Suite.trxWinOutcomeMode
+    val isMotoRacingEnabled: Boolean get() = lotteryClub91Suite.isMotoRacingEnabled
+    val motoRacingPlayerWins: Boolean get() = lotteryClub91Suite.motoRacingPlayerWins
+    val motoRacingOutcomeMode: String get() = lotteryClub91Suite.motoRacingOutcomeMode
+    val isLimbo91Enabled: Boolean get() = lotteryClub91Suite.isLimbo91Enabled
+    val limbo91PlayerWins: Boolean get() = lotteryClub91Suite.limbo91PlayerWins
+    val limbo91OutcomeMode: String get() = lotteryClub91Suite.limbo91OutcomeMode
+    val isPlinko91Enabled: Boolean get() = lotteryClub91Suite.isPlinko91Enabled
+    val plinko91PlayerWins: Boolean get() = lotteryClub91Suite.plinko91PlayerWins
+    val plinko91OutcomeMode: String get() = lotteryClub91Suite.plinko91OutcomeMode
+    val isDice91Enabled: Boolean get() = lotteryClub91Suite.isDice91Enabled
+    val dice91PlayerWins: Boolean get() = lotteryClub91Suite.dice91PlayerWins
+    val dice91OutcomeMode: String get() = lotteryClub91Suite.dice91OutcomeMode
 }
 
 enum class AviatorProvider(
@@ -729,4 +807,15 @@ data class WhatsAppOtpLog(
     val timestamp: Long = System.currentTimeMillis(),
     val channel: String = "WHATSAPP", // "WHATSAPP" | "GMAIL"
     val recipient: String = ""
+)
+
+data class PaymentRingtoneEvent(
+    val eventId: String,
+    val txnId: String,
+    val userName: String,
+    val userMobile: String,
+    val amount: Double,
+    val statusLabel: String,
+    val isAdminSide: Boolean,
+    val timestamp: Long = System.currentTimeMillis()
 )

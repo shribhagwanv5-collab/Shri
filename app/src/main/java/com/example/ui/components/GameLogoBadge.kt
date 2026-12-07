@@ -83,7 +83,23 @@ enum class GameLogoType {
     MOTO_RACING,
     LIMBO_91,
     PLINKO_91,
-    DICE_91
+    DICE_91,
+    DAMAN_HILO,
+    DAMAN_GOAL,
+    DAMAN_TOWER,
+    DAMAN_MEGA_FISHING,
+    DAMAN_KENO,
+    DAMAN_7UP_DOWN,
+    DAMAN_JHANDI_MUNDA,
+    DAMAN_COIN_FLIP,
+    WINFIX_EXCHANGE_CRICKET,
+    WINFIX_AAA,
+    WINFIX_32_CARDS,
+    WINFIX_TP_2020,
+    WINFIX_ANDAR_BAHAR,
+    WINFIX_LUCKY7,
+    WINFIX_WORLI_MATKA,
+    WINFIX_BACCARAT
 }
 
 @DrawableRes
@@ -142,6 +158,22 @@ private fun getLogoDrawable(type: GameLogoType): Int {
         GameLogoType.LIMBO_91 -> R.drawable.img_limbo_91_logo_1796400496085
         GameLogoType.PLINKO_91 -> R.drawable.img_plinko_91_logo_1796400496926
         GameLogoType.DICE_91 -> R.drawable.img_dice_91_logo_1796400496843
+        GameLogoType.DAMAN_HILO -> R.drawable.img_daman_hilo_logo_1796614556520
+        GameLogoType.DAMAN_GOAL -> R.drawable.img_daman_goal_logo_1796614557381
+        GameLogoType.DAMAN_TOWER -> R.drawable.img_daman_tower_logo_1796614555674
+        GameLogoType.DAMAN_MEGA_FISHING -> R.drawable.img_daman_fishing_logo_1796614556881
+        GameLogoType.DAMAN_KENO -> R.drawable.img_daman_keno_logo
+        GameLogoType.DAMAN_7UP_DOWN -> R.drawable.img_daman_7up_down_logo
+        GameLogoType.DAMAN_JHANDI_MUNDA -> R.drawable.img_daman_jhandi_munda_logo_1796614556503
+        GameLogoType.DAMAN_COIN_FLIP -> R.drawable.img_daman_coin_flip_logo
+        GameLogoType.WINFIX_EXCHANGE_CRICKET -> R.drawable.img_winfix_exchange_cricket_logo
+        GameLogoType.WINFIX_AAA -> R.drawable.img_winfix_aaa_logo
+        GameLogoType.WINFIX_32_CARDS -> R.drawable.img_winfix_32cards_logo
+        GameLogoType.WINFIX_TP_2020 -> R.drawable.img_winfix_tp2020_logo
+        GameLogoType.WINFIX_ANDAR_BAHAR -> R.drawable.img_winfix_andar_bahar_logo
+        GameLogoType.WINFIX_LUCKY7 -> R.drawable.img_winfix_lucky7_logo
+        GameLogoType.WINFIX_WORLI_MATKA -> R.drawable.img_winfix_worli_matka_logo
+        GameLogoType.WINFIX_BACCARAT -> R.drawable.img_winfix_baccarat_logo
     }
 }
 
@@ -199,6 +231,22 @@ private fun getLogoDescription(type: GameLogoType): String {
         GameLogoType.LIMBO_91 -> "Limbo 91 Target Multiplier Logo"
         GameLogoType.PLINKO_91 -> "Plinko 91 Pro Logo"
         GameLogoType.DICE_91 -> "Dice 91 Precision Logo"
+        GameLogoType.DAMAN_HILO -> "Daman Hi-Lo Card Logo"
+        GameLogoType.DAMAN_GOAL -> "Daman Goal Shootout Logo"
+        GameLogoType.DAMAN_TOWER -> "Daman Tower Climb Logo"
+        GameLogoType.DAMAN_MEGA_FISHING -> "Mega Fishing JILI Logo"
+        GameLogoType.DAMAN_KENO -> "Daman Keno 10-Ball Logo"
+        GameLogoType.DAMAN_7UP_DOWN -> "7 Up Down Lucky Dice Logo"
+        GameLogoType.DAMAN_JHANDI_MUNDA -> "Jhandi Munda Crown Dice Logo"
+        GameLogoType.DAMAN_COIN_FLIP -> "Daman Coin Flip Streak Logo"
+        GameLogoType.WINFIX_EXCHANGE_CRICKET -> "Winfix Exchange Cricket Logo"
+        GameLogoType.WINFIX_AAA -> "Winfix Amar Akbar Anthony Logo"
+        GameLogoType.WINFIX_32_CARDS -> "Winfix 32 Cards Casino Logo"
+        GameLogoType.WINFIX_TP_2020 -> "Winfix Teen Patti 20-20 Logo"
+        GameLogoType.WINFIX_ANDAR_BAHAR -> "Winfix Andar Bahar Express Logo"
+        GameLogoType.WINFIX_LUCKY7 -> "Winfix Lucky 7 Card Logo"
+        GameLogoType.WINFIX_WORLI_MATKA -> "Winfix Worli Matka Logo"
+        GameLogoType.WINFIX_BACCARAT -> "Winfix Baccarat Pro Logo"
     }
 }
 
@@ -371,6 +419,22 @@ private fun getBorderColor(type: GameLogoType): Color {
         GameLogoType.LIMBO_91 -> NeonGreen
         GameLogoType.PLINKO_91 -> Color(0xFF00E5FF)
         GameLogoType.DICE_91 -> GoldPrimary
+        GameLogoType.DAMAN_HILO -> Color(0xFF00E676)
+        GameLogoType.DAMAN_GOAL -> Color(0xFF00B0FF)
+        GameLogoType.DAMAN_TOWER -> Color(0xFFE040FB)
+        GameLogoType.DAMAN_MEGA_FISHING -> Color(0xFF18FFFF)
+        GameLogoType.DAMAN_KENO -> Color(0xFFE040FB)
+        GameLogoType.DAMAN_7UP_DOWN -> Color(0xFFFF5252)
+        GameLogoType.DAMAN_JHANDI_MUNDA -> Color(0xFFFF9100)
+        GameLogoType.DAMAN_COIN_FLIP -> GoldPrimary
+        GameLogoType.WINFIX_EXCHANGE_CRICKET -> Color(0xFF00E5FF)
+        GameLogoType.WINFIX_AAA -> Color(0xFFE040FB)
+        GameLogoType.WINFIX_32_CARDS -> NeonGreen
+        GameLogoType.WINFIX_TP_2020 -> Color(0xFFFF9100)
+        GameLogoType.WINFIX_ANDAR_BAHAR -> Color(0xFF18FFFF)
+        GameLogoType.WINFIX_LUCKY7 -> Color(0xFFFF5252)
+        GameLogoType.WINFIX_WORLI_MATKA -> GoldPrimary
+        GameLogoType.WINFIX_BACCARAT -> Color(0xFF00E676)
     }
 }
 
@@ -428,6 +492,22 @@ private fun getProviderName(type: GameLogoType): String {
         GameLogoType.LIMBO_91 -> "91 CLUB"
         GameLogoType.PLINKO_91 -> "91 CLUB"
         GameLogoType.DICE_91 -> "91 CLUB"
+        GameLogoType.DAMAN_HILO -> "DAMAN"
+        GameLogoType.DAMAN_GOAL -> "DAMAN"
+        GameLogoType.DAMAN_TOWER -> "DAMAN"
+        GameLogoType.DAMAN_MEGA_FISHING -> "JILI"
+        GameLogoType.DAMAN_KENO -> "DAMAN"
+        GameLogoType.DAMAN_7UP_DOWN -> "DAMAN"
+        GameLogoType.DAMAN_JHANDI_MUNDA -> "DAMAN"
+        GameLogoType.DAMAN_COIN_FLIP -> "DAMAN"
+        GameLogoType.WINFIX_EXCHANGE_CRICKET -> "WINFIX"
+        GameLogoType.WINFIX_AAA -> "WINFIX"
+        GameLogoType.WINFIX_32_CARDS -> "WINFIX"
+        GameLogoType.WINFIX_TP_2020 -> "WINFIX"
+        GameLogoType.WINFIX_ANDAR_BAHAR -> "WINFIX"
+        GameLogoType.WINFIX_LUCKY7 -> "WINFIX"
+        GameLogoType.WINFIX_WORLI_MATKA -> "WINFIX"
+        GameLogoType.WINFIX_BACCARAT -> "WINFIX"
     }
 }
 

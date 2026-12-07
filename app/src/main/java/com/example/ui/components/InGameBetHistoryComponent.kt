@@ -112,6 +112,14 @@ fun matchesGameScreen(screen: AppScreen, rawText: String): Boolean {
         AppScreen.DAMAN_7UP_DOWN -> rawText.contains("7 Up Down", ignoreCase = true)
         AppScreen.DAMAN_JHANDI_MUNDA -> rawText.contains("Jhandi Munda", ignoreCase = true)
         AppScreen.DAMAN_COIN_FLIP -> rawText.contains("Coin Flip", ignoreCase = true)
+        AppScreen.WINFIX_EXCHANGE_CRICKET -> rawText.contains("Winfix Exchange", ignoreCase = true) || rawText.contains("Winfix Cricket", ignoreCase = true)
+        AppScreen.WINFIX_AAA -> rawText.contains("Amar Akbar Anthony", ignoreCase = true) || rawText.contains("Winfix AAA", ignoreCase = true)
+        AppScreen.WINFIX_32_CARDS -> rawText.contains("32 Cards", ignoreCase = true)
+        AppScreen.WINFIX_TP_2020 -> rawText.contains("Teen Patti 20-20", ignoreCase = true) || rawText.contains("20-20 TP", ignoreCase = true)
+        AppScreen.WINFIX_ANDAR_BAHAR -> rawText.contains("Winfix Andar Bahar", ignoreCase = true) || rawText.contains("Andar Bahar Express", ignoreCase = true)
+        AppScreen.WINFIX_LUCKY7 -> rawText.contains("Winfix Lucky 7", ignoreCase = true) || rawText.contains("Lucky 7 Card", ignoreCase = true)
+        AppScreen.WINFIX_WORLI_MATKA -> rawText.contains("Worli Matka", ignoreCase = true)
+        AppScreen.WINFIX_BACCARAT -> rawText.contains("Winfix Baccarat", ignoreCase = true)
         else -> false
     }
 }

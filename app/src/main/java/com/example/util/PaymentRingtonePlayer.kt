@@ -3,6 +3,7 @@ package com.example.util
 import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
@@ -10,8 +11,10 @@ import android.media.MediaPlayer
 import android.media.Ringtone
 import android.media.RingtoneManager
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.provider.OpenableColumns
 import android.util.Log
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -57,6 +60,16 @@ object PaymentRingtonePlayer {
 
     @Volatile
     private var stopChimeRequested = false
+
+    @Volatile
+    private var activeAudioFocusRequest: AudioFocusRequest? = null
+
+    @Volatile
+    private var activeAudioManager: AudioManager? = null
+
+    private val eventDedupLock = Any()
+    private var lastPlayedEventId: String? = null
+    private var lastPlayedAtMs: Long = 0L
 
     private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
     private var autoStopRunnable: Runnable? = null
@@ -158,11 +171,48 @@ object PaymentRingtonePlayer {
         }
     }
 
-    fun playPaymentRingtone(context: Context, durationMs: Long = 15_000L, forceTest: Boolean = false) {
-        val cfg = refreshConfig(context)
+    fun playPaymentRingtone(
+        context: Context,
+        durationMs: Long = 15_000L,
+        forceTest: Boolean = false,
+        eventId: String? = null
+    ) {
+        val appCtx = context.applicationContext ?: context
+        val cfg = refreshConfig(appCtx)
         if (!cfg.isEnabled && !forceTest) return
 
+        if (!forceTest && !eventId.isNullOrBlank()) {
+            val now = System.currentTimeMillis()
+            val shouldSkip = synchronized(eventDedupLock) {
+                if (lastPlayedEventId == eventId && (now - lastPlayedAtMs) < 12_000L) {
+                    true
+                } else {
+                    lastPlayedEventId = eventId
+                    lastPlayedAtMs = now
+                    false
+                }
+            }
+            if (shouldSkip) return
+        }
+
+        val runner = Runnable {
+            startPlaybackInternal(appCtx, cfg, durationMs)
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            runner.run()
+        } else {
+            runCatching { mainHandler.post(runner) }
+                .onFailure { runner.run() }
+        }
+    }
+
+    private fun startPlaybackInternal(
+        appCtx: Context,
+        cfg: PaymentRingtoneConfig,
+        durationMs: Long
+    ) {
         stop()
+        requestAudioFocus(appCtx)
 
         if (cfg.mode == PaymentRingtoneMode.ROMANTIC_CHIME) {
             playRomanticChimeSequence()
@@ -174,17 +224,17 @@ object PaymentRingtonePlayer {
             .takeIf { it.isNotBlank() }
             ?.let { runCatching { Uri.parse(it) }.getOrNull() }
             ?: runCatching {
-                RingtoneManager.getActualDefaultRingtoneUri(context, RingtoneManager.TYPE_RINGTONE)
+                RingtoneManager.getActualDefaultRingtoneUri(appCtx, RingtoneManager.TYPE_RINGTONE)
                     ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
                     ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
             }.getOrNull()
 
-        if (targetUri != null && tryPlayUriWithMediaPlayer(context, targetUri)) {
+        if (targetUri != null && tryPlayUriWithMediaPlayer(appCtx, targetUri)) {
             scheduleAutoStop(durationMs)
             return
         }
 
-        if (targetUri != null && tryPlayUriWithRingtone(context, targetUri)) {
+        if (targetUri != null && tryPlayUriWithRingtone(appCtx, targetUri)) {
             scheduleAutoStop(durationMs)
             return
         }
@@ -194,15 +244,65 @@ object PaymentRingtonePlayer {
         scheduleAutoStop(durationMs)
     }
 
+    private fun resolvePreferredAudioAttributes(context: Context): AudioAttributes {
+        val am = runCatching {
+            context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        }.getOrNull()
+        val musicVol = runCatching { am?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 1 }.getOrDefault(1)
+        val ringVol = runCatching { am?.getStreamVolume(AudioManager.STREAM_RING) ?: 0 }.getOrDefault(0)
+        // If phone media volume is muted (0) but ringtone volume is ON, route via ringtone stream so Admin still hears it
+        return if (musicVol <= 0 && ringVol > 0) {
+            AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+        } else {
+            AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                .build()
+        }
+    }
+
+    private fun requestAudioFocus(context: Context) {
+        runCatching {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+            activeAudioManager = am
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                    .setAudioAttributes(resolvePreferredAudioAttributes(context))
+                    .setAcceptsDelayedFocusGain(false)
+                    .build()
+                activeAudioFocusRequest = req
+                am.requestAudioFocus(req)
+            } else {
+                @Suppress("DEPRECATION")
+                am.requestAudioFocus(null, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+            }
+        }
+    }
+
+    private fun abandonAudioFocus() {
+        runCatching {
+            val am = activeAudioManager
+            if (am != null) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    activeAudioFocusRequest?.let { am.abandonAudioFocusRequest(it) }
+                } else {
+                    @Suppress("DEPRECATION")
+                    am.abandonAudioFocus(null)
+                }
+            }
+        }
+        activeAudioFocusRequest = null
+    }
+
     private fun tryPlayUriWithMediaPlayer(context: Context, uri: Uri): Boolean {
         return try {
+            val attrs = resolvePreferredAudioAttributes(context)
             val mp = MediaPlayer().apply {
-                setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                        .build()
-                )
+                setAudioAttributes(attrs)
+                runCatching { setWakeMode(context.applicationContext, PowerManager.PARTIAL_WAKE_LOCK) }
                 setDataSource(context, uri)
                 isLooping = true
                 prepare()
@@ -352,6 +452,7 @@ object PaymentRingtonePlayer {
             activeAudioTrack?.release()
         }
         activeAudioTrack = null
+        abandonAudioFocus()
         _isPlaying.value = false
     }
 }

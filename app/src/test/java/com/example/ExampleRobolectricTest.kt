@@ -1757,5 +1757,60 @@ class ExampleRobolectricTest {
     com.example.util.PaymentRingtonePlayer.clearCustomRingtone(context)
     com.example.util.PaymentRingtonePlayer.stop()
   }
+
+  @Test
+  fun fiveDBigSmallColorEngine90sAndSettlementWorks() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val repo = GameRepository.getInstance(context)
+    repo.setAdminMonitorMode(false)
+
+    if (repo.currentUser.value == null) {
+      repo.loginWithMobile("9876543210", "Test Player")
+    }
+    val user = repo.currentUser.value!!
+    repo.adminAdjustBalance(
+      user.mobileNumber,
+      5000.0,
+      true,
+      "DEPOSIT",
+      "5D Test Seed"
+    )
+
+    // Default 5D countdown must be 90s (01:30)
+    assertEquals(true, repo.fiveDTimerSeconds.value in 1..90)
+    assertEquals(true, repo.fiveDHistory.value.isNotEmpty())
+    assertEquals(true, com.example.ui.components.matchesGameScreen(AppScreen.FIVE_D_LOTTERY, "5D A BIG Bet (₹100)"))
+
+    // Test PLAYER_WIN across Big/Small, Color Prediction & Exact Digit on positions A..E
+    repo.set5DControl("PLAYER_WIN")
+    val startBal = repo.currentUser.value!!.wallet.totalBalance
+    assertEquals(true, repo.placeFiveDBet(posIndex = 0, betKey = "BIG", amount = 100.0))
+    assertEquals(true, repo.placeFiveDBet(posIndex = 1, betKey = "GREEN", amount = 100.0))
+    assertEquals(true, repo.placeFiveDBet(posIndex = 2, betKey = "VIOLET", amount = 100.0))
+    assertEquals(true, repo.placeFiveDBet(posIndex = 3, betKey = "7", amount = 50.0))
+    assertEquals(startBal - 350.0, repo.currentUser.value!!.wallet.totalBalance, 0.01)
+
+    repo.resolveFiveDRound()
+
+    val latest = repo.fiveDHistory.value.first()
+    assertEquals(true, latest.digits[0] >= 5)
+    assertEquals(true, latest.digits[1] in listOf(1, 3, 5, 7, 9))
+    assertEquals(true, latest.digits[2] in listOf(0, 5))
+    assertEquals(7, latest.digits[3])
+
+    val settlement = repo.lastFiveDSettlement.value
+    assertNotNull(settlement)
+    assertEquals("FIVE_D", settlement?.gameType)
+    assertEquals(350.0, settlement?.totalBetAmount ?: 0.0, 0.01)
+    assertEquals(true, (settlement?.wonAmount ?: 0.0) >= 1250.0)
+
+    // Test HOUSE_WIN avoids player winning
+    repo.set5DControl("HOUSE_WIN")
+    assertEquals(true, repo.placeFiveDBet(posIndex = 0, betKey = "BIG", amount = 100.0))
+    repo.resolveFiveDRound()
+    val lossRound = repo.fiveDHistory.value.first()
+    assertEquals(true, lossRound.digits[0] <= 4)
+    assertEquals(0.0, repo.lastFiveDSettlement.value?.wonAmount ?: -1.0, 0.01)
+  }
 }
 

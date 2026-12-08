@@ -47,6 +47,7 @@ class MasterAdminActivity : ComponentActivity() {
         val repository = GameRepository.getInstance(applicationContext)
         adminRepo = repository
         repository.setAdminMonitorMode(true)
+        com.example.service.AdminPaymentMonitorService.startIfAdminApp(this)
         repository.forceSyncAllUsersFromCloud()
 
         setContent {
@@ -99,10 +100,30 @@ fun MasterAdminAppRoot(
     val latestPaymentAlert by repository.latestPaymentAlert.collectAsState()
     val isRingtonePlaying by PaymentRingtonePlayer.isPlaying.collectAsState()
 
+    val notifPermissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            com.example.service.AdminPaymentMonitorService.startIfAdminApp(context)
+        }
+    }
+
     LaunchedEffect(repository) {
         PaymentRingtonePlayer.refreshConfig(context)
-        repository.paymentRingtoneEvents.collect { _ ->
-            PaymentRingtonePlayer.playPaymentRingtone(context)
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU &&
+            com.example.BuildConfig.APPLICATION_ID.contains("admin", ignoreCase = true)
+        ) {
+            val granted = androidx.core.content.ContextCompat.checkSelfPermission(
+                context,
+                android.Manifest.permission.POST_NOTIFICATIONS
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                notifPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+        com.example.service.AdminPaymentMonitorService.startIfAdminApp(context)
+        repository.paymentRingtoneEvents.collect { evt ->
+            PaymentRingtonePlayer.playPaymentRingtone(context, eventId = evt.eventId)
         }
     }
 

@@ -105,7 +105,7 @@ class GameRepository private constructor(private val context: Context) {
     @Volatile
     private var lastLocalAdminWriteAtMs: Long = 0L
     @Volatile
-    private var isAdminMonitorOnly: Boolean = false
+    private var isAdminMonitorOnly: Boolean = com.example.BuildConfig.APPLICATION_ID.contains("admin", ignoreCase = true)
     @Volatile
     private var isOnAviatorScreen: Boolean = false
     @Volatile
@@ -127,12 +127,15 @@ class GameRepository private constructor(private val context: Context) {
     }
 
     fun setAdminMonitorMode(enabled: Boolean) {
+        val modeChanged = isAdminMonitorOnly != enabled
         isAdminMonitorOnly = enabled
         if (enabled) {
             userDocListener?.remove()
             userDocListener = null
         }
-        seedTransactionBaseline(_transactions.value)
+        if (modeChanged) {
+            seedTransactionBaseline(_transactions.value)
+        }
     }
 
     private val sessionStartTimeMs = System.currentTimeMillis()
@@ -176,6 +179,35 @@ class GameRepository private constructor(private val context: Context) {
         }
     }
 
+    private fun loadAdminAlertedTxnIdsLocked(): MutableList<String> {
+        val raw = prefs.getString("admin_alerted_qr_txn_ids", "") ?: ""
+        return raw.split(",").filter { it.isNotBlank() }.toMutableList()
+    }
+
+    private fun hasAdminAlertedTxnLocked(txnId: String): Boolean {
+        return loadAdminAlertedTxnIdsLocked().contains(txnId)
+    }
+
+    private fun recordAdminAlertedTxnLocked(txnId: String) {
+        val list = loadAdminAlertedTxnIdsLocked()
+        if (!list.contains(txnId)) {
+            list.add(txnId)
+            val trimmed = if (list.size > 150) list.takeLast(150) else list
+            prefs.edit().putString("admin_alerted_qr_txn_ids", trimmed.joinToString(",")).apply()
+        }
+    }
+
+    private fun getAdminBaselineEpochMs(): Long {
+        val stored = prefs.getLong("admin_last_seen_epoch_ms", 0L)
+        return if (stored > 0L) minOf(sessionStartTimeMs, stored) else sessionStartTimeMs
+    }
+
+    private fun markAdminSyncEpoch() {
+        if (isAdminMonitorOnly) {
+            prefs.edit().putLong("admin_last_seen_epoch_ms", System.currentTimeMillis()).apply()
+        }
+    }
+
     private fun maybeEmitPaymentRingtoneForTxn(
         txn: TransactionRecord,
         prevStatus: TransactionStatus?,
@@ -186,9 +218,13 @@ class GameRepository private constructor(private val context: Context) {
         val activeUserMobile = _currentUser.value?.mobileNumber.orEmpty()
 
         val shouldEmit = if (adminMode) {
-            // Admin ringtone ONLY when a new QR/UPI payment is received (never after approval)
+            // Admin ringtone ONLY when a new PENDING QR/UPI payment is received (never after approval)
+            val baselineEpoch = getAdminBaselineEpochMs()
+            val isRecentEnough = !fromCloudSnapshot || txn.timestamp >= baselineEpoch - 300_000L
             prevStatus == null &&
-                (!fromCloudSnapshot || txn.timestamp >= sessionStartTimeMs - 15_000L)
+                txn.status == TransactionStatus.PENDING &&
+                isRecentEnough &&
+                !hasAdminAlertedTxnLocked(txn.id)
         } else {
             // Player / Game APK Congratulations popup when deposit is approved
             val belongsToActivePlayer = activeUserMobile.isNotBlank() &&
@@ -207,6 +243,9 @@ class GameRepository private constructor(private val context: Context) {
             if (!shouldEmit) return@synchronized null
             val dedupKey = "${txn.id}_${txn.status.name}_$adminMode"
             if (!emittedRingtoneKeys.add(dedupKey)) return@synchronized null
+            if (adminMode) {
+                recordAdminAlertedTxnLocked(txn.id)
+            }
             PaymentRingtoneEvent(
                 eventId = "RING-${txn.id}-${txn.status.name}",
                 txnId = txn.id,
@@ -225,6 +264,14 @@ class GameRepository private constructor(private val context: Context) {
         if (adminMode) {
             _latestPaymentAlert.value = event
             _paymentRingtoneEvents.tryEmit(event)
+            scope.launch(Dispatchers.Main) {
+                runCatching {
+                    com.example.util.PaymentRingtonePlayer.playPaymentRingtone(
+                        context = context.applicationContext,
+                        eventId = event.eventId
+                    )
+                }
+            }
         } else {
             _approvedDepositPopup.value = event
         }
@@ -874,6 +921,22 @@ class GameRepository private constructor(private val context: Context) {
     private val _lastBigSmallSettlement = MutableStateFlow<RoundSettlementSummary?>(null)
     val lastBigSmallSettlement: StateFlow<RoundSettlementSummary?> = _lastBigSmallSettlement.asStateFlow()
 
+    // 5D Lottery (Big/Small + Color Prediction + Exact Number • 1:30 / 90s Timer)
+    private val _fiveDPeriod = MutableStateFlow("20261028001")
+    val fiveDPeriod: StateFlow<String> = _fiveDPeriod.asStateFlow()
+
+    private val _fiveDTimerSeconds = MutableStateFlow(90)
+    val fiveDTimerSeconds: StateFlow<Int> = _fiveDTimerSeconds.asStateFlow()
+
+    private val _fiveDHistory = MutableStateFlow<List<FiveDRoundResult>>(emptyList())
+    val fiveDHistory: StateFlow<List<FiveDRoundResult>> = _fiveDHistory.asStateFlow()
+
+    private val _myActiveFiveDBets = MutableStateFlow<Map<String, Double>>(emptyMap())
+    val myActiveFiveDBets: StateFlow<Map<String, Double>> = _myActiveFiveDBets.asStateFlow()
+
+    private val _lastFiveDSettlement = MutableStateFlow<RoundSettlementSummary?>(null)
+    val lastFiveDSettlement: StateFlow<RoundSettlementSummary?> = _lastFiveDSettlement.asStateFlow()
+
     // Fantasy Cricket State
     private val _cricketPlayers = MutableStateFlow<List<CricketPlayer>>(emptyList())
     val cricketPlayers: StateFlow<List<CricketPlayer>> = _cricketPlayers.asStateFlow()
@@ -889,6 +952,7 @@ class GameRepository private constructor(private val context: Context) {
         startAviatorEngine()
         startParityTimer()
         startBigSmallTimer()
+        startFiveDTimer()
         startHourlyProfitEngine()
         initCloudSync()
         processHourlyProfitAutoCredits()
@@ -1626,6 +1690,9 @@ class GameRepository private constructor(private val context: Context) {
 
         // Seed Big Small History
         initBigSmallHistory()
+
+        // Seed 5D Lottery 1:30 History
+        initFiveDHistory()
 
         // Seed Fantasy Cricket Data
         initFantasyData()
@@ -2413,51 +2480,105 @@ class GameRepository private constructor(private val context: Context) {
         return list.filterNot { isMiningTransaction(it) }
     }
 
+    private fun parseTransactionDoc(doc: DocumentSnapshot): TransactionRecord? {
+        return try {
+            val id = doc.id
+            val userName = doc.getString("userName") ?: "Player"
+            val userMobile = doc.getString("userMobile") ?: ""
+            val typeStr = doc.getString("type") ?: "DEPOSIT"
+            val type = try { TransactionType.valueOf(typeStr) } catch (_: Exception) { TransactionType.DEPOSIT }
+            val amount = doc.getDouble("amount") ?: 0.0
+            val statusStr = doc.getString("status") ?: "PENDING"
+            val status = try { TransactionStatus.valueOf(statusStr) } catch (_: Exception) { TransactionStatus.PENDING }
+            val paymentMethod = doc.getString("paymentMethod") ?: "UPI"
+            val utr = doc.getString("utrNumber") ?: ""
+            val remarks = doc.getString("remarks") ?: ""
+            val ts = doc.getLong("timestamp") ?: System.currentTimeMillis()
+            val bankAcc = doc.getString("bankAccountNumber") ?: ""
+            val bankIfsc = doc.getString("bankIfsc") ?: ""
+            val bankHolder = doc.getString("bankHolderName") ?: ""
+            val upiId = doc.getString("upiId") ?: ""
+            val receiptImg = doc.getString("receiptImageBase64") ?: ""
+            val gstChargeVal = (doc.get("gstCharge") as? Number)?.toDouble() ?: 0.0
+            val netPayoutVal = (doc.get("netPayout") as? Number)?.toDouble() ?: 0.0
+            val agentRemarkVal = doc.getString("agentRemark") ?: ""
+
+            TransactionRecord(
+                id = id,
+                userName = userName,
+                userMobile = userMobile,
+                type = type,
+                amount = amount,
+                status = status,
+                paymentMethod = paymentMethod,
+                utrNumber = utr,
+                remarks = remarks,
+                timestamp = ts,
+                bankAccountNumber = bankAcc,
+                bankIfsc = bankIfsc,
+                bankHolderName = bankHolder,
+                upiId = upiId,
+                receiptImageBase64 = receiptImg,
+                gstCharge = gstChargeVal,
+                netPayout = netPayoutVal,
+                agentRemark = agentRemarkVal
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun refreshPendingDepositsFromServer() {
+        val fs = firestore ?: return
+        if (!isAdminMonitorOnly) return
+        fs.collection("transactions")
+            .whereEqualTo("type", TransactionType.DEPOSIT.name)
+            .whereEqualTo("status", TransactionStatus.PENDING.name)
+            .get(Source.SERVER)
+            .addOnSuccessListener { snapshot ->
+                if (snapshot == null) return@addOnSuccessListener
+                _isCloudConnected.value = true
+                val serverPending = snapshot.documents
+                    .mapNotNull { parseTransactionDoc(it) }
+                    .let { filterTransactionsForMode(it) }
+                if (serverPending.isEmpty()) {
+                    markAdminSyncEpoch()
+                    return@addOnSuccessListener
+                }
+                val prevSnapshotMap = synchronized(txnRingtoneLock) {
+                    knownTxnStatuses.toMap()
+                }
+                val existingById = _transactions.value.associateBy { it.id }.toMutableMap()
+                var listChanged = false
+                serverPending.forEach { pendingTxn ->
+                    val prev = existingById[pendingTxn.id]
+                    if (prev == null || prev != pendingTxn) {
+                        existingById[pendingTxn.id] = pendingTxn
+                        listChanged = true
+                    }
+                }
+                if (listChanged) {
+                    val mergedSorted = existingById.values.sortedByDescending { it.timestamp }
+                    _transactions.value = mergedSorted
+                    saveTransactionsLocal(mergedSorted)
+                }
+                serverPending.forEach { pendingTxn ->
+                    maybeEmitPaymentRingtoneForTxn(
+                        txn = pendingTxn,
+                        prevStatus = prevSnapshotMap[pendingTxn.id],
+                        fromCloudSnapshot = true
+                    )
+                }
+                markAdminSyncEpoch()
+            }
+            .addOnFailureListener { e ->
+                Log.w("GameRepo", "refreshPendingDepositsFromServer failed: ${e.message}")
+            }
+    }
+
     private fun applyTransactionsSnapshot(docs: List<DocumentSnapshot>) {
         try {
-            val cloudTxns = docs.mapNotNull { doc ->
-                val id = doc.id
-                val userName = doc.getString("userName") ?: "Player"
-                val userMobile = doc.getString("userMobile") ?: ""
-                val typeStr = doc.getString("type") ?: "DEPOSIT"
-                val type = try { TransactionType.valueOf(typeStr) } catch (_: Exception) { TransactionType.DEPOSIT }
-                val amount = doc.getDouble("amount") ?: 0.0
-                val statusStr = doc.getString("status") ?: "PENDING"
-                val status = try { TransactionStatus.valueOf(statusStr) } catch (_: Exception) { TransactionStatus.PENDING }
-                val paymentMethod = doc.getString("paymentMethod") ?: "UPI"
-                val utr = doc.getString("utrNumber") ?: ""
-                val remarks = doc.getString("remarks") ?: ""
-                val ts = doc.getLong("timestamp") ?: System.currentTimeMillis()
-                val bankAcc = doc.getString("bankAccountNumber") ?: ""
-                val bankIfsc = doc.getString("bankIfsc") ?: ""
-                val bankHolder = doc.getString("bankHolderName") ?: ""
-                val upiId = doc.getString("upiId") ?: ""
-                val receiptImg = doc.getString("receiptImageBase64") ?: ""
-                val gstChargeVal = (doc.get("gstCharge") as? Number)?.toDouble() ?: 0.0
-                val netPayoutVal = (doc.get("netPayout") as? Number)?.toDouble() ?: 0.0
-                val agentRemarkVal = doc.getString("agentRemark") ?: ""
-
-                TransactionRecord(
-                    id = id,
-                    userName = userName,
-                    userMobile = userMobile,
-                    type = type,
-                    amount = amount,
-                    status = status,
-                    paymentMethod = paymentMethod,
-                    utrNumber = utr,
-                    remarks = remarks,
-                    timestamp = ts,
-                    bankAccountNumber = bankAcc,
-                    bankIfsc = bankIfsc,
-                    bankHolderName = bankHolder,
-                    upiId = upiId,
-                    receiptImageBase64 = receiptImg,
-                    gstCharge = gstChargeVal,
-                    netPayout = netPayoutVal,
-                    agentRemark = agentRemarkVal
-                )
-            }
+            val cloudTxns = docs.mapNotNull { doc -> parseTransactionDoc(doc) }
             if (cloudTxns.isNotEmpty()) {
                 val filtered = filterTransactionsForMode(cloudTxns)
                 val sorted = filtered.sortedByDescending { it.timestamp }
@@ -2473,6 +2594,7 @@ class GameRepository private constructor(private val context: Context) {
                         fromCloudSnapshot = true
                     )
                 }
+                markAdminSyncEpoch()
 
                 // Enrich any existing user whose name fell back to a generic placeholder using historical transaction names
                 val nameByMobile = sorted
@@ -5941,6 +6063,164 @@ class GameRepository private constructor(private val context: Context) {
             )
         )
         logAudit("BIG_SMALL_RIG", "Admin", "Choice: ${choice?.name ?: "FAIR"}, Num: $number")
+    }
+
+    // =========================================================================
+    // 5D LOTTERY 1:30 (BIG/SMALL + COLOR PREDICTION + EXACT DIGIT • 90s TIMER)
+    // =========================================================================
+
+    private fun startFiveDTimer() {
+        scope.launch {
+            while (isActive) {
+                for (sec in 90 downTo 1) {
+                    _fiveDTimerSeconds.value = sec
+                    delay(1000)
+                }
+                resolveFiveDRound()
+            }
+        }
+    }
+
+    private fun initFiveDHistory() {
+        val sample = listOf(
+            FiveDRoundResult("20261028001", listOf(7, 2, 9, 4, 5)),
+            FiveDRoundResult("20261028002", listOf(3, 8, 1, 6, 0)),
+            FiveDRoundResult("20261028003", listOf(5, 4, 7, 2, 9)),
+            FiveDRoundResult("20261028004", listOf(2, 9, 0, 8, 3)),
+            FiveDRoundResult("20261028005", listOf(8, 1, 6, 3, 4)),
+            FiveDRoundResult("20261028006", listOf(0, 7, 4, 5, 2))
+        )
+        _fiveDHistory.value = sample
+    }
+
+    private fun fiveDColorsForDigit(digit: Int): List<ParityColor> = when (digit) {
+        0 -> listOf(ParityColor.RED, ParityColor.VIOLET)
+        5 -> listOf(ParityColor.GREEN, ParityColor.VIOLET)
+        1, 3, 7, 9 -> listOf(ParityColor.GREEN)
+        else -> listOf(ParityColor.RED)
+    }
+
+    private fun fiveDPrimaryColorForDigit(digit: Int): ParityColor = when (digit) {
+        0, 5 -> ParityColor.VIOLET
+        1, 3, 7, 9 -> ParityColor.GREEN
+        else -> ParityColor.RED
+    }
+
+    private fun calculateFiveDPositionPayout(digit: Int, positionBets: Map<String, Double>): Double {
+        if (positionBets.isEmpty()) return 0.0
+        val isBig = digit >= 5
+        val colors = fiveDColorsForDigit(digit)
+        var payout = 0.0
+        positionBets.forEach { (betKey, betAmt) ->
+            when {
+                betKey == "BIG" && isBig -> payout += betAmt * 2.0
+                betKey == "SMALL" && !isBig -> payout += betAmt * 2.0
+                betKey == "GREEN" && colors.contains(ParityColor.GREEN) -> {
+                    payout += betAmt * (if (colors.contains(ParityColor.VIOLET)) 1.5 else 2.0)
+                }
+                betKey == "RED" && colors.contains(ParityColor.RED) -> {
+                    payout += betAmt * (if (colors.contains(ParityColor.VIOLET)) 1.5 else 2.0)
+                }
+                betKey == "VIOLET" && colors.contains(ParityColor.VIOLET) -> payout += betAmt * 4.5
+                betKey == digit.toString() -> payout += betAmt * 9.0
+            }
+        }
+        return payout
+    }
+
+    internal fun resolveFiveDRound() {
+        val config = _adminConfig.value
+        val nextPeriod = (System.currentTimeMillis() % 1000000).toString().padStart(6, '0')
+        val activeBets = _myActiveFiveDBets.value
+        val fiveDMode = config.fiveDOutcomeMode.ifBlank {
+            if (config.fiveDPlayerWins) "PLAYER_WIN" else "HOUSE_WIN"
+        }
+
+        val betsByPosition = Array(5) { mutableMapOf<String, Double>() }
+        activeBets.forEach { (fullKey, amount) ->
+            val pos = fullKey.substringBefore(":").toIntOrNull()?.coerceIn(0, 4) ?: 0
+            val betKey = fullKey.substringAfter(":")
+            betsByPosition[pos][betKey] = (betsByPosition[pos][betKey] ?: 0.0) + amount
+        }
+
+        val finalDigits = List(5) { posIdx ->
+            val posBets = betsByPosition[posIdx]
+            when {
+                posBets.isEmpty() -> Random.nextInt(0, 10)
+                fiveDMode == "PLAYER_WIN" -> {
+                    val scored = (0..9).map { d -> d to calculateFiveDPositionPayout(d, posBets) }
+                    val bestScore = scored.maxOf { it.second }
+                    val bestCandidates = scored.filter { it.second == bestScore && it.second > 0.0 }.map { it.first }
+                    if (bestCandidates.isNotEmpty()) bestCandidates.random() else Random.nextInt(0, 10)
+                }
+                fiveDMode == "HOUSE_WIN" -> {
+                    val scored = (0..9).map { d -> d to calculateFiveDPositionPayout(d, posBets) }
+                    val minScore = scored.minOf { it.second }
+                    val minCandidates = scored.filter { it.second == minScore }.map { it.first }
+                    if (minCandidates.isNotEmpty()) minCandidates.random() else Random.nextInt(0, 10)
+                }
+                else -> Random.nextInt(0, 10)
+            }
+        }
+
+        var totalWon = 0.0
+        for (posIdx in 0..4) {
+            totalWon += calculateFiveDPositionPayout(finalDigits[posIdx], betsByPosition[posIdx])
+        }
+
+        val primaryPos = activeBets.keys.firstOrNull()?.substringBefore(":")?.toIntOrNull()?.coerceIn(0, 4) ?: 0
+        val primaryDigit = finalDigits[primaryPos]
+        val posLabels = listOf("A", "B", "C", "D", "E")
+
+        val roundResult = FiveDRoundResult(
+            periodId = _fiveDPeriod.value,
+            digits = finalDigits,
+            totalSum = finalDigits.sum(),
+            primaryDigit = primaryDigit,
+            isBig = primaryDigit >= 5,
+            color = fiveDPrimaryColorForDigit(primaryDigit),
+            totalPool = Random.nextDouble(30000.0, 98000.0)
+        )
+
+        val totalBetInRound = activeBets.values.sum()
+        if (totalWon > 0.0) {
+            recordWin(
+                totalWon,
+                "5D Win: Round #${_fiveDPeriod.value} (${posLabels[primaryPos]}=$primaryDigit)"
+            )
+        }
+        if (totalBetInRound > 0.0) {
+            _lastFiveDSettlement.value = RoundSettlementSummary(
+                gameType = "FIVE_D",
+                periodId = _fiveDPeriod.value,
+                winningNumber = primaryDigit,
+                choice = if (primaryDigit >= 5) BigSmallChoice.BIG else BigSmallChoice.SMALL,
+                colors = fiveDColorsForDigit(primaryDigit),
+                totalBetAmount = totalBetInRound,
+                wonAmount = totalWon
+            )
+        }
+
+        _myActiveFiveDBets.value = emptyMap()
+        _fiveDHistory.value = listOf(roundResult) + _fiveDHistory.value.take(24)
+        _fiveDPeriod.value = "2026$nextPeriod"
+    }
+
+    fun placeFiveDBet(posIndex: Int, betKey: String, amount: Double): Boolean {
+        val user = _currentUser.value ?: return false
+        if (user.wallet.totalBalance < amount || amount <= 0.0) return false
+        if (_fiveDTimerSeconds.value <= 5) return false
+
+        val safePos = posIndex.coerceIn(0, 4)
+        val posLabels = listOf("A", "B", "C", "D", "E")
+        if (!deductBetAmount(amount, "5D ${posLabels[safePos]} $betKey Bet (₹${amount.toInt()})")) return false
+
+        val key = "$safePos:$betKey"
+        val updated = _myActiveFiveDBets.value.toMutableMap()
+        updated[key] = (updated[key] ?: 0.0) + amount
+        _myActiveFiveDBets.value = updated
+        playGameSound()
+        return true
     }
 
     // =========================================================================

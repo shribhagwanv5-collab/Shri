@@ -1,30 +1,48 @@
 package com.example.ui.screens
 
+import android.widget.Toast
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.AppScreen
 import com.example.data.GameRepository
+import com.example.model.ParityColor
+import com.example.model.RoundSettlementSummary
 import com.example.ui.components.CasinoChipSelectorRow
+import com.example.ui.components.GameLogoType
 import com.example.ui.components.GameResultAlertBanner
 import com.example.ui.components.InGameBetHistorySection
 import com.example.ui.components.NewGameTopBar
+import com.example.ui.components.WingoResultPopupDialog
 import com.example.ui.theme.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -246,7 +264,7 @@ fun K3LotteryScreen(
 }
 
 // =========================================================================
-// 2. 5D LOTTERY (Positions A-B-C-D-E • Big/Small • Exact Digit 9x)
+// 2. 5D LOTTERY 1:30 (Big/Small • Green/Red/Violet Color • Exact Digit 9x)
 // =========================================================================
 @Composable
 fun FiveDLotteryScreen(
@@ -255,169 +273,670 @@ fun FiveDLotteryScreen(
     onNavigateToWallet: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val currentUser by repository.currentUser.collectAsState()
-    val adminConfig by repository.adminConfig.collectAsState()
+    val timerSeconds by repository.fiveDTimerSeconds.collectAsState()
+    val periodId by repository.fiveDPeriod.collectAsState()
+    val history by repository.fiveDHistory.collectAsState()
+    val activeBets by repository.myActiveFiveDBets.collectAsState()
+    val lastSettlement by repository.lastFiveDSettlement.collectAsState()
+
     val walletBalance = currentUser?.wallet?.totalBalance ?: 0.0
-    val scope = rememberCoroutineScope()
+    var selectedPos by remember { mutableIntStateOf(0) } // 0=A..4=E
+    var selectedChipAmount by remember { mutableDoubleStateOf(50.0) }
+    var selectedMultiplier by remember { mutableIntStateOf(1) }
 
-    var digits by remember { mutableStateOf(listOf(5, 8, 2, 7, 4)) }
-    var selectedPos by remember { mutableIntStateOf(0) } // A..E
-    var betSide by remember { mutableStateOf("BIG") } // BIG, SMALL, ODD, EVEN
-    var selectedChip by remember { mutableDoubleStateOf(20.0) }
-    var isDrawing by remember { mutableStateOf(false) }
-    var statusBanner by remember { mutableStateOf<String?>(null) }
-    var statusIsWin by remember { mutableStateOf(true) }
-
+    val effectiveBetAmount = selectedChipAmount * selectedMultiplier
+    val isBettingLocked = timerSeconds <= 5
     val posNames = listOf("A", "B", "C", "D", "E")
+    val latestResult = history.firstOrNull()
+    val drawnDigits = latestResult?.digits ?: listOf(7, 2, 9, 4, 5)
 
-    fun draw5D() {
-        if (isDrawing) return
-        if (walletBalance < selectedChip) {
-            statusIsWin = false
-            statusBanner = "Insufficient balance! Deposit funds first."
-            return
-        }
-        if (!repository.deductBetAmount(selectedChip, "5D ${posNames[selectedPos]} $betSide ₹${selectedChip.toInt()}")) return
+    // Automatic Result Popup (Win: Congratulations / Loss summary)
+    var showResultPopup by remember { mutableStateOf(false) }
+    var lastShownSettlementTs by remember { mutableLongStateOf(lastSettlement?.timestamp ?: 0L) }
+    var activePopupSettlement by remember { mutableStateOf<RoundSettlementSummary?>(null) }
 
-        isDrawing = true
-        statusBanner = null
-        scope.launch {
-            repeat(10) {
-                digits = List(5) { Random.nextInt(0, 10) }
-                delay(65L)
-            }
-            val finalDigits = MutableList(5) { Random.nextInt(0, 10) }
-            val forceWin5D = adminConfig.fiveDOutcomeMode == "PLAYER_WIN"
-            val forceLoss5D = adminConfig.fiveDOutcomeMode == "HOUSE_WIN"
-            if (forceWin5D) {
-                finalDigits[selectedPos] = when (betSide) {
-                    "BIG" -> Random.nextInt(5, 10)
-                    "SMALL" -> Random.nextInt(0, 5)
-                    "ODD" -> listOf(1, 3, 5, 7, 9).random()
-                    else -> listOf(0, 2, 4, 6, 8).random()
-                }
-            } else if (forceLoss5D) {
-                finalDigits[selectedPos] = when (betSide) {
-                    "BIG" -> Random.nextInt(0, 5)
-                    "SMALL" -> Random.nextInt(5, 10)
-                    "ODD" -> listOf(0, 2, 4, 6, 8).random()
-                    else -> listOf(1, 3, 5, 7, 9).random()
-                }
-            }
-            digits = finalDigits
-            val targetDigit = finalDigits[selectedPos]
-            val won = when (betSide) {
-                "BIG" -> targetDigit >= 5
-                "SMALL" -> targetDigit <= 4
-                "ODD" -> targetDigit % 2 == 1
-                else -> targetDigit % 2 == 0
-            }
-            if (won) {
-                val winAmt = selectedChip * 1.98
-                repository.recordWin(winAmt, "5D ${posNames[selectedPos]}=$targetDigit Win")
-                statusIsWin = true
-                statusBanner = "🎯 5D WIN! Pos ${posNames[selectedPos]} = $targetDigit → +₹${String.format(Locale.US, "%.2f", winAmt)}"
-            } else {
-                repository.recordLoss(selectedChip, "5D ${posNames[selectedPos]}=$targetDigit Loss")
-                statusIsWin = false
-                statusBanner = "Result ${finalDigits.joinToString(" ")} • Pos ${posNames[selectedPos]}=$targetDigit"
-            }
-            isDrawing = false
+    LaunchedEffect(lastSettlement) {
+        val settled = lastSettlement
+        if (settled != null && settled.timestamp != lastShownSettlementTs && settled.totalBetAmount > 0.0) {
+            lastShownSettlementTs = settled.timestamp
+            activePopupSettlement = settled
+            showResultPopup = true
         }
     }
 
-    Scaffold(
-        topBar = {
-            NewGameTopBar(
-                title = "5D LOTTERY",
-                badge = "5D",
-                subtitle = "A • B • C • D • E Ball Draw & Sum Prediction",
-                accentColor = NeonGreen,
-                walletBalance = walletBalance,
-                backTestTag = "five_d_back_btn",
-                onBack = onBack,
-                onNavigateToWallet = onNavigateToWallet
-            )
-        },
-        containerColor = DarkBackground
-    ) { padding ->
-        Column(
-            modifier = modifier
+    val infiniteTransition = rememberInfiniteTransition(label = "five_d_timer_pulse")
+    val pulseScale by infiniteTransition.animateFloat(
+        initialValue = 1.0f,
+        targetValue = if (isBettingLocked) 1.15f else 1.0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(500, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "five_d_pulse_scale"
+    )
+
+    fun placeBetForSelectedPos(betKey: String, displayLabel: String) {
+        if (repository.placeFiveDBet(selectedPos, betKey, effectiveBetAmount)) {
+            Toast.makeText(
+                context,
+                "5D Pos ${posNames[selectedPos]} • $displayLabel: ₹${effectiveBetAmount.toInt()}",
+                Toast.LENGTH_SHORT
+            ).show()
+        } else {
+            val msg = if (isBettingLocked) "Betting locked for last 5 seconds!" else "Insufficient balance! Please deposit."
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun colorForDigit(digit: Int): Color = when (digit) {
+        0, 5 -> Color(ParityColor.VIOLET.hex)
+        1, 3, 7, 9 -> Color(ParityColor.GREEN.hex)
+        else -> Color(ParityColor.RED.hex)
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(DarkBackground)
+    ) {
+        NewGameTopBar(
+            title = "5D LOTTERY • 1:30",
+            badge = "90s VIP",
+            subtitle = "Big/Small • Green/Red/Violet • Exact Digit 9x",
+            accentColor = GoldCream,
+            walletBalance = walletBalance,
+            backTestTag = "five_d_back_btn",
+            onBack = onBack,
+            onNavigateToWallet = onNavigateToWallet,
+            logoType = GameLogoType.FIVE_D_LOTTERY
+        )
+
+        Box(
+            modifier = Modifier
                 .fillMaxSize()
-                .padding(padding)
-                .verticalScroll(rememberScrollState())
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .background(LuxuryBrushes.obsidianSpotlightGradient)
         ) {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = DarkSurface),
-                shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.2.dp, NeonGreen.copy(alpha = 0.5f))
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Column(modifier = Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("5D LIVE RESULT • SUM ${digits.sum()}", color = GoldLight, fontWeight = FontWeight.Black, fontSize = 12.sp)
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                        digits.forEachIndexed { idx, d ->
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(posNames[idx], color = TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                // 1. Period & 01:30 Countdown Timer Card
+                item {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = DarkSurface),
+                        shape = RoundedCornerShape(16.dp),
+                        border = CardDefaults.outlinedCardBorder().copy(
+                            brush = Brush.horizontalGradient(
+                                if (isBettingLocked) listOf(NeonRed, DarkBorder)
+                                else listOf(GoldPrimary.copy(alpha = 0.6f), DarkBorder)
+                            )
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Default.Schedule, contentDescription = null, tint = GoldLight, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("PERIOD #$periodId", color = TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                }
                                 Spacer(modifier = Modifier.height(4.dp))
-                                Box(
-                                    modifier = Modifier
-                                        .size(46.dp)
-                                        .clip(CircleShape)
-                                        .background(if (idx == selectedPos) GoldPrimary else DarkCardSurface)
-                                        .border(1.5.dp, if (idx == selectedPos) Color.White else NeonGreen, CircleShape)
-                                        .clickable { if (!isDrawing) selectedPos = idx },
-                                    contentAlignment = Alignment.Center
+                                Text(
+                                    text = if (isBettingLocked) "BETTING LOCKED!" else "BETS OPEN • 01:30 DRAW",
+                                    color = if (isBettingLocked) NeonRed else NeonGreen,
+                                    fontWeight = FontWeight.Black,
+                                    fontSize = 12.sp
+                                )
+                            }
+
+                            Column(horizontalAlignment = Alignment.End) {
+                                Text("TIME REMAINING", color = TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Surface(
+                                    color = if (isBettingLocked) NeonRed.copy(alpha = 0.2f) else DarkCardSurface,
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = CardDefaults.outlinedCardBorder().copy(
+                                        brush = Brush.verticalGradient(
+                                            if (isBettingLocked) listOf(NeonRed, NeonRed)
+                                            else listOf(GoldPrimary, DarkBorder)
+                                        )
+                                    ),
+                                    modifier = Modifier.scale(if (isBettingLocked) pulseScale else 1.0f)
                                 ) {
-                                    Text("$d", color = if (idx == selectedPos) DarkBackground else TextPrimary, fontWeight = FontWeight.Black, fontSize = 18.sp)
+                                    Text(
+                                        text = String.format(Locale.US, "%02d:%02d", timerSeconds / 60, timerSeconds % 60),
+                                        color = if (isBettingLocked) NeonRed else GoldLight,
+                                        fontWeight = FontWeight.Black,
+                                        fontSize = 24.sp,
+                                        modifier = Modifier
+                                            .padding(horizontal = 14.dp, vertical = 6.dp)
+                                            .testTag("five_d_timer_text")
+                                    )
                                 }
                             }
                         }
                     }
                 }
-            }
 
-            if (statusBanner != null) GameResultAlertBanner(statusBanner!!, statusIsWin)
-
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("BIG", "SMALL", "ODD", "EVEN").forEach { side ->
-                    val isSel = betSide == side
-                    Surface(
-                        color = if (isSel) NeonGreen else DarkSurface,
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, if (isSel) NeonGreen else DarkBorder),
-                        modifier = Modifier
-                            .weight(1f)
-                            .clickable(enabled = !isDrawing) { betSide = side }
+                // 2. Live 5D Drawn Balls (A-B-C-D-E) & Position Selector
+                item {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = DarkSurface),
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.2.dp, GoldPrimary.copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Column(modifier = Modifier.padding(vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(side, color = if (isSel) DarkBackground else TextPrimary, fontWeight = FontWeight.Black, fontSize = 12.sp)
-                            Text("1.98x", color = if (isSel) DarkBackground else GoldLight, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "SELECT BALL POSITION (A–E)",
+                                    color = GoldLight,
+                                    fontWeight = FontWeight.Black,
+                                    fontSize = 11.sp
+                                )
+                                Surface(
+                                    color = GoldPrimary.copy(alpha = 0.16f),
+                                    shape = RoundedCornerShape(6.dp)
+                                ) {
+                                    val sumVal = drawnDigits.sum()
+                                    Text(
+                                        text = "LAST SUM: $sumVal (${if (sumVal >= 23) "BIG" else "SMALL"})",
+                                        color = GoldCream,
+                                        fontWeight = FontWeight.Black,
+                                        fontSize = 10.sp,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceEvenly
+                            ) {
+                                drawnDigits.forEachIndexed { idx, d ->
+                                    val isSel = idx == selectedPos
+                                    val posBetTotal = activeBets
+                                        .filterKeys { it.startsWith("$idx:") }
+                                        .values
+                                        .sum()
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable { selectedPos = idx }
+                                            .padding(horizontal = 4.dp, vertical = 2.dp)
+                                            .testTag("five_d_pos_${posNames[idx]}")
+                                    ) {
+                                        Text(
+                                            text = "BALL ${posNames[idx]}",
+                                            color = if (isSel) GoldCream else TextSecondary,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Black
+                                        )
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Box(
+                                            modifier = Modifier
+                                                .size(46.dp)
+                                                .clip(CircleShape)
+                                                .background(colorForDigit(d))
+                                                .border(
+                                                    width = if (isSel) 2.5.dp else 1.dp,
+                                                    color = if (isSel) GoldCream else Color.White.copy(alpha = 0.45f),
+                                                    shape = CircleShape
+                                                ),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = "$d",
+                                                color = Color.White,
+                                                fontWeight = FontWeight.Black,
+                                                fontSize = 18.sp
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.height(3.dp))
+                                        Text(
+                                            text = if (isSel) "ACTIVE" else if (posBetTotal > 0.0) "₹${posBetTotal.toInt()}" else "Tap",
+                                            color = if (isSel) NeonGreen else if (posBetTotal > 0.0) GoldLight else TextSecondary,
+                                            fontSize = 9.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
+
+                // 3. STEP 1: BIG / SMALL (2.0X RETURN)
+                item {
+                    Text(
+                        text = "STEP 1: BALL ${posNames[selectedPos]} • BIG OR SMALL (2X RETURN)",
+                        color = TextPrimary,
+                        fontWeight = FontWeight.Black,
+                        fontSize = 12.sp
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        val bigActive = activeBets["$selectedPos:BIG"] ?: 0.0
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = DarkSurface),
+                            shape = RoundedCornerShape(16.dp),
+                            border = CardDefaults.outlinedCardBorder().copy(
+                                brush = Brush.verticalGradient(
+                                    if (bigActive > 0.0) listOf(GoldPrimary, GoldLight)
+                                    else listOf(GoldPrimary.copy(alpha = 0.5f), DarkBorder)
+                                )
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable(enabled = !isBettingLocked) {
+                                    placeBetForSelectedPos("BIG", "BIG")
+                                }
+                                .testTag("bet_5d_big_btn")
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(LuxuryBrushes.obsidianPopupCard)
+                                    .padding(16.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Text(
+                                    text = "BIG",
+                                    fontFamily = PlayfairDisplayFontFamily,
+                                    color = GoldCream,
+                                    fontWeight = FontWeight.Black,
+                                    fontSize = 26.sp
+                                )
+                                Text("बड़ा (5, 6, 7, 8, 9)", color = TextSecondary, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Surface(
+                                    color = GoldPrimary.copy(alpha = 0.18f),
+                                    shape = RoundedCornerShape(6.dp),
+                                    border = BorderStroke(0.8.dp, ChampagneGold.copy(alpha = 0.5f))
+                                ) {
+                                    Text(
+                                        "2.0X PAYOUT",
+                                        color = GoldCream,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Black,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                    )
+                                }
+                                if (bigActive > 0.0) {
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Text("My Bet: ₹${bigActive.toInt()}", color = NeonGreen, fontWeight = FontWeight.Black, fontSize = 12.sp)
+                                }
+                            }
+                        }
+
+                        val smallActive = activeBets["$selectedPos:SMALL"] ?: 0.0
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = DarkSurface),
+                            shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(
+                                1.5.dp,
+                                Brush.verticalGradient(
+                                    if (smallActive > 0.0) listOf(Color(0xFF00E5FF), GoldCream)
+                                    else listOf(Color(0xFF00B0FF).copy(alpha = 0.65f), DarkBorder)
+                                )
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable(enabled = !isBettingLocked) {
+                                    placeBetForSelectedPos("SMALL", "SMALL")
+                                }
+                                .testTag("bet_5d_small_btn")
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(LuxuryBrushes.obsidianPopupCard)
+                                    .padding(16.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Text(
+                                    text = "SMALL",
+                                    fontFamily = PlayfairDisplayFontFamily,
+                                    color = Color(0xFF60EFFF),
+                                    fontWeight = FontWeight.Black,
+                                    fontSize = 26.sp
+                                )
+                                Text("छोटा (0, 1, 2, 3, 4)", color = TextSecondary, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Surface(
+                                    color = Color(0xFF00B0FF).copy(alpha = 0.16f),
+                                    shape = RoundedCornerShape(6.dp),
+                                    border = BorderStroke(0.8.dp, Color(0xFF00B0FF).copy(alpha = 0.45f))
+                                ) {
+                                    Text(
+                                        "2.0X PAYOUT",
+                                        color = Color(0xFF80D8FF),
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Black,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                    )
+                                }
+                                if (smallActive > 0.0) {
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Text("My Bet: ₹${smallActive.toInt()}", color = NeonGreen, fontWeight = FontWeight.Black, fontSize = 12.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 4. STEP 2: COLOR PREDICTION (GREEN / VIOLET / RED)
+                item {
+                    Text(
+                        text = "STEP 2: BALL ${posNames[selectedPos]} • COLOR PREDICTION",
+                        color = TextPrimary,
+                        fontWeight = FontWeight.Black,
+                        fontSize = 12.sp
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    val colorSpecs = listOf(
+                        Triple("GREEN", Color(ParityColor.GREEN.hex), "1,3,7,9 • 2.0X"),
+                        Triple("VIOLET", Color(ParityColor.VIOLET.hex), "0,5 • 4.5X"),
+                        Triple("RED", Color(ParityColor.RED.hex), "2,4,6,8 • 2.0X")
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        colorSpecs.forEach { (colorKey, colorTint, descLabel) ->
+                            val activeColorBet = activeBets["$selectedPos:$colorKey"] ?: 0.0
+                            val tag = when (colorKey) {
+                                "GREEN" -> "bet_5d_green_btn"
+                                "VIOLET" -> "bet_5d_violet_btn"
+                                else -> "bet_5d_red_btn"
+                            }
+                            Card(
+                                colors = CardDefaults.cardColors(containerColor = DarkSurface),
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(
+                                    width = if (activeColorBet > 0.0) 1.8.dp else 1.2.dp,
+                                    color = if (activeColorBet > 0.0) GoldCream else colorTint.copy(alpha = 0.7f)
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable(enabled = !isBettingLocked) {
+                                        placeBetForSelectedPos(colorKey, colorKey)
+                                    }
+                                    .testTag(tag)
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(colorTint.copy(alpha = 0.16f))
+                                        .padding(vertical = 12.dp, horizontal = 6.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(16.dp)
+                                            .clip(CircleShape)
+                                            .background(colorTint)
+                                    )
+                                    Spacer(modifier = Modifier.height(5.dp))
+                                    Text(
+                                        text = colorKey,
+                                        color = colorTint,
+                                        fontWeight = FontWeight.Black,
+                                        fontSize = 14.sp
+                                    )
+                                    Text(
+                                        text = descLabel,
+                                        color = TextSecondary,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 9.sp,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    if (activeColorBet > 0.0) {
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Text(
+                                            text = "₹${activeColorBet.toInt()}",
+                                            color = GoldCream,
+                                            fontWeight = FontWeight.Black,
+                                            fontSize = 11.sp
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 5. STEP 3: EXACT NUMBER PREDICTION (0-9 • 9.0X PAYOUT)
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "STEP 3: BALL ${posNames[selectedPos]} EXACT NUMBER",
+                            color = TextPrimary,
+                            fontWeight = FontWeight.Black,
+                            fontSize = 12.sp
+                        )
+                        Surface(color = NeonGreen.copy(alpha = 0.15f), shape = RoundedCornerShape(4.dp)) {
+                            Text(
+                                "9.0X MEGA WIN",
+                                color = NeonGreen,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Black,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            (0..4).forEach { num ->
+                                NumberBetBall(
+                                    number = num,
+                                    activeBet = activeBets["$selectedPos:$num"] ?: 0.0,
+                                    enabled = !isBettingLocked,
+                                    onSelect = { placeBetForSelectedPos(num.toString(), "#$num (9x)") }
+                                )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            (5..9).forEach { num ->
+                                NumberBetBall(
+                                    number = num,
+                                    activeBet = activeBets["$selectedPos:$num"] ?: 0.0,
+                                    enabled = !isBettingLocked,
+                                    onSelect = { placeBetForSelectedPos(num.toString(), "#$num (9x)") }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // 6. CHIP & MULTIPLIER SELECTOR
+                item {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = DarkSurface),
+                        shape = RoundedCornerShape(14.dp),
+                        border = CardDefaults.outlinedCardBorder().copy(
+                            brush = Brush.horizontalGradient(listOf(DarkBorder, GoldPrimary.copy(alpha = 0.4f)))
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("SELECT CHIP VALUE", color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                Text(
+                                    "Current Bet: ₹${effectiveBetAmount.toInt()}",
+                                    color = TextGold,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Black
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(8.dp))
+                            CasinoChipSelectorRow(
+                                chips = listOf(10.0, 50.0, 100.0, 500.0, 1000.0),
+                                selectedChip = selectedChipAmount,
+                                enabled = !isBettingLocked,
+                                onSelectChip = { selectedChipAmount = it }
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Multiplier:", color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                listOf(1, 5, 10, 20).forEach { mul ->
+                                    val isSel = selectedMultiplier == mul
+                                    Surface(
+                                        color = if (isSel) NeonGreen else DarkCardSurface,
+                                        shape = RoundedCornerShape(6.dp),
+                                        modifier = Modifier
+                                            .clickable { selectedMultiplier = mul }
+                                            .padding(1.dp)
+                                    ) {
+                                        Text(
+                                            text = "x$mul",
+                                            color = if (isSel) DarkBackground else TextPrimary,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 11.sp,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 7. PAST 25 ROUNDS 5D HISTORY TABLE
+                item {
+                    Text("PAST 25 ROUNDS 5D HISTORY", color = TextPrimary, fontWeight = FontWeight.Black, fontSize = 13.sp)
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = DarkSurface),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp)) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(DarkCardSurface, RoundedCornerShape(6.dp))
+                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("Period", color = TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1.1f))
+                                Text("A B C D E", color = TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1.5f), textAlign = TextAlign.Center)
+                                Text("${posNames[selectedPos]} B/S", color = TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), textAlign = TextAlign.Center)
+                                Text("Color", color = TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(0.9f), textAlign = TextAlign.End)
+                            }
+                            Spacer(modifier = Modifier.height(4.dp))
+                            history.take(15).forEach { row ->
+                                val d = row.digits.getOrElse(selectedPos) { row.primaryDigit }
+                                val dIsBig = d >= 5
+                                val dColor = when (d) {
+                                    0, 5 -> ParityColor.VIOLET
+                                    1, 3, 7, 9 -> ParityColor.GREEN
+                                    else -> ParityColor.RED
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 8.dp, vertical = 5.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text("#${row.periodId.takeLast(5)}", color = TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1.1f))
+                                    Text(
+                                        text = row.digits.joinToString(" "),
+                                        color = GoldCream,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Black,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.weight(1.5f)
+                                    )
+                                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                                        Surface(
+                                            color = if (dIsBig) GoldPrimary else Color(0xFF00B0FF),
+                                            shape = RoundedCornerShape(4.dp)
+                                        ) {
+                                            Text(
+                                                text = "$d • ${if (dIsBig) "BIG" else "SMALL"}",
+                                                color = DarkBackground,
+                                                fontWeight = FontWeight.Black,
+                                                fontSize = 9.sp,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                    Box(modifier = Modifier.weight(0.9f), contentAlignment = Alignment.CenterEnd) {
+                                        Text(
+                                            text = dColor.name,
+                                            color = Color(dColor.hex),
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                                HorizontalDivider(color = DarkBorder.copy(alpha = 0.5f), thickness = 0.5.dp)
+                            }
+                        }
+                    }
+                }
+
+                item {
+                    InGameBetHistorySection(screen = AppScreen.FIVE_D_LOTTERY, repository = repository)
+                }
             }
-
-            CasinoChipSelectorRow(
-                chips = listOf(10.0, 20.0, 50.0, 100.0, 500.0),
-                selectedChip = selectedChip,
-                onSelectChip = { selectedChip = it }
-            )
-
-            Button(
-                onClick = { draw5D() },
-                enabled = !isDrawing,
-                colors = ButtonDefaults.buttonColors(containerColor = NeonGreen),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth().height(52.dp).testTag("five_d_draw_btn")
-            ) {
-                Text(if (isDrawing) "DRAWING 5D..." else "DRAW 5D (${posNames[selectedPos]} $betSide) ₹${selectedChip.toInt()}", color = DarkBackground, fontWeight = FontWeight.Black)
-            }
-
-            InGameBetHistorySection(screen = AppScreen.FIVE_D_LOTTERY, repository = repository)
         }
+    }
+
+    if (showResultPopup && activePopupSettlement != null) {
+        WingoResultPopupDialog(
+            settlement = activePopupSettlement!!,
+            gamePeriodLabel = "5D Lottery 1:30",
+            onDismiss = { showResultPopup = false }
+        )
     }
 }
 

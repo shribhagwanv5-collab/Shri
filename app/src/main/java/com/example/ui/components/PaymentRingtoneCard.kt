@@ -126,7 +126,12 @@ fun PaymentRingtoneAlertCard(
                 }
                 Switch(
                     checked = ringConfig.isEnabled,
-                    onCheckedChange = { PaymentRingtonePlayer.setEnabled(context, it) },
+                    onCheckedChange = {
+                        PaymentRingtonePlayer.setEnabled(context, it)
+                        if (it) {
+                            com.example.service.AdminPaymentMonitorService.startIfAdminApp(context)
+                        }
+                    },
                     colors = SwitchDefaults.colors(checkedThumbColor = GoldPrimary),
                     modifier = Modifier.testTag("payment_ringtone_switch")
                 )
@@ -137,6 +142,59 @@ fun PaymentRingtoneAlertCard(
                 color = TextSecondary,
                 fontSize = 11.sp
             )
+
+            val isAdminBuild = com.example.BuildConfig.APPLICATION_ID.contains("admin", ignoreCase = true)
+            val isMonitorServiceRunning by com.example.service.AdminPaymentMonitorService.isRunning.collectAsState()
+            var hasNotifPerm by remember {
+                mutableStateOf(
+                    Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                        androidx.core.content.ContextCompat.checkSelfPermission(
+                            context,
+                            android.Manifest.permission.POST_NOTIFICATIONS
+                        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                )
+            }
+            val notifPermLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.RequestPermission()
+            ) { granted ->
+                hasNotifPerm = granted
+                com.example.service.AdminPaymentMonitorService.startIfAdminApp(context)
+            }
+            if (isAdminBuild) {
+                Surface(
+                    color = if (hasNotifPerm && isMonitorServiceRunning) Color(0xFF0E2918) else Color(0xFF2B1C0E),
+                    shape = RoundedCornerShape(8.dp),
+                    border = BorderStroke(1.dp, if (hasNotifPerm && isMonitorServiceRunning) NeonGreen.copy(alpha = 0.6f) else GoldPrimary.copy(alpha = 0.7f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = if (hasNotifPerm && isMonitorServiceRunning) {
+                                "🟢 24x7 Background QR Monitor Active (App band hone par bhi bajega)"
+                            } else {
+                                "⚠️ Background alert ke liye Notification allow karein"
+                            },
+                            color = if (hasNotifPerm && isMonitorServiceRunning) NeonGreen else GoldLight,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (!hasNotifPerm && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            TextButton(
+                                onClick = { notifPermLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS) },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Text("ALLOW", color = GoldPrimary, fontWeight = FontWeight.Black, fontSize = 10.sp)
+                            }
+                        }
+                    }
+                }
+            }
 
             Surface(
                 color = DarkCardSurface,

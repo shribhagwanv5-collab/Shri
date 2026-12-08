@@ -39,6 +39,21 @@ data class ParityRoundResult(
     val timestamp: Long = System.currentTimeMillis()
 )
 
+data class FiveDRoundResult(
+    val periodId: String,
+    val digits: List<Int>, // [A, B, C, D, E]
+    val totalSum: Int = digits.sum(),
+    val primaryDigit: Int = digits.firstOrNull() ?: 0,
+    val isBig: Boolean = primaryDigit >= 5,
+    val color: ParityColor = when (primaryDigit) {
+        0, 5 -> ParityColor.VIOLET
+        1, 3, 7, 9 -> ParityColor.GREEN
+        else -> ParityColor.RED
+    },
+    val totalPool: Double = 55000.0,
+    val timestamp: Long = System.currentTimeMillis()
+)
+
 data class SpinSector(
     val id: Int,
     val label: String,

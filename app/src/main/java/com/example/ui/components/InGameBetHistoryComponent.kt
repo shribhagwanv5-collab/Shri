@@ -120,6 +120,7 @@ fun matchesGameScreen(screen: AppScreen, rawText: String): Boolean {
         AppScreen.WINFIX_LUCKY7 -> rawText.contains("Winfix Lucky 7", ignoreCase = true) || rawText.contains("Lucky 7 Card", ignoreCase = true)
         AppScreen.WINFIX_WORLI_MATKA -> rawText.contains("Worli Matka", ignoreCase = true)
         AppScreen.WINFIX_BACCARAT -> rawText.contains("Winfix Baccarat", ignoreCase = true)
+        AppScreen.FIVE_D_LOTTERY -> rawText.contains("5D ", ignoreCase = true) || rawText.contains("5D Lottery", ignoreCase = true)
         else -> false
     }
 }

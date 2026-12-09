@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
@@ -101,6 +102,8 @@ fun FruitsSlotScreen(
     var showChopWinDialog by remember { mutableStateOf(false) }
     var chopFinalWinAmount by remember { mutableStateOf(0.0) }
 
+    BackHandler { onBack() }
+
     // ==========================================
     // VEGAS 3-REEL SLOT STATE
     // ==========================================
@@ -111,6 +114,9 @@ fun FruitsSlotScreen(
     var lastSlotResult by remember { mutableStateOf<FruitsSlotResult?>(null) }
     var slotStatusText by remember { mutableStateOf("स्पिन बटन दबाएं और 100x ट्रिपल 7 जैकपॉट जीतें!") }
     var showBigWinBanner by remember { mutableStateOf(false) }
+    var slotTheme by remember { mutableStateOf("Vegas 777") } // "Vegas 777", "Neon", "Royal Gold"
+    var isPracticeMode by remember { mutableStateOf(false) }
+    var practicePoints by remember { mutableStateOf(5000.0) }
 
     val slotSymbols = remember {
         listOf(
@@ -249,6 +255,56 @@ fun FruitsSlotScreen(
     // Vegas Slot Spin
     fun spinSlotReels() {
         if (isSpinning) return
+        if (isPracticeMode) {
+            if (practicePoints < selectedBet) {
+                practicePoints = 5000.0
+                slotStatusText = "🎁 5,000 Practice Points refilled! Spin again."
+                return
+            }
+            practicePoints -= selectedBet
+            isSpinning = true
+            showBigWinBanner = false
+            slotStatusText = "Practice Spin running... ($slotTheme) 🎰"
+            CasinoSoundEffects.playClick()
+
+            scope.launch {
+                val totalTicks = 18
+                for (tick in 0 until totalTicks) {
+                    delay(55)
+                    reel1Index = (reel1Index + 1) % slotSymbols.size
+                    if (tick < 13) reel2Index = (reel2Index + 1) % slotSymbols.size
+                    if (tick < 17) reel3Index = (reel3Index + 1) % slotSymbols.size
+                    CasinoSoundEffects.playReelStop()
+                }
+                val isWin = Random.nextInt(100) < 38
+                val pickedReels = if (isWin) {
+                    val winSym = slotSymbols.random()
+                    listOf(winSym, winSym, winSym)
+                } else {
+                    val shuffled = slotSymbols.shuffled()
+                    listOf(shuffled[0], shuffled[1], shuffled[2])
+                }
+                val winAmt = if (isWin) String.format(java.util.Locale.US, "%.2f", selectedBet * pickedReels[0].multiplier).toDouble() else 0.0
+                if (isWin) practicePoints += winAmt
+
+                reel1Index = slotSymbols.indexOf(pickedReels[0]).coerceAtLeast(0)
+                reel2Index = slotSymbols.indexOf(pickedReels[1]).coerceAtLeast(0)
+                reel3Index = slotSymbols.indexOf(pickedReels[2]).coerceAtLeast(0)
+                val lineDesc = if (isWin) "PRACTICE JACKPOT! 3x ${pickedReels[0].emoji} (${pickedReels[0].multiplier}x)" else "Practice Spin — Try again!"
+                lastSlotResult = FruitsSlotResult(pickedReels, isWin, winAmt, lineDesc)
+                isSpinning = false
+                if (isWin) {
+                    slotStatusText = "🎉 PRACTICE WIN! +${winAmt.toInt()} Pts (${pickedReels[0].name} 3X)"
+                    showBigWinBanner = true
+                    CasinoSoundEffects.playBigWin()
+                } else {
+                    slotStatusText = "Practice Spin: No match, spin again!"
+                    CasinoSoundEffects.playClick()
+                }
+            }
+            return
+        }
+
         if (walletBalance < selectedBet) {
             slotStatusText = "बैलेंस कम है! वॉलेट में पैसे जोड़ें।"
             onNavigateToWallet()
@@ -698,19 +754,128 @@ fun FruitsSlotScreen(
         // MODE 1: VEGAS 3-REEL SLOT MACHINE (100X TRIPLE 7)
         // =========================================================================
         if (selectedMode == 1) {
+            val cabinetBg = when (slotTheme) {
+                "Neon" -> Color(0xFF0A1424)
+                "Royal Gold" -> Color(0xFF1C1608)
+                else -> Color(0xFF1E0E14)
+            }
+            val cabinetBorderColors = when (slotTheme) {
+                "Neon" -> listOf(Color(0xFF00E5FF), NeonGreen, Color(0xFF7C4DFF))
+                "Royal Gold" -> listOf(GoldPrimary, GoldLight, ChampagneGold)
+                else -> listOf(Color(0xFFFF1744), GoldPrimary, Color(0xFFFF1744))
+            }
+            val reelBgColor = when (slotTheme) {
+                "Neon" -> Color(0xFF0E1D33)
+                "Royal Gold" -> Color(0xFF261D0B)
+                else -> Color(0xFF220E15)
+            }
+            val spinBtnColor = when (slotTheme) {
+                "Neon" -> Color(0xFF00B0FF)
+                "Royal Gold" -> GoldPrimary
+                else -> Color(0xFFFF1744)
+            }
+
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .verticalScroll(rememberScrollState())
                     .padding(16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                // Slot Themes & Practice Points Strip
+                Surface(
+                    color = DarkSurface,
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, DarkBorder),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf("Vegas 777", "Neon", "Royal Gold").forEach { themeName ->
+                                val selected = slotTheme == themeName
+                                Surface(
+                                    color = if (selected) GoldPrimary else DarkSurfaceVariant,
+                                    shape = RoundedCornerShape(8.dp),
+                                    border = BorderStroke(1.dp, if (selected) GoldLight else DarkBorder),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .clickable(enabled = !isSpinning) { slotTheme = themeName }
+                                        .testTag("slot_theme_${themeName.lowercase().replace(" ", "_")}")
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(
+                                            text = themeName,
+                                            color = if (selected) DarkBackground else TextPrimary,
+                                            fontWeight = FontWeight.Black,
+                                            fontSize = 11.sp,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Surface(
+                                color = if (!isPracticeMode) NeonGreen.copy(alpha = 0.2f) else DarkSurfaceVariant,
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(1.dp, if (!isPracticeMode) NeonGreen else DarkBorder),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .clickable(enabled = !isSpinning) { isPracticeMode = false }
+                                    .testTag("slot_mode_real")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = "Real Cash (₹${walletBalance.toInt()})",
+                                        color = if (!isPracticeMode) NeonGreen else TextSecondary,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 11.sp,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                            Surface(
+                                color = if (isPracticeMode) Color(0xFF00E5FF).copy(alpha = 0.2f) else DarkSurfaceVariant,
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(1.dp, if (isPracticeMode) Color(0xFF00E5FF) else DarkBorder),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .clickable(enabled = !isSpinning) { isPracticeMode = true }
+                                    .testTag("slot_mode_practice")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = "Practice (${practicePoints.toInt()} Pts)",
+                                        color = if (isPracticeMode) Color(0xFF00E5FF) else TextSecondary,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 11.sp,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // Main Slot Machine Cabinet
                 Card(
-                    colors = CardDefaults.cardColors(containerColor = Color(0xFF1E0E14)),
+                    colors = CardDefaults.cardColors(containerColor = cabinetBg),
                     shape = RoundedCornerShape(22.dp),
-                    border = BorderStroke(3.dp, Brush.horizontalGradient(listOf(Color(0xFFFF1744), GoldPrimary, Color(0xFFFF1744)))),
+                    border = BorderStroke(3.dp, Brush.horizontalGradient(cabinetBorderColors)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -723,10 +888,10 @@ fun FruitsSlotScreen(
                             shape = RoundedCornerShape(6.dp)
                         ) {
                             Text(
-                                text = "★ 100X MEGA JACKPOT 777 ★",
+                                text = "★ 100X MEGA JACKPOT 777 • ${slotTheme.uppercase()} ★",
                                 color = DarkBackground,
                                 fontWeight = FontWeight.Black,
-                                fontSize = 12.sp,
+                                fontSize = 11.sp,
                                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
                             )
                         }
@@ -739,7 +904,7 @@ fun FruitsSlotScreen(
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(16.dp))
                                 .background(Color(0xFF0B0507))
-                                .border(2.5.dp, Color(0xFF4A1F2B), RoundedCornerShape(16.dp))
+                                .border(2.5.dp, cabinetBorderColors.first().copy(alpha = 0.6f), RoundedCornerShape(16.dp))
                                 .padding(12.dp),
                             horizontalArrangement = Arrangement.SpaceEvenly,
                             verticalAlignment = Alignment.CenterVertically
@@ -748,11 +913,11 @@ fun FruitsSlotScreen(
                             reelsList.forEachIndexed { i, symIdx ->
                                 val sym = slotSymbols[symIdx]
                                 Surface(
-                                    color = Color(0xFF220E15),
+                                    color = reelBgColor,
                                     shape = RoundedCornerShape(12.dp),
                                     border = BorderStroke(
                                         2.dp,
-                                        if (lastSlotResult?.isWin == true) GoldPrimary else Color(0xFF5D2435)
+                                        if (lastSlotResult?.isWin == true) GoldPrimary else cabinetBorderColors.last().copy(alpha = 0.55f)
                                     ),
                                     modifier = Modifier.size(86.dp, 104.dp)
                                 ) {
@@ -813,7 +978,7 @@ fun FruitsSlotScreen(
                                 }
                         ) {
                             Text(
-                                text = "₹${bet.toInt()}",
+                                text = if (isPracticeMode) "${bet.toInt()}P" else "₹${bet.toInt()}",
                                 color = if (selectedBet == bet) DarkBackground else TextPrimary,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 12.sp,
@@ -828,19 +993,25 @@ fun FruitsSlotScreen(
                 Button(
                     onClick = { spinSlotReels() },
                     enabled = !isSpinning,
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF1744)),
+                    colors = ButtonDefaults.buttonColors(containerColor = spinBtnColor),
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(54.dp)
+                        .testTag("slot_spin_btn")
                 ) {
-                    Icon(Icons.Default.Casino, contentDescription = null, tint = Color.White)
+                    val spinTxtColor = if (slotTheme == "Royal Gold") DarkBackground else Color.White
+                    Icon(Icons.Default.Casino, contentDescription = null, tint = spinTxtColor)
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = if (isSpinning) "SPINNING..." else "SPIN REELS (दांव ₹${selectedBet.toInt()}) 🎰",
-                        color = Color.White,
+                        text = when {
+                            isSpinning -> "SPINNING..."
+                            isPracticeMode -> "FREE PRACTICE SPIN (${selectedBet.toInt()} Pts) 🎰"
+                            else -> "SPIN REELS (दांव ₹${selectedBet.toInt()}) 🎰"
+                        },
+                        color = spinTxtColor,
                         fontWeight = FontWeight.Black,
-                        fontSize = 16.sp
+                        fontSize = 15.sp
                     )
                 }
 

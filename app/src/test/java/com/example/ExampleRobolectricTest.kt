@@ -1812,5 +1812,140 @@ class ExampleRobolectricTest {
     assertEquals(true, lossRound.digits[0] <= 4)
     assertEquals(0.0, repo.lastFiveDSettlement.value?.wonAmount ?: -1.0, 0.01)
   }
-}
 
+  @Test
+  fun securityHardeningPinHashingLockoutSsrfAndReferralWork() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val repo = GameRepository.getInstance(context)
+    repo.setAdminMonitorMode(false)
+
+    val testMobile = "9123456780"
+    if (repo.findKnownAccountByMobile(testMobile) == null) {
+      val reg = repo.registerUser(
+        name = "Security Tester",
+        mobile = testMobile,
+        pin = "4321"
+      )
+      assertEquals(true, reg.isSuccess)
+    } else {
+      val loginOk = repo.loginWithCredentials(testMobile, "4321")
+      if (loginOk.isFailure) {
+        repo.resetAdminPin("5678")
+      }
+    }
+
+    // Blank PIN, wrong PIN, and master PIN backdoor must all fail
+    assertEquals(true, repo.loginWithCredentials(testMobile, "").isFailure)
+    assertEquals(true, repo.loginWithCredentials(testMobile, "9999").isFailure)
+    assertEquals(true, repo.loginWithCredentials(testMobile, "4321").isSuccess)
+
+    // Verify PIN is salted/hashed in SharedPreferences and not stored as raw plaintext
+    val storedHash = repo.getStoredPinHashForTest(testMobile)
+    assertNotNull(storedHash)
+    assertEquals(true, com.example.util.SecurityCryptoHelper.isHashedPin(storedHash))
+    assertEquals(null, repo.getLegacyPlainPinForTest(testMobile))
+
+    // Admin PIN lockout after 5 consecutive failures
+    assertEquals(true, repo.resetAdminPin("5678"))
+    assertEquals(true, repo.verifyAdminPin("5678"))
+    repeat(5) {
+      assertEquals(false, repo.verifyAdminPin("0000"))
+    }
+    assertEquals(true, repo.getAdminLockoutRemainingSeconds() > 0)
+    assertEquals(false, repo.verifyAdminPin("5678"))
+    assertEquals(true, repo.resetAdminPin("5678"))
+    assertEquals(true, repo.verifyAdminPin("5678"))
+
+    // Outbound SSRF / cleartext URL validation
+    assertEquals(false, com.example.util.SecurityCryptoHelper.isSafeHttpsUrl("http://example.com/hook"))
+    assertEquals(false, com.example.util.SecurityCryptoHelper.isSafeHttpsUrl("https://localhost:8080/api"))
+    assertEquals(false, com.example.util.SecurityCryptoHelper.isSafeHttpsUrl("https://169.254.169.254/latest/meta-data"))
+    assertEquals(false, com.example.util.SecurityCryptoHelper.isSafeHttpsUrl("https://192.168.1.50/otp"))
+    assertEquals(false, com.example.util.SecurityCryptoHelper.isSafeHttpsUrl("javascript:alert(1)"))
+    assertEquals(true, com.example.util.SecurityCryptoHelper.isSafeHttpsUrl("https://otp.51club.example.com/send"))
+
+    var proxySaved = true
+    var proxyMsg = ""
+    repo.updateOtpBackendProxyUrl("http://127.0.0.1:9000") { ok, msg ->
+      proxySaved = ok
+      proxyMsg = msg
+    }
+    assertEquals(false, proxySaved)
+    assertEquals(true, proxyMsg.contains("https://", ignoreCase = true))
+
+    // Deep-link / referral code injection sanitization
+    assertEquals("", GameRepository.extractReferralCode("<script>alert(1)</script>"))
+    assertEquals("", GameRepository.extractReferralCode("javascript:alert(1)"))
+    assertEquals("SG12345", GameRepository.extractReferralCode("https://example.com/?ref=SG12345"))
+  }
+
+  @Test
+  fun inAppNotificationsLifecycleAndPersistenceWork() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val repo = GameRepository.getInstance(context)
+    repo.setAdminMonitorMode(false)
+    repo.clearAllNotifications()
+    assertEquals(0, repo.inAppNotifications.value.size)
+    assertEquals(0, repo.inAppNotifications.value.count { !it.isRead })
+
+    repo.pushInAppNotification(
+      title = "VIP Deposit Credited",
+      message = "₹500 added to wallet",
+      category = com.example.model.InAppNotificationCategory.WALLET,
+      badgeText = "APPROVED"
+    )
+    repo.pushInAppNotification(
+      title = "Festival Bonus Unlocked",
+      message = "Claim your 51CLUB reward",
+      category = com.example.model.InAppNotificationCategory.PROMO,
+      badgeText = "PROMO"
+    )
+
+    assertEquals(2, repo.inAppNotifications.value.size)
+    assertEquals(2, repo.inAppNotifications.value.count { !it.isRead })
+    assertNotNull(repo.activeInAppBanner.value)
+
+    val newestId = repo.inAppNotifications.value.first().id
+    repo.markNotificationRead(newestId)
+    assertEquals(1, repo.inAppNotifications.value.count { !it.isRead })
+
+    repo.markAllNotificationsRead()
+    assertEquals(0, repo.inAppNotifications.value.count { !it.isRead })
+
+    repo.updateSystemBroadcast("System Notice", "Scheduled upgrade tonight", isEnabled = true)
+    assertEquals(3, repo.inAppNotifications.value.size)
+    assertEquals(1, repo.inAppNotifications.value.count { !it.isRead })
+
+    repo.dismissActiveInAppBanner()
+    assertEquals(null, repo.activeInAppBanner.value)
+    repo.clearAllNotifications()
+    assertEquals(0, repo.inAppNotifications.value.size)
+  }
+
+  @Test
+  fun blackjackAndTexasHoldemAdminControlsAndHistoryMatchWork() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val repo = GameRepository.getInstance(context)
+
+    repo.toggleNewGame("blackjack", false)
+    assertEquals(false, repo.adminConfig.value.isBlackjackEnabled)
+    repo.toggleNewGame("blackjack", true)
+    assertEquals(true, repo.adminConfig.value.isBlackjackEnabled)
+
+    repo.toggleNewGame("texasPoker", false)
+    assertEquals(false, repo.adminConfig.value.isTexasPokerEnabled)
+    repo.toggleNewGame("texasPoker", true)
+    assertEquals(true, repo.adminConfig.value.isTexasPokerEnabled)
+
+    repo.setBlackjackControl("PLAYER_WIN")
+    assertEquals("PLAYER_WIN", repo.adminConfig.value.blackjackOutcomeMode)
+    assertEquals(true, repo.adminConfig.value.blackjackPlayerWins)
+
+    repo.setTexasPokerControl("HOUSE_WIN")
+    assertEquals("HOUSE_WIN", repo.adminConfig.value.texasPokerOutcomeMode)
+    assertEquals(false, repo.adminConfig.value.texasPokerPlayerWins)
+
+    assertEquals(true, com.example.ui.components.matchesGameScreen(AppScreen.BLACKJACK_21, "Blackjack 21 Win (₹250)"))
+    assertEquals(true, com.example.ui.components.matchesGameScreen(AppScreen.TEXAS_HOLDEM_POKER, "Texas Hold'em Poker Win"))
+  }
+}

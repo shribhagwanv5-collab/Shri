@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -275,6 +276,13 @@ fun TeenPattiScreen(
     val allUsers by repository.allUsers.collectAsState()
     val adminConfig by repository.adminConfig.collectAsState()
 
+    BackHandler { onBack() }
+
+    var tableMode by remember { mutableStateOf("LIVE") } // "LIVE", "PRACTICE", "PRIVATE"
+    var privateRoomCode by remember { mutableStateOf("#TP${Random.nextInt(1000, 9999)}") }
+    var practiceChips by remember { mutableStateOf(10_000.0) }
+    var roundIsPractice by remember { mutableStateOf(false) }
+
     var tableShuffleSeed by remember { mutableStateOf(0) }
     var tableNumber by remember { mutableStateOf(108) }
     var selectedChip by remember { mutableStateOf(50.0) }
@@ -353,30 +361,49 @@ fun TeenPattiScreen(
         if (winningSeat.isHuman) {
             val winAmount = potAmount
             lastWonAmount = winAmount
-            winnerBannerText = "🎉 AAP JEET GAYE ₹${String.format("%.2f", winAmount)}! ($winningHand)"
-            roundStatusText = "$reasonPrefix: Aapka $winningHand sabse bada nikla!"
-            repository.recordWin(winAmount, "Teen Patti Live Win ($winningHand vs Table #$tableNumber)")
+            if (roundIsPractice) {
+                practiceChips += winAmount
+                winnerBannerText = "🎉 [PRACTICE] AAP JEET GAYE ${winAmount.toInt()} Chips! ($winningHand)"
+                roundStatusText = "$reasonPrefix (Practice): Aapka $winningHand jeeta!"
+            } else {
+                winnerBannerText = "🎉 AAP JEET GAYE ₹${String.format("%.2f", winAmount)}! ($winningHand)"
+                roundStatusText = "$reasonPrefix: Aapka $winningHand sabse bada nikla!"
+                repository.recordWin(winAmount, "Teen Patti Live Win ($winningHand vs Table #$tableNumber)")
+            }
         } else {
             lastWonAmount = 0.0
             winnerBannerText = "🏆 ${winningSeat.name} JEETA (₹${potAmount.toInt()})"
             roundStatusText = "$reasonPrefix: ${winningSeat.name} ka $winningHand jeeta."
-            repository.recordLoss(humanRoundBet, "Teen Patti Lost vs ${winningSeat.name}")
+            if (!roundIsPractice) {
+                repository.recordLoss(humanRoundBet, "Teen Patti Lost vs ${winningSeat.name}")
+            }
         }
         showResultPopup = true
     }
 
     fun startNewRound() {
         val user = currentUser ?: return
-        if (user.wallet.totalBalance < selectedChip) {
-            Toast.makeText(context, "Insufficient balance! Please Deposit to play.", Toast.LENGTH_LONG).show()
-            onNavigateToWallet()
-            return
-        }
+        val usePractice = tableMode == "PRACTICE"
+        if (usePractice) {
+            if (practiceChips < selectedChip) {
+                practiceChips = 10_000.0
+            }
+            practiceChips -= selectedChip
+            roundIsPractice = true
+        } else {
+            if (user.wallet.totalBalance < selectedChip) {
+                Toast.makeText(context, "Insufficient balance! Please Deposit to play.", Toast.LENGTH_LONG).show()
+                onNavigateToWallet()
+                return
+            }
 
-        val deducted = repository.deductBetAmount(selectedChip, "Teen Patti Boot (Table #$tableNumber)")
-        if (!deducted) {
-            Toast.makeText(context, "Could not place Boot bet!", Toast.LENGTH_SHORT).show()
-            return
+            val roomTag = if (tableMode == "PRIVATE") "Private Room $privateRoomCode" else "Table #$tableNumber"
+            val deducted = repository.deductBetAmount(selectedChip, "Teen Patti Boot ($roomTag)")
+            if (!deducted) {
+                Toast.makeText(context, "Could not place Boot bet!", Toast.LENGTH_SHORT).show()
+                return
+            }
+            roundIsPractice = false
         }
 
         tableShuffleSeed += 1
@@ -538,14 +565,22 @@ fun TeenPattiScreen(
     fun performHumanChaal() {
         val user = currentUser ?: return
         if (!isHumanTurn) return
-        if (user.wallet.totalBalance < selectedStakeToPay) {
-            Toast.makeText(context, "Insufficient balance! Please Deposit first.", Toast.LENGTH_SHORT).show()
-            onNavigateToWallet()
-            return
-        }
+        if (roundIsPractice) {
+            if (practiceChips < selectedStakeToPay) {
+                Toast.makeText(context, "Practice chips low — tap Refill or Pack!", Toast.LENGTH_SHORT).show()
+                return
+            }
+            practiceChips -= selectedStakeToPay
+        } else {
+            if (user.wallet.totalBalance < selectedStakeToPay) {
+                Toast.makeText(context, "Insufficient balance! Please Deposit first.", Toast.LENGTH_SHORT).show()
+                onNavigateToWallet()
+                return
+            }
 
-        val label = if (humanSeat.isBlind) "Teen Patti Blind" else "Teen Patti Chaal"
-        if (!repository.deductBetAmount(selectedStakeToPay, label)) return
+            val label = if (humanSeat.isBlind) "Teen Patti Blind" else "Teen Patti Chaal"
+            if (!repository.deductBetAmount(selectedStakeToPay, label)) return
+        }
 
         if (raiseMultiplier == 2) currentBlindStake *= 2
         raiseMultiplier = 1
@@ -566,12 +601,20 @@ fun TeenPattiScreen(
         val target = prevOpponentSeat ?: return
         if (!canSideShow) return
 
-        if (user.wallet.totalBalance < baseStakeForHuman) {
-            Toast.makeText(context, "Insufficient balance for Side Show!", Toast.LENGTH_SHORT).show()
-            onNavigateToWallet()
-            return
+        if (roundIsPractice) {
+            if (practiceChips < baseStakeForHuman) {
+                Toast.makeText(context, "Not enough Practice Chips!", Toast.LENGTH_SHORT).show()
+                return
+            }
+            practiceChips -= baseStakeForHuman
+        } else {
+            if (user.wallet.totalBalance < baseStakeForHuman) {
+                Toast.makeText(context, "Insufficient balance for Side Show!", Toast.LENGTH_SHORT).show()
+                onNavigateToWallet()
+                return
+            }
+            if (!repository.deductBetAmount(baseStakeForHuman, "Teen Patti Side Show vs ${target.name}")) return
         }
-        if (!repository.deductBetAmount(baseStakeForHuman, "Teen Patti Side Show vs ${target.name}")) return
 
         humanRoundBet += baseStakeForHuman
         potAmount += baseStakeForHuman
@@ -612,7 +655,9 @@ fun TeenPattiScreen(
             lastWonAmount = 0.0
             sideShowMessage = "🤝 Side Show vs ${target.name}: ${target.name} ka $oppHandName bada tha ($yourHandName se). Aap Pack hue."
             winnerBannerText = "❌ SIDE SHOW HAARE — ${target.name} JEETA"
-            repository.recordLoss(humanRoundBet, "Teen Patti Side Show Lost vs ${target.name}")
+            if (!roundIsPractice) {
+                repository.recordLoss(humanRoundBet, "Teen Patti Side Show Lost vs ${target.name}")
+            }
             showResultPopup = true
         }
     }
@@ -620,12 +665,20 @@ fun TeenPattiScreen(
     fun performFinalShow() {
         val user = currentUser ?: return
         if (!canShow) return
-        if (user.wallet.totalBalance < baseStakeForHuman) {
-            Toast.makeText(context, "Insufficient balance for Show!", Toast.LENGTH_SHORT).show()
-            onNavigateToWallet()
-            return
+        if (roundIsPractice) {
+            if (practiceChips < baseStakeForHuman) {
+                Toast.makeText(context, "Not enough Practice Chips!", Toast.LENGTH_SHORT).show()
+                return
+            }
+            practiceChips -= baseStakeForHuman
+        } else {
+            if (user.wallet.totalBalance < baseStakeForHuman) {
+                Toast.makeText(context, "Insufficient balance for Show!", Toast.LENGTH_SHORT).show()
+                onNavigateToWallet()
+                return
+            }
+            if (!repository.deductBetAmount(baseStakeForHuman, "Teen Patti Show")) return
         }
-        if (!repository.deductBetAmount(baseStakeForHuman, "Teen Patti Show")) return
         humanRoundBet += baseStakeForHuman
         potAmount += baseStakeForHuman
         seats = seats.map { if (it.isHuman) it.copy(lastAction = "SHOW ₹${baseStakeForHuman.toInt()}") else it }
@@ -722,6 +775,55 @@ fun TeenPattiScreen(
                             .border(1.dp, NeonGreen.copy(alpha = 0.4f), CircleShape)
                     ) {
                         Icon(Icons.Default.SwapHoriz, contentDescription = "Switch Table", tint = NeonGreen, modifier = Modifier.size(16.dp))
+                    }
+                }
+            }
+        }
+
+        // Table Mode & Private Room Switcher (Live Table / Practice Table / Private #TPxxxx)
+        Surface(
+            color = Color(0xFF0A101B),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                listOf(
+                    "LIVE" to "Live Table",
+                    "PRACTICE" to "Practice (${practiceChips.toInt()})",
+                    "PRIVATE" to "Private $privateRoomCode"
+                ).forEach { (modeKey, label) ->
+                    val selected = tableMode == modeKey
+                    Surface(
+                        color = if (selected) GoldPrimary.copy(alpha = 0.2f) else DarkCardSurface,
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, if (selected) GoldPrimary else DarkBorder),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(34.dp)
+                            .clickable(enabled = !isRoundActive) {
+                                tableMode = modeKey
+                                if (modeKey == "PRIVATE") {
+                                    privateRoomCode = "#TP${Random.nextInt(1000, 9999)}"
+                                    Toast.makeText(context, "Private Room $privateRoomCode ready to share!", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                            .testTag("tp_mode_${modeKey.lowercase()}")
+                    ) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 4.dp)) {
+                            Text(
+                                text = label,
+                                color = if (selected) GoldPrimary else TextSecondary,
+                                fontWeight = FontWeight.Black,
+                                fontSize = 9.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }
@@ -1165,7 +1267,9 @@ fun TeenPattiScreen(
                                 lastWonAmount = 0.0
                                 winnerBannerText = "YOU PACKED (FOLDED)"
                                 roundStatusText = "Aapne Pack kiya. Round khatam."
-                                repository.recordLoss(humanRoundBet, "Teen Patti Packed")
+                                if (!roundIsPractice) {
+                                    repository.recordLoss(humanRoundBet, "Teen Patti Packed")
+                                }
                             },
                             enabled = isHumanTurn,
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = NeonRed),

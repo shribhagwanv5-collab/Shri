@@ -39,6 +39,8 @@ fun TopHeaderBar(
     onNavigateToHome: () -> Unit,
     onOpenSupport: () -> Unit = {},
     onRefreshBalance: () -> Unit = {},
+    unreadNotificationCount: Int = 0,
+    onOpenNotifications: () -> Unit = {},
     isMiningApp: Boolean = false,
     modifier: Modifier = Modifier
 ) {
@@ -189,6 +191,55 @@ fun TopHeaderBar(
                                     tint = GoldLight,
                                     modifier = Modifier.size(16.dp)
                                 )
+                            }
+                        }
+
+                        Box(modifier = Modifier.size(34.dp)) {
+                            Surface(
+                                color = DarkSurface,
+                                shape = CircleShape,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (unreadNotificationCount > 0) GoldPrimary else ChampagneGold.copy(alpha = 0.45f)
+                                ),
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .align(Alignment.Center)
+                                    .clip(CircleShape)
+                                    .clickable { onOpenNotifications() }
+                                    .testTag("notifications_bell_button")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = if (unreadNotificationCount > 0) {
+                                            Icons.Default.NotificationsActive
+                                        } else {
+                                            Icons.Default.Notifications
+                                        },
+                                        contentDescription = "In-App Notifications",
+                                        tint = if (unreadNotificationCount > 0) GoldPrimary else GoldLight,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                            if (unreadNotificationCount > 0) {
+                                Surface(
+                                    color = NeonRed,
+                                    shape = CircleShape,
+                                    border = BorderStroke(1.dp, DarkBackground),
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .defaultMinSize(minWidth = 15.dp, minHeight = 15.dp)
+                                        .testTag("notifications_unread_badge")
+                                ) {
+                                    Text(
+                                        text = if (unreadNotificationCount > 9) "9+" else unreadNotificationCount.toString(),
+                                        color = androidx.compose.ui.graphics.Color.White,
+                                        fontSize = 8.sp,
+                                        fontWeight = FontWeight.Black,
+                                        modifier = Modifier.padding(horizontal = 3.dp, vertical = 1.dp)
+                                    )
+                                }
                             }
                         }
 

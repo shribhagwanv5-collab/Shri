@@ -426,6 +426,14 @@ data class AdminConfig(
     val pokerRoulettePlayerWins: Boolean = false,
     val pokerRouletteOutcomeMode: String = "HOUSE_WIN", // "PLAYER_WIN", "HOUSE_WIN", "FAIR"
 
+    val isBlackjackEnabled: Boolean = true,
+    val blackjackPlayerWins: Boolean = false,
+    val blackjackOutcomeMode: String = "HOUSE_WIN",
+
+    val isTexasPokerEnabled: Boolean = true,
+    val texasPokerPlayerWins: Boolean = false,
+    val texasPokerOutcomeMode: String = "HOUSE_WIN",
+
     // Playable Rummy, Board & Arcade Games (Full Admin Control)
     val isRoyalRummyEnabled: Boolean = true,
     val royalRummyPlayerWins: Boolean = false,
@@ -818,4 +826,23 @@ data class PaymentRingtoneEvent(
     val statusLabel: String,
     val isAdminSide: Boolean,
     val timestamp: Long = System.currentTimeMillis()
+)
+
+enum class InAppNotificationCategory(val label: String) {
+    ALL("All"),
+    WALLET("Wallet"),
+    PROMO("Promos & VIP"),
+    GAME("Games"),
+    SECURITY("Alerts")
+}
+
+data class InAppNotificationItem(
+    val id: String,
+    val title: String,
+    val message: String,
+    val category: InAppNotificationCategory = InAppNotificationCategory.WALLET,
+    val timestamp: Long = System.currentTimeMillis(),
+    val isRead: Boolean = false,
+    val badgeText: String = "LIVE",
+    val targetRoute: String? = null
 )

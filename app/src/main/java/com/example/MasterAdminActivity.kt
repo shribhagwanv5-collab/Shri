@@ -228,7 +228,12 @@ fun MasterAdminAppRoot(
                                         isAuthenticated = true
                                         pinError = null
                                     } else {
-                                        pinError = "Incorrect Master PIN. Please try again."
+                                        val lockSecs = repository.getAdminLockoutRemainingSeconds()
+                                        pinError = if (lockSecs > 0) {
+                                            "Too many failed attempts! Locked for ${lockSecs}s."
+                                        } else {
+                                            "Incorrect Master PIN. Please try again."
+                                        }
                                     }
                                 },
                                 colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary),

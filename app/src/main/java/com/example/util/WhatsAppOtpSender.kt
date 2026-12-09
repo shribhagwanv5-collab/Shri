@@ -135,11 +135,11 @@ object WhatsAppOtpSender {
         }
 
         val proxyUrl = config.otpBackendProxyUrl.trim()
-        if (!proxyUrl.startsWith("http://") && !proxyUrl.startsWith("https://")) {
+        if (!SecurityCryptoHelper.isSafeHttpsUrl(proxyUrl)) {
             return@withContext WhatsAppDispatchResult(
                 success = false,
                 mode = "NO_API_CONFIGURED",
-                message = "Secure Backend OTP Proxy URL Admin Panel me set nahi hai."
+                message = "Secure HTTPS Backend OTP Proxy URL Admin Panel me set nahi hai."
             )
         }
 

@@ -27,8 +27,15 @@ object SecureOtpProxyClient {
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(25, TimeUnit.SECONDS)
             .writeTimeout(20, TimeUnit.SECONDS)
-            .followRedirects(true)
+            .followRedirects(false)
             .followSslRedirects(true)
+            .addNetworkInterceptor { chain ->
+                val reqUrl = chain.request().url.toString()
+                if (!SecurityCryptoHelper.isSafeHttpsUrl(reqUrl)) {
+                    throw SecurityException("Blocked unsafe non-HTTPS or private network target")
+                }
+                chain.proceed(chain.request())
+            }
             .build()
     }
 
@@ -48,11 +55,11 @@ object SecureOtpProxyClient {
         playerName: String = ""
     ): ProxyOtpResult = withContext(Dispatchers.IO) {
         val base = proxyBaseUrl.trim()
-        if (!base.startsWith("http://") && !base.startsWith("https://")) {
+        if (!SecurityCryptoHelper.isSafeHttpsUrl(base)) {
             return@withContext ProxyOtpResult(
                 success = false,
                 mode = "NO_BACKEND_URL",
-                message = "Secure OTP Backend URL abhi Admin Panel me set nahi hai."
+                message = "Secure HTTPS OTP Backend URL abhi Admin Panel me set nahi hai."
             )
         }
 
@@ -119,8 +126,8 @@ object SecureOtpProxyClient {
         otp: String
     ): Result<Unit> = withContext(Dispatchers.IO) {
         val base = proxyBaseUrl.trim()
-        if (!base.startsWith("http://") && !base.startsWith("https://")) {
-            return@withContext Result.failure(Exception("Secure OTP Backend URL Admin Panel me set nahi hai."))
+        if (!SecurityCryptoHelper.isSafeHttpsUrl(base)) {
+            return@withContext Result.failure(Exception("Secure HTTPS OTP Backend URL Admin Panel me set nahi hai."))
         }
 
         val url = resolveEndpoint(base, "/otp/verify")
@@ -169,11 +176,11 @@ object SecureOtpProxyClient {
         metadata: Map<String, Any> = emptyMap()
     ): EmailDispatchResult = withContext(Dispatchers.IO) {
         val base = proxyBaseUrl.trim()
-        if (!base.startsWith("http://") && !base.startsWith("https://")) {
+        if (!SecurityCryptoHelper.isSafeHttpsUrl(base)) {
             return@withContext EmailDispatchResult(
                 success = false,
                 mode = "GMAIL_APP_READY",
-                message = "Backend Proxy URL Admin Panel me set karein ya Gmail App se bhejein."
+                message = "Admin Panel me Secure HTTPS Backend Proxy URL set karein ya Gmail App se bhejein."
             )
         }
 

@@ -990,6 +990,38 @@ fun LazyListScope.extendedGamesAdminItems(
             }
         )
     }
+
+    // 58. BLACKJACK 21 ROYAL
+    if (matchesExtendedFilter(58, "Blackjack 21 Royal Casino ब्लैकजैक", searchQuery, categoryFilter)) item {
+        val context = LocalContext.current
+        ExtendedGameControlCard(
+            title = "🃏 58. BLACKJACK 21 ROYAL",
+            accentColor = EmeraldAccent,
+            isEnabled = config.isBlackjackEnabled,
+            outcomeMode = config.blackjackOutcomeMode,
+            onToggleEnabled = { repository.toggleNewGame("blackjack", it) },
+            onSelectMode = { mode ->
+                repository.setBlackjackControl(mode)
+                Toast.makeText(context, "🃏 Blackjack 21: $mode", Toast.LENGTH_SHORT).show()
+            }
+        )
+    }
+
+    // 59. TEXAS HOLD'EM POKER VIP
+    if (matchesExtendedFilter(59, "Texas Hold'em Poker VIP Tournament पोकर", searchQuery, categoryFilter)) item {
+        val context = LocalContext.current
+        ExtendedGameControlCard(
+            title = "♠️ 59. TEXAS HOLD'EM POKER",
+            accentColor = GoldPrimary,
+            isEnabled = config.isTexasPokerEnabled,
+            outcomeMode = config.texasPokerOutcomeMode,
+            onToggleEnabled = { repository.toggleNewGame("texasPoker", it) },
+            onSelectMode = { mode ->
+                repository.setTexasPokerControl(mode)
+                Toast.makeText(context, "♠️ Texas Hold'em Poker: $mode", Toast.LENGTH_SHORT).show()
+            }
+        )
+    }
 }
 
 @Composable

@@ -58,6 +58,8 @@ fun GamesOnOffControlTab(
             GameSwitchItem("ludo", "Ludo Real Money", GameLogoType.LUDO, "BOARD", config.isLudoEnabled),
             GameSwitchItem("spin", "51CLUB Royal Spin", GameLogoType.GANESH_SPIN, "CASINO", config.isSpinEnabled),
             GameSwitchItem("teenPatti", "Teen Patti Royal", GameLogoType.TEEN_PATTI, "CASINO", config.isTeenPattiEnabled),
+            GameSwitchItem("blackjack", "Blackjack 21 Royal", GameLogoType.BLACKJACK_21, "CASINO", config.isBlackjackEnabled),
+            GameSwitchItem("texasPoker", "Texas Hold'em Poker", GameLogoType.TEXAS_HOLDEM_POKER, "CASINO", config.isTexasPokerEnabled),
             GameSwitchItem("dragonTiger", "Dragon vs Tiger", GameLogoType.DRAGON_TIGER, "CASINO", config.isDragonTigerEnabled),
             GameSwitchItem("cricket", "Live Cricket Betting", GameLogoType.CRICKET_BETTING, "SPORTS", config.isCricketBettingEnabled),
             GameSwitchItem("fantasy", "Fantasy Dream Team", GameLogoType.FANTASY_CRICKET, "SPORTS", config.isFantasyEnabled),

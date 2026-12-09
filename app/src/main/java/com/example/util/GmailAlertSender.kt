@@ -41,6 +41,14 @@ object GmailAlertSender {
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
             .writeTimeout(15, TimeUnit.SECONDS)
+            .followRedirects(false)
+            .followSslRedirects(true)
+            .addNetworkInterceptor { chain ->
+                if (!SecurityCryptoHelper.isSafeHttpsUrl(chain.request().url.toString())) {
+                    throw SecurityException("Blocked unsafe webhook URL")
+                }
+                chain.proceed(chain.request())
+            }
             .build()
     }
 
@@ -200,19 +208,19 @@ object GmailAlertSender {
         }
 
         val proxyUrl = config.otpBackendProxyUrl.trim()
-        if (proxyUrl.startsWith("http://") || proxyUrl.startsWith("https://")) {
+        if (SecurityCryptoHelper.isSafeHttpsUrl(proxyUrl)) {
             return@withContext SecureOtpProxyClient.sendGmailAlertViaProxy(proxyUrl, validRecipients, subject, body, metadata)
         }
 
         val webhookUrl = config.gmailWebhookUrl.trim()
-        if (webhookUrl.startsWith("http://") || webhookUrl.startsWith("https://")) {
+        if (SecurityCryptoHelper.isSafeHttpsUrl(webhookUrl)) {
             return@withContext sendViaWebhook(webhookUrl, validRecipients, subject, body, metadata)
         }
 
         EmailDispatchResult(
             success = false,
             mode = "GMAIL_APP_READY",
-            message = "Admin Panel me Secure Backend Proxy URL set karein ya 'Gmail Par Bhejein' dabayein"
+            message = "Admin Panel me Secure HTTPS Backend Proxy URL set karein ya 'Gmail Par Bhejein' dabayein"
         )
     }
 

@@ -11,6 +11,7 @@ import com.example.util.GmailAlertSender
 import com.example.util.ProvablyFairEngine
 import com.example.util.ProvablyFairRoundProof
 import com.example.util.SecureOtpProxyClient
+import com.example.util.SecurityCryptoHelper
 import com.example.util.WhatsAppOtpSender
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FirebaseFirestore
@@ -275,6 +276,158 @@ class GameRepository private constructor(private val context: Context) {
         } else {
             _approvedDepositPopup.value = event
         }
+    }
+
+    private val maxAdminPinAttempts = 5
+    private val adminLockoutDurationMs = 60_000L
+    private var adminFailedAttempts: Int = prefs.getInt("admin_pin_failed_attempts", 0)
+    private var adminLockoutUntilMs: Long = prefs.getLong("admin_pin_lockout_until", 0L)
+
+    fun getAdminLockoutRemainingSeconds(): Int {
+        val remaining = adminLockoutUntilMs - System.currentTimeMillis()
+        return if (remaining > 0L) ((remaining + 999L) / 1000L).toInt() else 0
+    }
+
+    internal fun getStoredPinHashForTest(mobile: String): String? =
+        prefs.getString("u_${mobile}_pin_hash", null)
+
+    internal fun getLegacyPlainPinForTest(mobile: String): String? =
+        prefs.getString("u_${mobile}_pin", null)
+
+    private val _inAppNotifications = MutableStateFlow<List<InAppNotificationItem>>(emptyList())
+    val inAppNotifications: StateFlow<List<InAppNotificationItem>> = _inAppNotifications.asStateFlow()
+
+    private val _activeInAppBanner = MutableStateFlow<InAppNotificationItem?>(null)
+    val activeInAppBanner: StateFlow<InAppNotificationItem?> = _activeInAppBanner.asStateFlow()
+
+    private fun saveInAppNotificationsLocal(items: List<InAppNotificationItem>) {
+        try {
+            val arr = JSONArray()
+            items.take(60).forEach { n ->
+                arr.put(
+                    JSONObject().apply {
+                        put("id", n.id)
+                        put("title", n.title)
+                        put("message", n.message)
+                        put("category", n.category.name)
+                        put("timestamp", n.timestamp)
+                        put("isRead", n.isRead)
+                        put("badgeText", n.badgeText)
+                        if (n.targetRoute != null) put("targetRoute", n.targetRoute)
+                    }
+                )
+            }
+            prefs.edit().putString("in_app_notifications_json", arr.toString()).apply()
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun loadInAppNotificationsLocal() {
+        val raw = prefs.getString("in_app_notifications_json", null)
+        val loaded = if (!raw.isNullOrBlank()) {
+            try {
+                val arr = JSONArray(raw)
+                val list = mutableListOf<InAppNotificationItem>()
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val cat = try {
+                        InAppNotificationCategory.valueOf(obj.optString("category", InAppNotificationCategory.WALLET.name))
+                    } catch (_: Exception) {
+                        InAppNotificationCategory.WALLET
+                    }
+                    list.add(
+                        InAppNotificationItem(
+                            id = obj.optString("id", "N-$i"),
+                            title = obj.optString("title", "51CLUB Alert"),
+                            message = obj.optString("message", ""),
+                            category = cat,
+                            timestamp = obj.optLong("timestamp", System.currentTimeMillis()),
+                            isRead = obj.optBoolean("isRead", false),
+                            badgeText = obj.optString("badgeText", "LIVE"),
+                            targetRoute = obj.optString("targetRoute", "").takeIf { it.isNotBlank() }
+                        )
+                    )
+                }
+                list
+            } catch (_: Exception) {
+                emptyList()
+            }
+        } else {
+            emptyList()
+        }
+
+        if (loaded.isNotEmpty()) {
+            _inAppNotifications.value = loaded.sortedByDescending { it.timestamp }
+        } else if (!isAdminMonitorOnly) {
+            val welcome = InAppNotificationItem(
+                id = "WELCOME-51CLUB",
+                title = "👑 Welcome to 51CLUB Casino",
+                message = "Enjoy 6 Classic Casino Games (Slots, Roulette, Blackjack, Poker, Bingo, Teen Patti), instant UPI & 24x7 Support!",
+                category = InAppNotificationCategory.PROMO,
+                badgeText = "VIP",
+                targetRoute = "HOME"
+            )
+            _inAppNotifications.value = listOf(welcome)
+            saveInAppNotificationsLocal(listOf(welcome))
+        }
+    }
+
+    fun pushInAppNotification(
+        title: String,
+        message: String,
+        category: InAppNotificationCategory = InAppNotificationCategory.WALLET,
+        badgeText: String = "LIVE",
+        targetRoute: String? = null,
+        showBanner: Boolean = true,
+        dedupId: String? = null
+    ) {
+        val id = dedupId ?: "NOTIF-${System.currentTimeMillis()}-${Random.nextInt(100, 999)}"
+        val existing = _inAppNotifications.value
+        if (dedupId != null && existing.any { it.id == dedupId }) return
+        val item = InAppNotificationItem(
+            id = id,
+            title = title,
+            message = message,
+            category = category,
+            timestamp = System.currentTimeMillis(),
+            isRead = false,
+            badgeText = badgeText,
+            targetRoute = targetRoute
+        )
+        val updated = (listOf(item) + existing).take(60)
+        _inAppNotifications.value = updated
+        saveInAppNotificationsLocal(updated)
+        if (showBanner && !isAdminMonitorOnly) {
+            _activeInAppBanner.value = item
+        }
+    }
+
+    fun markNotificationRead(id: String) {
+        val updated = _inAppNotifications.value.map {
+            if (it.id == id) it.copy(isRead = true) else it
+        }
+        _inAppNotifications.value = updated
+        saveInAppNotificationsLocal(updated)
+        if (_activeInAppBanner.value?.id == id) {
+            _activeInAppBanner.value = null
+        }
+    }
+
+    fun markAllNotificationsRead() {
+        val updated = _inAppNotifications.value.map { it.copy(isRead = true) }
+        _inAppNotifications.value = updated
+        saveInAppNotificationsLocal(updated)
+        _activeInAppBanner.value = null
+    }
+
+    fun clearAllNotifications() {
+        _inAppNotifications.value = emptyList()
+        _activeInAppBanner.value = null
+        saveInAppNotificationsLocal(emptyList())
+    }
+
+    fun dismissActiveInAppBanner() {
+        _activeInAppBanner.value = null
     }
 
     private val _isMiningOnlyMode = MutableStateFlow(false)
@@ -1021,6 +1174,8 @@ class GameRepository private constructor(private val context: Context) {
                 put("isMiniRouletteEnabled", cfg.isMiniRouletteEnabled)
                 put("isFishPrawnCrabEnabled", cfg.isFishPrawnCrabEnabled)
                 put("isPokerRouletteEnabled", cfg.isPokerRouletteEnabled)
+                put("isBlackjackEnabled", cfg.isBlackjackEnabled)
+                put("isTexasPokerEnabled", cfg.isTexasPokerEnabled)
                 put("isRoyalRummyEnabled", cfg.isRoyalRummyEnabled)
                 put("isPoolChampsEnabled", cfg.isPoolChampsEnabled)
                 put("isSnakesNumbersEnabled", cfg.isSnakesNumbersEnabled)
@@ -1137,6 +1292,10 @@ class GameRepository private constructor(private val context: Context) {
                 put("fishPrawnCrabOutcomeMode", cfg.fishPrawnCrabOutcomeMode)
                 put("pokerRoulettePlayerWins", cfg.pokerRoulettePlayerWins)
                 put("pokerRouletteOutcomeMode", cfg.pokerRouletteOutcomeMode)
+                put("blackjackPlayerWins", cfg.blackjackPlayerWins)
+                put("blackjackOutcomeMode", cfg.blackjackOutcomeMode)
+                put("texasPokerPlayerWins", cfg.texasPokerPlayerWins)
+                put("texasPokerOutcomeMode", cfg.texasPokerOutcomeMode)
                 put("royalRummyPlayerWins", cfg.royalRummyPlayerWins)
                 put("royalRummyOutcomeMode", cfg.royalRummyOutcomeMode)
                 put("poolChampsPlayerWins", cfg.poolChampsPlayerWins)
@@ -1309,6 +1468,8 @@ class GameRepository private constructor(private val context: Context) {
                 isMiniRouletteEnabled = j.optBoolean("isMiniRouletteEnabled", cur.isMiniRouletteEnabled),
                 isFishPrawnCrabEnabled = j.optBoolean("isFishPrawnCrabEnabled", cur.isFishPrawnCrabEnabled),
                 isPokerRouletteEnabled = j.optBoolean("isPokerRouletteEnabled", cur.isPokerRouletteEnabled),
+                isBlackjackEnabled = j.optBoolean("isBlackjackEnabled", cur.isBlackjackEnabled),
+                isTexasPokerEnabled = j.optBoolean("isTexasPokerEnabled", cur.isTexasPokerEnabled),
                 isRoyalRummyEnabled = j.optBoolean("isRoyalRummyEnabled", cur.isRoyalRummyEnabled),
                 isPoolChampsEnabled = j.optBoolean("isPoolChampsEnabled", cur.isPoolChampsEnabled),
                 isSnakesNumbersEnabled = j.optBoolean("isSnakesNumbersEnabled", cur.isSnakesNumbersEnabled),
@@ -1477,6 +1638,10 @@ class GameRepository private constructor(private val context: Context) {
                 fishPrawnCrabOutcomeMode = j.optString("fishPrawnCrabOutcomeMode", cur.fishPrawnCrabOutcomeMode),
                 pokerRoulettePlayerWins = j.optBoolean("pokerRoulettePlayerWins", cur.pokerRoulettePlayerWins),
                 pokerRouletteOutcomeMode = j.optString("pokerRouletteOutcomeMode", cur.pokerRouletteOutcomeMode),
+                blackjackPlayerWins = j.optBoolean("blackjackPlayerWins", cur.blackjackPlayerWins),
+                blackjackOutcomeMode = j.optString("blackjackOutcomeMode", cur.blackjackOutcomeMode),
+                texasPokerPlayerWins = j.optBoolean("texasPokerPlayerWins", cur.texasPokerPlayerWins),
+                texasPokerOutcomeMode = j.optString("texasPokerOutcomeMode", cur.texasPokerOutcomeMode),
                 royalRummyPlayerWins = j.optBoolean("royalRummyPlayerWins", cur.royalRummyPlayerWins),
                 royalRummyOutcomeMode = j.optString("royalRummyOutcomeMode", cur.royalRummyOutcomeMode),
                 poolChampsPlayerWins = j.optBoolean("poolChampsPlayerWins", cur.poolChampsPlayerWins),
@@ -1522,8 +1687,25 @@ class GameRepository private constructor(private val context: Context) {
         _eNachMandates.value = ENachMandateCodec.deserialize(prefs.getString("e_nach_mandates_json", null))
         _pfClientSeed.value = prefs.getString("pf_client_seed", "CLUB51VIP-777") ?: "CLUB51VIP-777"
         _selectedAvatarId.value = prefs.getString("casino_3d_avatar_id", CasinoAvatarStyle.ROYAL_KING.id) ?: CasinoAvatarStyle.ROYAL_KING.id
-        // Load stored Admin PIN and UPI ID
-        val masterPin = prefs.getString("master_pin", "8888") ?: "8888"
+        // Load stored Admin PIN hash securely (migrate any legacy plaintext master_pin)
+        val storedMasterHash = prefs.getString("master_pin_hash", null)
+        val legacyMasterPin = prefs.getString("master_pin", null)
+        val masterPin = when {
+            SecurityCryptoHelper.isHashedPin(storedMasterHash) -> {
+                if (legacyMasterPin != null) prefs.edit().remove("master_pin").apply()
+                storedMasterHash!!
+            }
+            !legacyMasterPin.isNullOrBlank() -> {
+                val migratedHash = SecurityCryptoHelper.hashPin(legacyMasterPin)
+                prefs.edit().putString("master_pin_hash", migratedHash).remove("master_pin").apply()
+                migratedHash
+            }
+            else -> {
+                val defaultHash = SecurityCryptoHelper.hashPin("8888")
+                prefs.edit().putString("master_pin_hash", defaultHash).remove("master_pin").apply()
+                defaultHash
+            }
+        }
         val defaultMerchantUpi = "8416823705@fam"
         val legacyMerchantUpi = "BHARATPE.9I0L0L0S6B386335@unitype"
         var merchantUpi = (prefs.getString("merchant_upi", defaultMerchantUpi) ?: defaultMerchantUpi).trim()
@@ -1676,6 +1858,7 @@ class GameRepository private constructor(private val context: Context) {
             requireManualENachApproval = eNachManualApprove
         )
         restoreAdminConfigGameControlsLocal()
+        loadInAppNotificationsLocal()
 
         // Seed Independent Crash Histories & Lobby Bets for all 5 Aviator Providers
         _providerCrashHistories.value = AviatorProvider.values().associateWith { defaultCrashHistoryFor(it) }
@@ -2037,6 +2220,12 @@ class GameRepository private constructor(private val context: Context) {
                         isMiniRouletteEnabled = data["isMiniRouletteEnabled"] as? Boolean ?: _adminConfig.value.isMiniRouletteEnabled,
                         isFishPrawnCrabEnabled = data["isFishPrawnCrabEnabled"] as? Boolean ?: _adminConfig.value.isFishPrawnCrabEnabled,
                         isPokerRouletteEnabled = data["isPokerRouletteEnabled"] as? Boolean ?: _adminConfig.value.isPokerRouletteEnabled,
+                        isBlackjackEnabled = data["isBlackjackEnabled"] as? Boolean ?: _adminConfig.value.isBlackjackEnabled,
+                        isTexasPokerEnabled = data["isTexasPokerEnabled"] as? Boolean ?: _adminConfig.value.isTexasPokerEnabled,
+                        blackjackPlayerWins = data["blackjackPlayerWins"] as? Boolean ?: _adminConfig.value.blackjackPlayerWins,
+                        blackjackOutcomeMode = data["blackjackOutcomeMode"] as? String ?: _adminConfig.value.blackjackOutcomeMode,
+                        texasPokerPlayerWins = data["texasPokerPlayerWins"] as? Boolean ?: _adminConfig.value.texasPokerPlayerWins,
+                        texasPokerOutcomeMode = data["texasPokerOutcomeMode"] as? String ?: _adminConfig.value.texasPokerOutcomeMode,
                         isRoyalRummyEnabled = data["isRoyalRummyEnabled"] as? Boolean ?: _adminConfig.value.isRoyalRummyEnabled,
                         isPoolChampsEnabled = data["isPoolChampsEnabled"] as? Boolean ?: _adminConfig.value.isPoolChampsEnabled,
                         isSnakesNumbersEnabled = data["isSnakesNumbersEnabled"] as? Boolean ?: _adminConfig.value.isSnakesNumbersEnabled,
@@ -2128,7 +2317,15 @@ class GameRepository private constructor(private val context: Context) {
                             winfixBaccaratPlayerWins = data["winfixBaccaratPlayerWins"] as? Boolean ?: _adminConfig.value.winfixBaccaratPlayerWins,
                             winfixBaccaratOutcomeMode = data["winfixBaccaratOutcomeMode"] as? String ?: _adminConfig.value.winfixBaccaratOutcomeMode
                         ),
-                        masterPin = (data["masterPin"] as? String)?.takeIf { it.length == 4 } ?: _adminConfig.value.masterPin,
+                        masterPin = run {
+                            val rawCloudPin = (data["masterPinHash"] as? String)?.takeIf { SecurityCryptoHelper.isHashedPin(it) }
+                                ?: (data["masterPin"] as? String)?.takeIf { it.length == 4 || SecurityCryptoHelper.isHashedPin(it) }
+                            when {
+                                rawCloudPin == null -> _adminConfig.value.masterPin
+                                SecurityCryptoHelper.isHashedPin(rawCloudPin) -> rawCloudPin
+                                else -> SecurityCryptoHelper.hashPin(rawCloudPin)
+                            }
+                        },
 
                         minDepositAmount = minDep,
                         maxDepositAmount = maxDep,
@@ -2367,8 +2564,14 @@ class GameRepository private constructor(private val context: Context) {
                     )
 
                     saveAdminConfigGameControlsLocal(_adminConfig.value)
+                    val safeMasterHash = if (SecurityCryptoHelper.isHashedPin(_adminConfig.value.masterPin)) {
+                        _adminConfig.value.masterPin
+                    } else {
+                        SecurityCryptoHelper.hashPin(_adminConfig.value.masterPin)
+                    }
                     prefs.edit()
-                        .putString("master_pin", _adminConfig.value.masterPin)
+                        .putString("master_pin_hash", safeMasterHash)
+                        .remove("master_pin")
                         .putString("merchant_upi", merchantUpi)
                         .putString("merchant_upi_2", merchantUpi2)
                         .putString("merchant_upi_3", merchantUpi3)
@@ -3380,7 +3583,17 @@ class GameRepository private constructor(private val context: Context) {
         editor.putString("u_${user.mobileNumber}_id", user.id)
         editor.putString("u_${user.mobileNumber}_name", user.name)
         editor.putString("u_${user.mobileNumber}_mobile", user.mobileNumber)
-        editor.putString("u_${user.mobileNumber}_pin", user.securityPin)
+        editor.remove("u_${user.mobileNumber}_pin")
+        if (user.securityPin.isNotBlank()) {
+            val existingPinHash = prefs.getString("u_${user.mobileNumber}_pin_hash", null)
+            val pinHash = if (existingPinHash != null && SecurityCryptoHelper.verifyPin(user.securityPin, existingPinHash)) {
+                existingPinHash
+            } else {
+                SecurityCryptoHelper.hashPin(user.securityPin)
+            }
+            editor.putString("u_${user.mobileNumber}_pin_hash", pinHash)
+            editor.putString("u_${user.mobileNumber}_pin_enc", SecurityCryptoHelper.encryptSensitive(user.securityPin, user.mobileNumber))
+        }
         editor.putFloat("u_${user.mobileNumber}_dep", safeDep.toFloat())
         editor.putFloat("u_${user.mobileNumber}_win", safeWin.toFloat())
         editor.putFloat("u_${user.mobileNumber}_bon", safeBon.toFloat())
@@ -3403,7 +3616,7 @@ class GameRepository private constructor(private val context: Context) {
         editor.putString("u_${user.mobileNumber}_ref_earnings_str", safeRef.toString())
         editor.putString("u_${user.mobileNumber}_ref_by", user.referredBy)
         editor.putString("u_${user.mobileNumber}_reg_date", user.registeredDate)
-        editor.putString("u_${user.mobileNumber}_bank_acc", user.savedBank.accountNumber)
+        editor.putString("u_${user.mobileNumber}_bank_acc", SecurityCryptoHelper.encryptSensitive(user.savedBank.accountNumber, user.mobileNumber))
         editor.putString("u_${user.mobileNumber}_bank_ifsc", user.savedBank.ifscCode)
         editor.putString("u_${user.mobileNumber}_bank_holder", user.savedBank.holderName)
         editor.putString("u_${user.mobileNumber}_bank_name", user.savedBank.bankName)
@@ -3418,8 +3631,8 @@ class GameRepository private constructor(private val context: Context) {
         editor.putString("u_${user.mobileNumber}_avatar_id", user.avatarId.ifBlank { "vip_queen" })
         editor.putString("u_${user.mobileNumber}_custom_avatar_b64", user.customAvatarBase64)
         editor.putString("u_${user.mobileNumber}_kyc_full_name", user.kycFullName)
-        editor.putString("u_${user.mobileNumber}_kyc_pan", user.kycPanNumber)
-        editor.putString("u_${user.mobileNumber}_kyc_aadhaar", user.kycAadhaarNumber)
+        editor.putString("u_${user.mobileNumber}_kyc_pan", SecurityCryptoHelper.encryptSensitive(user.kycPanNumber, user.mobileNumber))
+        editor.putString("u_${user.mobileNumber}_kyc_aadhaar", SecurityCryptoHelper.encryptSensitive(user.kycAadhaarNumber, user.mobileNumber))
         editor.putLong("u_${user.mobileNumber}_kyc_submitted_at", user.kycSubmittedAt)
         editor.putString("u_${user.mobileNumber}_kyc_remarks", user.kycRemarks)
 
@@ -3449,7 +3662,26 @@ class GameRepository private constructor(private val context: Context) {
             .firstOrNull { !isGenericPlaceholderUserName(it) }
             ?: storedName
         val name = sanitizeUserName(bestLocalName)
-        val pin = prefs.getString("u_${mobile}_pin", "1234") ?: "1234"
+        val storedPinHash = prefs.getString("u_${mobile}_pin_hash", null)
+        val storedPinEnc = prefs.getString("u_${mobile}_pin_enc", null)
+        val legacyPlainPin = prefs.getString("u_${mobile}_pin", null)
+        if (!legacyPlainPin.isNullOrBlank()) {
+            val migHash = if (storedPinHash != null && SecurityCryptoHelper.verifyPin(legacyPlainPin, storedPinHash)) {
+                storedPinHash
+            } else {
+                SecurityCryptoHelper.hashPin(legacyPlainPin)
+            }
+            prefs.edit()
+                .putString("u_${mobile}_pin_hash", migHash)
+                .putString("u_${mobile}_pin_enc", SecurityCryptoHelper.encryptSensitive(legacyPlainPin, mobile))
+                .remove("u_${mobile}_pin")
+                .apply()
+        }
+        val pin = when {
+            !storedPinEnc.isNullOrBlank() -> SecurityCryptoHelper.decryptSensitive(storedPinEnc, mobile).ifBlank { legacyPlainPin ?: "1234" }
+            !legacyPlainPin.isNullOrBlank() -> legacyPlainPin
+            else -> "1234"
+        }
         val dep = sanitizeMoney(prefs.getString("u_${mobile}_dep_str", null)?.toDoubleOrNull() ?: prefs.getFloat("u_${mobile}_dep", 0.0f).toDouble())
         val win = sanitizeMoney(prefs.getString("u_${mobile}_win_str", null)?.toDoubleOrNull() ?: prefs.getFloat("u_${mobile}_win", 0.0f).toDouble())
         val bon = sanitizeMoney(prefs.getString("u_${mobile}_bon_str", null)?.toDoubleOrNull() ?: prefs.getFloat("u_${mobile}_bon", 0.0f).toDouble())
@@ -3468,7 +3700,7 @@ class GameRepository private constructor(private val context: Context) {
         val refEarnings = sanitizeMoney(prefs.getString("u_${mobile}_ref_earnings_str", null)?.toDoubleOrNull() ?: prefs.getFloat("u_${mobile}_ref_earnings", 0.0f).toDouble())
         val refBy = prefs.getString("u_${mobile}_ref_by", "") ?: ""
         val regDate = prefs.getString("u_${mobile}_reg_date", "2026-10-24") ?: "2026-10-24"
-        val bankAcc = prefs.getString("u_${mobile}_bank_acc", "") ?: ""
+        val bankAcc = SecurityCryptoHelper.decryptSensitive(prefs.getString("u_${mobile}_bank_acc", "") ?: "", mobile)
         val bankIfsc = prefs.getString("u_${mobile}_bank_ifsc", "") ?: ""
         val bankHolder = prefs.getString("u_${mobile}_bank_holder", "") ?: ""
         val bankName = prefs.getString("u_${mobile}_bank_name", "") ?: ""
@@ -3483,8 +3715,8 @@ class GameRepository private constructor(private val context: Context) {
         val avatarId = prefs.getString("u_${mobile}_avatar_id", "vip_queen")?.ifBlank { "vip_queen" } ?: "vip_queen"
         val customAvatarBase64 = prefs.getString("u_${mobile}_custom_avatar_b64", "") ?: ""
         val kycFullName = prefs.getString("u_${mobile}_kyc_full_name", "") ?: ""
-        val kycPan = prefs.getString("u_${mobile}_kyc_pan", "") ?: ""
-        val kycAadhaar = prefs.getString("u_${mobile}_kyc_aadhaar", "") ?: ""
+        val kycPan = SecurityCryptoHelper.decryptSensitive(prefs.getString("u_${mobile}_kyc_pan", "") ?: "", mobile)
+        val kycAadhaar = SecurityCryptoHelper.decryptSensitive(prefs.getString("u_${mobile}_kyc_aadhaar", "") ?: "", mobile)
         val kycSubmittedAt = prefs.getLong("u_${mobile}_kyc_submitted_at", 0L)
         val kycRemarks = prefs.getString("u_${mobile}_kyc_remarks", "") ?: ""
 
@@ -3767,8 +3999,17 @@ class GameRepository private constructor(private val context: Context) {
             if (existing.isFrozen) {
                 return Result.failure(Exception("Account is suspended: ${existing.freezeReason}"))
             }
-            if (existing.securityPin.isNotBlank() && pinOrOtp.isNotBlank() &&
-                existing.securityPin != pinOrOtp && pinOrOtp != _adminConfig.value.masterPin) {
+            val cleanPinInput = pinOrOtp.trim()
+            if (cleanPinInput.isBlank()) {
+                return Result.failure(Exception("Password / PIN zaroori hai! Kripya apna password dalein."))
+            }
+            val storedHash = prefs.getString("u_${cleanMobile}_pin_hash", null)
+            val pinValid = if (!storedHash.isNullOrBlank()) {
+                SecurityCryptoHelper.verifyPin(cleanPinInput, storedHash)
+            } else {
+                SecurityCryptoHelper.verifyPin(cleanPinInput, existing.securityPin)
+            }
+            if (!pinValid) {
                 return Result.failure(Exception("Galat Password / PIN! Kripya sahi password dalein."))
             }
 
@@ -3939,7 +4180,14 @@ class GameRepository private constructor(private val context: Context) {
         newPassword: String
     ): Result<User> {
         val user = _currentUser.value ?: return Result.failure(Exception("Please login first"))
-        if (currentPasswordOrPin.trim() != user.securityPin) {
+        val cleanCurrent = currentPasswordOrPin.trim()
+        val storedHash = prefs.getString("u_${user.mobileNumber}_pin_hash", null)
+        val valid = if (!storedHash.isNullOrBlank()) {
+            SecurityCryptoHelper.verifyPin(cleanCurrent, storedHash)
+        } else {
+            SecurityCryptoHelper.verifyPin(cleanCurrent, user.securityPin)
+        }
+        if (!valid) {
             return Result.failure(Exception("Current Password/PIN galat hai!"))
         }
         return resetUserPassword(user.mobileNumber, newPassword)
@@ -4533,10 +4781,12 @@ class GameRepository private constructor(private val context: Context) {
         val safeLost = sanitizeMoney(user.totalLostAmount)
         val safeRefEarn = sanitizeMoney(user.referralEarnings)
 
+        val pinHashForCloud = prefs.getString("u_${user.mobileNumber}_pin_hash", null)
+            ?: SecurityCryptoHelper.hashPin(user.securityPin)
         val map = hashMapOf<String, Any>(
             "id" to user.id,
             "mobileNumber" to user.mobileNumber,
-            "securityPin" to user.securityPin,
+            "securityPinHash" to pinHashForCloud,
             "depositBalance" to safeDep,
             "winningsBalance" to safeWin,
             "bonusBalance" to safeBon,
@@ -6478,6 +6728,13 @@ class GameRepository private constructor(private val context: Context) {
             )
         )
         dispatchTransactionGmailAlert(txn, user, "REQUESTED")
+        pushInAppNotification(
+            title = "💰 Deposit Submitted (₹${amount.toInt()})",
+            message = "UTR $utrNumber verification in progress via $paymentMethod.",
+            category = InAppNotificationCategory.WALLET,
+            badgeText = "PENDING",
+            targetRoute = "WALLET_HISTORY"
+        )
         return true
     }
 
@@ -6786,6 +7043,13 @@ class GameRepository private constructor(private val context: Context) {
             )
         )
         dispatchTransactionGmailAlert(txn, updatedUser, "REQUESTED")
+        pushInAppNotification(
+            title = "🏦 Withdrawal Requested (₹${amount.toInt()})",
+            message = "Net payout ₹${String.format("%.2f", netPayout)} queued for instant transfer.",
+            category = InAppNotificationCategory.WALLET,
+            badgeText = "WITHDRAW",
+            targetRoute = "WALLET_HISTORY"
+        )
         return Result.success(true)
     }
 
@@ -6873,6 +7137,13 @@ class GameRepository private constructor(private val context: Context) {
         }
         logAudit("APPROVE_TXN", txn.userMobile, "Approved ₹${txn.amount} ${txn.type.name} ($finalAgentRemark)")
         dispatchTransactionGmailAlert(updatedTxn, affectedUser, "APPROVED")
+        pushInAppNotification(
+            title = if (txn.type == TransactionType.DEPOSIT) "🎉 Deposit Approved (+₹${txn.amount.toInt()})" else "✅ Withdrawal Approved (₹${txn.amount.toInt()})",
+            message = "Transaction ${txn.id} ($finalAgentRemark) completed successfully.",
+            category = InAppNotificationCategory.WALLET,
+            badgeText = "SUCCESS",
+            targetRoute = "WALLET_HISTORY"
+        )
     }
 
     fun rejectTransaction(txnId: String, reason: String = "Rejected by Admin") {
@@ -6939,6 +7210,13 @@ class GameRepository private constructor(private val context: Context) {
         }
         logAudit("REJECT_TXN", txn.userMobile, "Rejected ₹${txn.amount}: $reason")
         dispatchTransactionGmailAlert(updatedTxn, affectedUser, "REJECTED")
+        pushInAppNotification(
+            title = "⚠️ ${txn.type.title} Rejected",
+            message = "₹${txn.amount.toInt()} (${txn.id}): $finalReason",
+            category = InAppNotificationCategory.SECURITY,
+            badgeText = "ALERT",
+            targetRoute = "WALLET_HISTORY"
+        )
     }
 
     fun adjustUserWallet(
@@ -7008,8 +7286,14 @@ class GameRepository private constructor(private val context: Context) {
         val cfg = _adminConfig.value
         saveAdminConfigGameControlsLocal(cfg)
         val fs = firestore ?: return
+        val safeMasterHash = if (SecurityCryptoHelper.isHashedPin(cfg.masterPin)) {
+            cfg.masterPin
+        } else {
+            SecurityCryptoHelper.hashPin(cfg.masterPin)
+        }
         val map = hashMapOf(
-            "masterPin" to cfg.masterPin,
+            "masterPin" to safeMasterHash,
+            "masterPinHash" to safeMasterHash,
             "crashMode" to cfg.crashMode.name,
             "fixedNextCrashValue" to cfg.fixedNextCrashValue,
             "selectedAviatorProvider" to cfg.selectedAviatorProvider.id,
@@ -7049,6 +7333,8 @@ class GameRepository private constructor(private val context: Context) {
             "isMiniRouletteEnabled" to cfg.isMiniRouletteEnabled,
             "isFishPrawnCrabEnabled" to cfg.isFishPrawnCrabEnabled,
             "isPokerRouletteEnabled" to cfg.isPokerRouletteEnabled,
+            "isBlackjackEnabled" to cfg.isBlackjackEnabled,
+            "isTexasPokerEnabled" to cfg.isTexasPokerEnabled,
             "isRoyalRummyEnabled" to cfg.isRoyalRummyEnabled,
             "isPoolChampsEnabled" to cfg.isPoolChampsEnabled,
             "isSnakesNumbersEnabled" to cfg.isSnakesNumbersEnabled,
@@ -7208,6 +7494,10 @@ class GameRepository private constructor(private val context: Context) {
             "fishPrawnCrabOutcomeMode" to cfg.fishPrawnCrabOutcomeMode,
             "pokerRoulettePlayerWins" to cfg.pokerRoulettePlayerWins,
             "pokerRouletteOutcomeMode" to cfg.pokerRouletteOutcomeMode,
+            "blackjackPlayerWins" to cfg.blackjackPlayerWins,
+            "blackjackOutcomeMode" to cfg.blackjackOutcomeMode,
+            "texasPokerPlayerWins" to cfg.texasPokerPlayerWins,
+            "texasPokerOutcomeMode" to cfg.texasPokerOutcomeMode,
             "royalRummyPlayerWins" to cfg.royalRummyPlayerWins,
             "royalRummyOutcomeMode" to cfg.royalRummyOutcomeMode,
             "poolChampsPlayerWins" to cfg.poolChampsPlayerWins,
@@ -7498,6 +7788,8 @@ class GameRepository private constructor(private val context: Context) {
             "miniRoulette" -> cfg.copy(isMiniRouletteEnabled = enabled)
             "fishPrawnCrab" -> cfg.copy(isFishPrawnCrabEnabled = enabled)
             "pokerRoulette" -> cfg.copy(isPokerRouletteEnabled = enabled)
+            "blackjack" -> cfg.copy(isBlackjackEnabled = enabled)
+            "texasPoker" -> cfg.copy(isTexasPokerEnabled = enabled)
             "royalRummy" -> cfg.copy(isRoyalRummyEnabled = enabled)
             "poolChamps" -> cfg.copy(isPoolChampsEnabled = enabled)
             "snakesNumbers" -> cfg.copy(isSnakesNumbersEnabled = enabled)
@@ -7567,6 +7859,8 @@ class GameRepository private constructor(private val context: Context) {
             "miniRoulette" -> "isMiniRouletteEnabled"
             "fishPrawnCrab" -> "isFishPrawnCrabEnabled"
             "pokerRoulette" -> "isPokerRouletteEnabled"
+            "blackjack" -> "isBlackjackEnabled"
+            "texasPoker" -> "isTexasPokerEnabled"
             "royalRummy" -> "isRoyalRummyEnabled"
             "poolChamps" -> "isPoolChampsEnabled"
             "snakesNumbers" -> "isSnakesNumbersEnabled"
@@ -8404,6 +8698,24 @@ class GameRepository private constructor(private val context: Context) {
         logAudit("POKER_ROULETTE_CTRL", "Admin", "Mode: $mode")
     }
 
+    fun setBlackjackControl(mode: String) {
+        _adminConfig.value = _adminConfig.value.copy(
+            blackjackOutcomeMode = mode,
+            blackjackPlayerWins = (mode == "PLAYER_WIN")
+        )
+        syncAdminConfigToCloud()
+        logAudit("BLACKJACK_CTRL", "Admin", "Mode: $mode")
+    }
+
+    fun setTexasPokerControl(mode: String) {
+        _adminConfig.value = _adminConfig.value.copy(
+            texasPokerOutcomeMode = mode,
+            texasPokerPlayerWins = (mode == "PLAYER_WIN")
+        )
+        syncAdminConfigToCloud()
+        logAudit("TEXAS_POKER_CTRL", "Admin", "Mode: $mode")
+    }
+
     fun setRoyalRummyControl(mode: String) {
         _adminConfig.value = _adminConfig.value.copy(
             royalRummyOutcomeMode = mode,
@@ -8728,6 +9040,8 @@ class GameRepository private constructor(private val context: Context) {
             miniRouletteOutcomeMode = mode, miniRoulettePlayerWins = wins,
             fishPrawnCrabOutcomeMode = mode, fishPrawnCrabPlayerWins = wins,
             pokerRouletteOutcomeMode = mode, pokerRoulettePlayerWins = wins,
+            blackjackOutcomeMode = mode, blackjackPlayerWins = wins,
+            texasPokerOutcomeMode = mode, texasPokerPlayerWins = wins,
             royalRummyOutcomeMode = mode, royalRummyPlayerWins = wins,
             poolChampsOutcomeMode = mode, poolChampsPlayerWins = wins,
             snakesNumbersOutcomeMode = mode, snakesNumbersPlayerWins = wins,
@@ -8933,6 +9247,8 @@ class GameRepository private constructor(private val context: Context) {
             miniRouletteOutcomeMode = mode, miniRoulettePlayerWins = wins,
             fishPrawnCrabOutcomeMode = mode, fishPrawnCrabPlayerWins = wins,
             pokerRouletteOutcomeMode = mode, pokerRoulettePlayerWins = wins,
+            blackjackOutcomeMode = mode, blackjackPlayerWins = wins,
+            texasPokerOutcomeMode = mode, texasPokerPlayerWins = wins,
             royalRummyOutcomeMode = mode, royalRummyPlayerWins = wins,
             poolChampsOutcomeMode = mode, poolChampsPlayerWins = wins,
             snakesNumbersOutcomeMode = mode, snakesNumbersPlayerWins = wins,
@@ -9519,8 +9835,8 @@ class GameRepository private constructor(private val context: Context) {
         onResult: (Boolean, String) -> Unit = { _, _ -> }
     ) {
         val cleanUrl = proxyUrl.trim().trimEnd('/')
-        if (cleanUrl.isNotBlank() && !cleanUrl.startsWith("http://") && !cleanUrl.startsWith("https://")) {
-            onResult(false, "Backend URL https:// ya http:// se shuru hona chahiye")
+        if (cleanUrl.isNotBlank() && !SecurityCryptoHelper.isSafeHttpsUrl(cleanUrl)) {
+            onResult(false, "Security Error: Sirf valid public https:// URL allowed hai (http, localhost ya private IP blocked hain)")
             return
         }
         prefs.edit().putString("otp_backend_proxy_url", cleanUrl).apply()
@@ -9591,6 +9907,10 @@ class GameRepository private constructor(private val context: Context) {
 
         if (cleanAdmin.isNotBlank() && !GmailAlertSender.isValidEmail(cleanAdmin)) {
             onResult(false, "Admin Gmail ID sahi format me dalein (e.g. name@gmail.com)")
+            return
+        }
+        if (cleanWebhook.isNotBlank() && !SecurityCryptoHelper.isSafeHttpsUrl(cleanWebhook)) {
+            onResult(false, "Security Error: Webhook ke liye sirf valid public https:// URL allowed hai")
             return
         }
 
@@ -10372,18 +10692,64 @@ class GameRepository private constructor(private val context: Context) {
             )
         )
         logAudit("BROADCAST_UPDATE", "Notice", "$title: $message")
+        if (isEnabled && message.isNotBlank()) {
+            pushInAppNotification(
+                title = "📢 ${title.ifBlank { "Official Notice" }}",
+                message = message,
+                category = InAppNotificationCategory.SECURITY,
+                badgeText = "ADMIN"
+            )
+        }
     }
 
     fun verifyAdminPin(enteredPin: String): Boolean {
-        return enteredPin == _adminConfig.value.masterPin
+        val now = System.currentTimeMillis()
+        if (now < adminLockoutUntilMs) {
+            return false
+        }
+        val clean = enteredPin.trim()
+        val storedHash = prefs.getString("master_pin_hash", null)
+        val matched = when {
+            SecurityCryptoHelper.isHashedPin(storedHash) -> SecurityCryptoHelper.verifyPin(clean, storedHash)
+            else -> SecurityCryptoHelper.verifyPin(clean, _adminConfig.value.masterPin)
+        }
+        if (matched) {
+            adminFailedAttempts = 0
+            adminLockoutUntilMs = 0L
+            prefs.edit()
+                .putInt("admin_pin_failed_attempts", 0)
+                .putLong("admin_pin_lockout_until", 0L)
+                .apply()
+            return true
+        } else {
+            adminFailedAttempts += 1
+            if (adminFailedAttempts >= maxAdminPinAttempts) {
+                adminLockoutUntilMs = now + adminLockoutDurationMs
+                logAudit("ADMIN_PIN_LOCKOUT", "Security", "Admin PIN locked for 60s after $adminFailedAttempts failed attempts")
+            }
+            prefs.edit()
+                .putInt("admin_pin_failed_attempts", adminFailedAttempts)
+                .putLong("admin_pin_lockout_until", adminLockoutUntilMs)
+                .apply()
+            return false
+        }
     }
 
     fun resetAdminPin(newPin: String): Boolean {
-        if (newPin.length == 4 && newPin.all { it.isDigit() }) {
-            prefs.edit().putString("master_pin", newPin).apply()
-            _adminConfig.value = _adminConfig.value.copy(masterPin = newPin)
+        val clean = newPin.trim()
+        if (clean.length == 4 && clean.all { it.isDigit() }) {
+            val hashed = SecurityCryptoHelper.hashPin(clean)
+            adminFailedAttempts = 0
+            adminLockoutUntilMs = 0L
+            prefs.edit()
+                .putString("master_pin_hash", hashed)
+                .remove("master_pin")
+                .putInt("admin_pin_failed_attempts", 0)
+                .putLong("admin_pin_lockout_until", 0L)
+                .apply()
+            _adminConfig.value = _adminConfig.value.copy(masterPin = hashed)
             syncAdminConfigToCloud()
-            logAudit("ADMIN_PIN_CHANGE", "Security", "Admin PIN updated & synced to cloud")
+            logAudit("ADMIN_PIN_CHANGE", "Security", "Admin PIN securely hashed, updated & synced to cloud")
             return true
         }
         return false
@@ -10700,6 +11066,8 @@ class GameRepository private constructor(private val context: Context) {
             reason.contains("Hot Cricket", ignoreCase = true) -> "🏏 Hot Cricket Crash"
             reason.contains("TrainX", ignoreCase = true) -> "🚂 TrainX Crash"
             reason.contains("Tornado Roulette", ignoreCase = true) -> "🌪️ Tornado Roulette"
+            reason.contains("Blackjack", ignoreCase = true) -> "🃏 Blackjack 21 Royal"
+            reason.contains("Texas Hold", ignoreCase = true) || reason.contains("Texas Poker", ignoreCase = true) -> "♠️ Texas Hold'em Poker"
             reason.contains("Mini Roulette", ignoreCase = true) -> "🎡 Mini Roulette"
             reason.contains("Poker Roulette", ignoreCase = true) -> "♠️ Poker Roulette"
             reason.contains("Triple Chance", ignoreCase = true) -> "🎯 Triple Chance"
@@ -11561,6 +11929,13 @@ class GameRepository private constructor(private val context: Context) {
                 remarks = promo.description
             )
         )
+        pushInAppNotification(
+            title = "🎁 Gift Code Redeemed (+₹${bonusAmt.toInt()})",
+            message = "Code $code credited to Bonus Wallet (${promo.description}).",
+            category = InAppNotificationCategory.PROMO,
+            badgeText = "BONUS",
+            targetRoute = "WALLET_HISTORY"
+        )
         return Result.success(bonusAmt)
     }
 
@@ -11744,6 +12119,13 @@ class GameRepository private constructor(private val context: Context) {
                 paymentMethod = "Daily Check-In Day $dayNumber/7 📅",
                 remarks = "7-Day Streak Check-In Reward (Day $dayNumber)"
             )
+        )
+        pushInAppNotification(
+            title = "📅 Day $dayNumber Check-In Reward (+₹${reward.toInt()})",
+            message = "7-Day Streak Check-In Bonus credited to Bonus Wallet!",
+            category = InAppNotificationCategory.PROMO,
+            badgeText = "STREAK",
+            targetRoute = "VIP_LEVEL"
         )
         return Result.success(dayNumber to reward)
     }
@@ -13230,7 +13612,7 @@ class GameRepository private constructor(private val context: Context) {
 
         fun extractReferralCode(rawInput: String?): String {
             val trimmed = rawInput.orEmpty().trim()
-            if (trimmed.isBlank()) return ""
+            if (trimmed.isBlank() || SecurityCryptoHelper.containsUnsafePayload(trimmed)) return ""
 
             // 1. Check URL query parameter inside whole string or pasted invite message
             val queryRegex = Regex(
@@ -13238,7 +13620,7 @@ class GameRepository private constructor(private val context: Context) {
                 option = RegexOption.IGNORE_CASE
             )
             queryRegex.find(trimmed)?.groupValues?.getOrNull(1)?.let { found ->
-                val clean = found.trim()
+                val clean = SecurityCryptoHelper.sanitizeReferralToken(found)
                 if (clean.isNotBlank()) return clean
             }
 
@@ -13248,15 +13630,16 @@ class GameRepository private constructor(private val context: Context) {
                     val uri = android.net.Uri.parse(trimmed)
                     val keys = listOf("ref", "invitationCode", "referCode", "refer", "invite", "code")
                     for (k in keys) {
-                        val v = uri.getQueryParameter(k)?.trim()
-                        if (!v.isNullOrBlank()) return v
+                        val v = SecurityCryptoHelper.sanitizeReferralToken(uri.getQueryParameter(k))
+                        if (v.isNotBlank()) return v
                     }
                     val lastSeg = uri.lastPathSegment?.trim().orEmpty()
                     if (lastSeg.matches(Regex("""(?:SG|51C|CLUB|ANG)[A-Za-z0-9]{3,12}""", RegexOption.IGNORE_CASE))) {
-                        return lastSeg
+                        return SecurityCryptoHelper.sanitizeReferralToken(lastSeg)
                     }
                 } catch (_: Exception) {
                 }
+                return ""
             }
 
             // 3. Check if user pasted a multi-line WhatsApp share message containing "Refer Code: *SG12345*"
@@ -13266,21 +13649,24 @@ class GameRepository private constructor(private val context: Context) {
                     option = RegexOption.IGNORE_CASE
                 )
                 msgCodeRegex.find(trimmed)?.groupValues?.getOrNull(1)?.let { found ->
-                    if (found.isNotBlank()) return found.trim()
+                    val clean = SecurityCryptoHelper.sanitizeReferralToken(found)
+                    if (clean.isNotBlank()) return clean
                 }
                 val knownPrefixRegex = Regex("""\b(?:SG|51C|CLUB|ANG)\d{4,8}\b""", RegexOption.IGNORE_CASE)
                 knownPrefixRegex.find(trimmed)?.value?.let { found ->
-                    return found.trim()
+                    return SecurityCryptoHelper.sanitizeReferralToken(found)
                 }
+                return ""
             }
 
-            return trimmed
+            return SecurityCryptoHelper.sanitizeReferralToken(trimmed)
         }
 
         fun extractReferralFromIntent(intent: android.content.Intent?): String? {
             if (intent == null) return null
             val dataStr = intent.dataString
             if (!dataStr.isNullOrBlank()) {
+                if (SecurityCryptoHelper.containsUnsafePayload(dataStr)) return null
                 val fromUri = extractReferralCode(dataStr)
                 if (fromUri.isNotBlank() && !fromUri.contains("://")) return fromUri
             }
@@ -13288,6 +13674,7 @@ class GameRepository private constructor(private val context: Context) {
                 ?: intent.getStringExtra("referralCode")
                 ?: intent.getStringExtra("invitationCode")
             if (!extraRef.isNullOrBlank()) {
+                if (SecurityCryptoHelper.containsUnsafePayload(extraRef)) return null
                 val cleaned = extractReferralCode(extraRef)
                 if (cleaned.isNotBlank()) return cleaned
             }

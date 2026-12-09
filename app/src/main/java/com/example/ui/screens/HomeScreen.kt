@@ -95,6 +95,7 @@ fun HomeScreen(
     adminConfig: AdminConfig,
     onNavigate: (AppScreen) -> Unit,
     onOpenSupport: () -> Unit = {},
+    onOpenSupportFaq: () -> Unit = onOpenSupport,
     onOpenFirstDepositPopup: () -> Unit = {},
     repository: GameRepository? = null,
     modifier: Modifier = Modifier
@@ -132,6 +133,8 @@ fun HomeScreen(
             FeaturedGameItem(AppScreen.COLOR_PARITY, "CASINO", "Color Prediction (Parity)", "Red • Green • Violet • 30-Second Fast Rounds", "2X / 9X", NeonGreen, Icons.Default.ColorLens, listOf(Color(0xFF004D40), Color(0xFF00796B)), "game_color_card", GameLogoType.COLOR_PARITY, "620 Players Live", adminConfig.isColorParityEnabled),
             FeaturedGameItem(AppScreen.SPIN, "CASINO", "51CLUB Lucky Spin", "Mega Multiplier Wheel • Up to 10x Instant Jackpot", "10X WIN", GoldPrimary, Icons.Default.Casino, listOf(Color(0xFF3E2723), Color(0xFF5D4037)), "game_spin_card", GameLogoType.GANESH_SPIN, "340 Players Live", adminConfig.isSpinEnabled),
             FeaturedGameItem(AppScreen.TEEN_PATTI, "CASINO", "Teen Patti Royal", "Classic 3-Card Indian Poker • Chaal & Blind", "HOT 🔥", NeonRed, Icons.Default.Style, listOf(Color(0xFF311B92), Color(0xFF512DA8)), "game_teen_patti_card", GameLogoType.TEEN_PATTI, "890 Players Live", adminConfig.isTeenPattiEnabled),
+            FeaturedGameItem(AppScreen.BLACKJACK_21, "CASINO", "Blackjack 21 Royal", "Single & 3-Seat Multiplayer • Hit, Stand & Double 3:2", "21 ROYAL 🃏", EmeraldAccent, Icons.Default.Style, listOf(Color(0xFF064E2B), Color(0xFF00897B)), "game_blackjack_card", GameLogoType.BLACKJACK_21, "1,260 Players Live", adminConfig.isBlackjackEnabled),
+            FeaturedGameItem(AppScreen.TEXAS_HOLDEM_POKER, "CASINO", "Texas Hold'em Poker", "Cash Tables & VIP Sit & Go Tournaments • 7-Card Showdown", "VIP POKER ♠️", GoldPrimary, Icons.Default.Casino, listOf(Color(0xFF1A237E), Color(0xFF4A148C)), "game_texas_poker_card", GameLogoType.TEXAS_HOLDEM_POKER, "1,540 Players Live", adminConfig.isTexasPokerEnabled),
             FeaturedGameItem(AppScreen.DRAGON_TIGER, "CASINO", "Dragon vs Tiger", "Fast 15-Sec Live Casino Table • 1:1 Payout", "FAST ⚡", GoldPrimary, Icons.Default.Bolt, listOf(Color(0xFF880E4F), Color(0xFFAD1457)), "game_dragon_tiger_card", GameLogoType.DRAGON_TIGER, "710 Players Live", adminConfig.isDragonTigerEnabled),
             FeaturedGameItem(AppScreen.CAR_RACING, "SKILL", "Speed Car Racing", "Supercar Speed Track • Ferrari 40x Jackpot", "40X MAX", NeonGreen, Icons.Default.DirectionsCar, listOf(Color(0xFFBF360C), Color(0xFFE64A19)), "game_car_racing_card", GameLogoType.CAR_RACING, "430 Players Live", adminConfig.isCarRacingEnabled),
             FeaturedGameItem(AppScreen.CRICKET_BETTING, "CRASH", "Live Cricket Match Betting", "IND vs PAK Asia Cup • Ball-by-Ball Live Odds", "LIVE 🔴", RoyalBlue, Icons.Default.SportsCricket, listOf(Color(0xFF004D40), Color(0xFF00897B)), "game_cricket_card", GameLogoType.CRICKET_BETTING, "560 Players Live", adminConfig.isCricketBettingEnabled),
@@ -845,9 +848,11 @@ fun HomeScreen(
                 }
                 Spacer(modifier = Modifier.height(10.dp))
 
-                val liveGamesList = remember(adminConfig) {
-                    listOf(
-                        LiveGameHeroData("Spribe Aviator", "स्प्राइब एविएटर", "HOT 🔥", NeonRed, "1.4k Live", AppScreen.AVIATOR, GameLogoType.SPRIBE_AVIATOR, adminConfig.isAviatorEnabled, AviatorProvider.SPRIBE),
+                    val liveGamesList = remember(adminConfig) {
+                        listOf(
+                            LiveGameHeroData("Blackjack 21 Royal", "ब्लैकजैक 21", "3:2 ROYAL 🃏", EmeraldAccent, "1.3k Live", AppScreen.BLACKJACK_21, GameLogoType.BLACKJACK_21, adminConfig.isBlackjackEnabled),
+                            LiveGameHeroData("Texas Hold'em Poker", "टेक्सास पोकर", "VIP ♠️", GoldPrimary, "1.5k Live", AppScreen.TEXAS_HOLDEM_POKER, GameLogoType.TEXAS_HOLDEM_POKER, adminConfig.isTexasPokerEnabled),
+                            LiveGameHeroData("Spribe Aviator", "स्प्राइब एविएटर", "HOT 🔥", NeonRed, "1.4k Live", AppScreen.AVIATOR, GameLogoType.SPRIBE_AVIATOR, adminConfig.isAviatorEnabled, AviatorProvider.SPRIBE),
                         LiveGameHeroData("Turbo JetX", "टर्बो जेटएक्स", "JETX ⚡", Color(0xFFFFB300), "1.1k Live", AppScreen.AVIATOR_JETX, GameLogoType.TURBO_JETX, adminConfig.isAviatorEnabled, AviatorProvider.TURBO_JETX),
                         LiveGameHeroData("Pragmatic Spaceman", "स्पेसमैन", "SPACE 🚀", Color(0xFF7C4DFF), "960 Live", AppScreen.AVIATOR_SPACEMAN, GameLogoType.PRAGMATIC_SPACEMAN, adminConfig.isAviatorEnabled, AviatorProvider.PRAGMATIC_SPACEMAN),
                         LiveGameHeroData("Balloon X Crash", "बैलून एक्स", "FLY 🎈", Color(0xFF00B0FF), "840 Live", AppScreen.AVIATOR_BALLOON_X, GameLogoType.SMARTSOFT_BALLOON, adminConfig.isAviatorEnabled, AviatorProvider.SMARTSOFT_BALLOON),
@@ -1171,6 +1176,14 @@ fun HomeScreen(
                     )
                 }
             }
+
+            // 1. Casino Games Features (All 6 Showcase Cards)
+            item(key = "casino_games_features_6_grid", contentType = "casino_features_grid") {
+                CasinoGamesFeatures6CardGrid(
+                    adminConfig = adminConfig,
+                    onNavigate = onNavigate
+                )
+            }
         }
 
         if (filteredGames.isEmpty()) {
@@ -1454,6 +1467,7 @@ fun HomeScreen(
                         onNavigateToDeposit = { onNavigate(AppScreen.WALLET_DEPOSIT) },
                         onNavigateToWithdraw = { onNavigate(AppScreen.WALLET_WITHDRAW) },
                         onNavigateToPassbook = { onNavigate(AppScreen.WALLET_HISTORY) },
+                        onOpenFullSupport = onOpenSupportFaq,
                         testTagPrefix = "home_support_faq"
                     )
 
@@ -1587,6 +1601,138 @@ fun HomeScreen(
             repository = repository,
             onDismiss = { showProvablyFairDialog = false }
         )
+    }
+}
+
+@Composable
+private fun CasinoGamesFeatures6CardGrid(
+    adminConfig: AdminConfig,
+    onNavigate: (AppScreen) -> Unit
+) {
+    data class CasinoFeatureTile(
+        val title: String,
+        val subtitle: String,
+        val badge: String,
+        val screen: AppScreen,
+        val logoType: GameLogoType,
+        val enabled: Boolean,
+        val tag: String
+    )
+    val tiles = listOf(
+        CasinoFeatureTile("Slot Games", "Slot Themes • Jackpots • Free Practice", "SLOTS", AppScreen.FRUITS_SLOT, GameLogoType.FRUITS_SLOT, adminConfig.isFruitsEnabled, "casino_feature_slots"),
+        CasinoFeatureTile("Roulette", "Practice Mode • 500x Lightning Wheel", "500X", AppScreen.TORNADO_ROULETTE, GameLogoType.TORNADO_ROULETTE, adminConfig.isTornadoRouletteEnabled, "casino_feature_roulette"),
+        CasinoFeatureTile("Blackjack", "Single & 3-Seat • 3:2 Payout", "21 ROYAL", AppScreen.BLACKJACK_21, GameLogoType.BLACKJACK_21, adminConfig.isBlackjackEnabled, "casino_feature_blackjack"),
+        CasinoFeatureTile("Poker", "Texas Hold'em • VIP Tournaments", "HOLD'EM", AppScreen.TEXAS_HOLDEM_POKER, GameLogoType.TEXAS_HOLDEM_POKER, adminConfig.isTexasPokerEnabled, "casino_feature_poker"),
+        CasinoFeatureTile("Bingo", "Daily Bingo • Multiplayer Halls", "8X CALLER", AppScreen.BINGO_SKILL, GameLogoType.BINGO_SKILL, adminConfig.isBingoSkillEnabled, "casino_feature_bingo"),
+        CasinoFeatureTile("Teen Patti", "Live Table • Private #TP Rooms", "3-CARD", AppScreen.TEEN_PATTI, GameLogoType.TEEN_PATTI, adminConfig.isTeenPattiEnabled, "casino_feature_teen_patti")
+    )
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = DarkSurface),
+        shape = RoundedCornerShape(18.dp),
+        border = BorderStroke(1.2.dp, LuxuryBrushes.goldBezelHorizontal),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("casino_games_features_section")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(LuxuryBrushes.obsidianSpotlightGradient)
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "1. Casino Games Features",
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontFamily = PlayfairDisplayFontFamily,
+                        fontWeight = FontWeight.Black,
+                        color = GoldCream,
+                        fontSize = 15.sp
+                    )
+                )
+                Surface(
+                    color = GoldPrimary.copy(alpha = 0.16f),
+                    shape = RoundedCornerShape(99.dp),
+                    border = BorderStroke(0.8.dp, GoldPrimary.copy(alpha = 0.6f))
+                ) {
+                    Text(
+                        text = "6 GAMES LIVE",
+                        color = GoldPrimary,
+                        fontWeight = FontWeight.Black,
+                        fontSize = 9.5.sp,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+            }
+
+            for (rowIndex in 0..2) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    for (colIndex in 0..1) {
+                        val tile = tiles[rowIndex * 2 + colIndex]
+                        Surface(
+                            color = if (tile.enabled) DarkCardSurface else DarkSurfaceVariant.copy(alpha = 0.5f),
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, if (tile.enabled) GoldPrimary.copy(alpha = 0.45f) else DarkBorder),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 102.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable(enabled = tile.enabled) { onNavigate(tile.screen) }
+                                .testTag(tile.tag)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    GameLogoBadge(type = tile.logoType, size = 38.dp)
+                                    Surface(
+                                        color = if (tile.enabled) EmeraldAccent.copy(alpha = 0.18f) else NeonRed.copy(alpha = 0.18f),
+                                        shape = RoundedCornerShape(6.dp)
+                                    ) {
+                                        Text(
+                                            text = if (tile.enabled) tile.badge else "OFF",
+                                            color = if (tile.enabled) NeonGreen else NeonRed,
+                                            fontWeight = FontWeight.Black,
+                                            fontSize = 8.5.sp,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = tile.title,
+                                    color = GoldCream,
+                                    fontWeight = FontWeight.Black,
+                                    fontSize = 13.sp,
+                                    maxLines = 1
+                                )
+                                Text(
+                                    text = tile.subtitle,
+                                    color = TextSecondary,
+                                    fontSize = 9.5.sp,
+                                    lineHeight = 12.sp,
+                                    maxLines = 2
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

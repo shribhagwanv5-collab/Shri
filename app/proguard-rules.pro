@@ -57,3 +57,12 @@
 -keep class com.google.android.libraries.identity.googleid.** { *; }
 -keep class androidx.biometric.** { *; }
 
+# Harden release builds: repackage classes and strip debug/verbose logs
+-repackageclasses 'o'
+-allowaccessmodification
+-assumenosideeffects class android.util.Log {
+    public static int v(...);
+    public static int d(...);
+    public static int i(...);
+    public static boolean isLoggable(...);
+}

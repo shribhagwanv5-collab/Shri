@@ -31,6 +31,8 @@ import com.example.data.GameRepository
 import com.example.ui.components.CustomerServiceBotDialog
 import com.example.ui.components.DepositApprovedCongratulationsDialog
 import com.example.ui.components.FirstDepositBonusPopup
+import com.example.ui.components.InAppNotificationBanner
+import com.example.ui.components.InAppNotificationCenterDialog
 import com.example.ui.components.InGameBetHistorySection
 import com.example.ui.components.LocalOpenAllGameHistory
 import com.example.ui.components.TopHeaderBar
@@ -91,6 +93,8 @@ fun MainAppRoot(repository: GameRepository) {
 
     var currentScreen by remember { mutableStateOf(AppScreen.HOME) }
     var showSupportDialog by remember { mutableStateOf(false) }
+    var supportInitialTab by remember { mutableIntStateOf(0) }
+    var showNotificationsDialog by remember { mutableStateOf(false) }
     var showFirstDepositPopup by remember { mutableStateOf(false) }
     var hasAutoShownPopupThisSession by remember { mutableStateOf(false) }
     var prefillDepositAmount by remember { mutableStateOf<Double?>(null) }
@@ -98,6 +102,16 @@ fun MainAppRoot(repository: GameRepository) {
 
     val pendingDeepLinkReferral by repository.pendingDeepLinkReferralCode.collectAsState()
     val approvedDepositPopup by repository.approvedDepositPopup.collectAsState()
+    val inAppNotifications by repository.inAppNotifications.collectAsState()
+    val activeInAppBanner by repository.activeInAppBanner.collectAsState()
+    val unreadNotificationCount = remember(inAppNotifications) { inAppNotifications.count { !it.isRead } }
+
+    LaunchedEffect(activeInAppBanner?.id) {
+        if (activeInAppBanner != null) {
+            kotlinx.coroutines.delay(4500L)
+            repository.dismissActiveInAppBanner()
+        }
+    }
 
     LaunchedEffect(currentUser?.mobileNumber, pendingDeepLinkReferral) {
         val activeUser = currentUser
@@ -148,7 +162,12 @@ fun MainAppRoot(repository: GameRepository) {
                     onNavigateToWithdraw = { currentScreen = AppScreen.WALLET_WITHDRAW },
                     onNavigateToProfile = { currentScreen = AppScreen.USER_STATS },
                     onNavigateToHome = { currentScreen = AppScreen.HOME },
-                    onOpenSupport = { showSupportDialog = true },
+                    onOpenSupport = {
+                        supportInitialTab = 0
+                        showSupportDialog = true
+                    },
+                    unreadNotificationCount = unreadNotificationCount,
+                    onOpenNotifications = { showNotificationsDialog = true },
                     onRefreshBalance = {
                         val res = repository.refreshUserBalance()
                         res.onSuccess { u ->
@@ -173,7 +192,10 @@ fun MainAppRoot(repository: GameRepository) {
         floatingActionButton = {
             if (currentUser != null && currentScreen == AppScreen.HOME) {
                 ExtendedFloatingActionButton(
-                    onClick = { showSupportDialog = true },
+                    onClick = {
+                        supportInitialTab = 0
+                        showSupportDialog = true
+                    },
                     containerColor = GoldPrimary,
                     contentColor = DarkBackground,
                     shape = RoundedCornerShape(24.dp),
@@ -277,7 +299,14 @@ fun MainAppRoot(repository: GameRepository) {
                                 if (it == AppScreen.WALLET_DEPOSIT) prefillDepositAmount = null
                                 currentScreen = it
                             },
-                            onOpenSupport = { showSupportDialog = true },
+                            onOpenSupport = {
+                                supportInitialTab = 0
+                                showSupportDialog = true
+                            },
+                            onOpenSupportFaq = {
+                                supportInitialTab = 1
+                                showSupportDialog = true
+                            },
                             onOpenFirstDepositPopup = { showFirstDepositPopup = true }
                         )
                     }
@@ -363,6 +392,8 @@ fun MainAppRoot(repository: GameRepository) {
                     AppScreen.WINFIX_LUCKY7 -> !adminConfig.isWinfixLucky7Enabled
                     AppScreen.WINFIX_WORLI_MATKA -> !adminConfig.isWinfixWorliMatkaEnabled
                     AppScreen.WINFIX_BACCARAT -> !adminConfig.isWinfixBaccaratEnabled
+                    AppScreen.BLACKJACK_21 -> !adminConfig.isBlackjackEnabled
+                    AppScreen.TEXAS_HOLDEM_POKER -> !adminConfig.isTexasPokerEnabled
                     else -> false
                 }
 
@@ -967,6 +998,20 @@ fun MainAppRoot(repository: GameRepository) {
                             onNavigateToWallet = { currentScreen = AppScreen.WALLET_DEPOSIT }
                         )
                     }
+                    AppScreen.BLACKJACK_21 -> {
+                        BlackjackScreen(
+                            repository = repository,
+                            onBack = { currentScreen = AppScreen.HOME },
+                            onNavigateToWallet = { currentScreen = AppScreen.WALLET_DEPOSIT }
+                        )
+                    }
+                    AppScreen.TEXAS_HOLDEM_POKER -> {
+                        TexasHoldemPokerScreen(
+                            repository = repository,
+                            onBack = { currentScreen = AppScreen.HOME },
+                            onNavigateToWallet = { currentScreen = AppScreen.WALLET_DEPOSIT }
+                        )
+                    }
                     else -> {
                         currentScreen = AppScreen.HOME
                     }
@@ -1006,6 +1051,20 @@ fun MainAppRoot(repository: GameRepository) {
                     }
                 }
             }
+
+            // Floating In-App Notification Banner inside Scaffold content BoxScope
+            if (currentUser != null) {
+                InAppNotificationBanner(
+                    banner = activeInAppBanner,
+                    onClick = { item ->
+                        repository.markNotificationRead(item.id)
+                        repository.dismissActiveInAppBanner()
+                        showNotificationsDialog = true
+                    },
+                    onDismiss = { repository.dismissActiveInAppBanner() },
+                    modifier = Modifier.align(Alignment.TopCenter)
+                )
+            }
         }
 
         // Extra First Deposit Bonus Popup
@@ -1043,10 +1102,37 @@ fun MainAppRoot(repository: GameRepository) {
             )
         }
 
-        // 24x7 Customer Service Bot Dialog
+        // In-App Notification Center Modal
+        if (showNotificationsDialog && currentUser != null) {
+            InAppNotificationCenterDialog(
+                notifications = inAppNotifications,
+                onMarkRead = { repository.markNotificationRead(it) },
+                onMarkAllRead = { repository.markAllNotificationsRead() },
+                onClearAll = { repository.clearAllNotifications() },
+                onActionRoute = { route ->
+                    when (route) {
+                        "WALLET_DEPOSIT" -> currentScreen = AppScreen.WALLET_DEPOSIT
+                        "WALLET_WITHDRAW" -> currentScreen = AppScreen.WALLET_WITHDRAW
+                        "WALLET_HISTORY" -> currentScreen = AppScreen.WALLET_HISTORY
+                        "PROMOTION_AGENCY" -> currentScreen = AppScreen.PROMOTION_AGENCY
+                        "VIP_LEVEL" -> currentScreen = AppScreen.VIP_LEVEL
+                        else -> currentScreen = AppScreen.HOME
+                    }
+                },
+                onOpenSupport = {
+                    showNotificationsDialog = false
+                    supportInitialTab = 1
+                    showSupportDialog = true
+                },
+                onDismiss = { showNotificationsDialog = false }
+            )
+        }
+
+        // 24x7 Customer Service Bot Dialog (Live Chat + FAQ & Help Desk)
         if (showSupportDialog) {
             CustomerServiceBotDialog(
                 repository = repository,
+                initialTab = supportInitialTab,
                 onDismiss = { showSupportDialog = false }
             )
         }

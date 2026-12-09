@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -336,9 +337,14 @@ fun BingoSkillScreen(
     val adminConfig by repository.adminConfig.collectAsState()
     val walletBalance = currentUser?.wallet?.totalBalance ?: 0.0
 
+    BackHandler { onBack() }
+
     var selectedStake by remember { mutableStateOf(20.0) }
     var activeStake by remember { mutableStateOf(0.0) }
     var isPlaying by remember { mutableStateOf(false) }
+    var selectedRoom by remember { mutableStateOf("Daily Bingo") } // "Daily Bingo", "Multiplayer Hall", "Practice Room"
+    var practiceChips by remember { mutableStateOf(5000.0) }
+    var roundWasPractice by remember { mutableStateOf(false) }
     var cardNumbers by remember { mutableStateOf((1..25).toList()) }
     var calledBalls by remember { mutableStateOf<List<Int>>(emptyList()) }
     var daubedCells by remember { mutableStateOf<Set<Int>>(setOf(12)) } // center FREE
@@ -357,13 +363,23 @@ fun BingoSkillScreen(
 
     fun startBingo() {
         if (isPlaying) return
-        if (walletBalance < selectedStake) {
-            resultIsWin = false
-            resultMessage = "❌ Insufficient balance!"
-            onNavigateToWallet()
-            return
+        val isPractice = selectedRoom == "Practice Room"
+        if (isPractice) {
+            if (practiceChips < selectedStake) {
+                practiceChips = 5000.0
+            }
+            practiceChips -= selectedStake
+            roundWasPractice = true
+        } else {
+            if (walletBalance < selectedStake) {
+                resultIsWin = false
+                resultMessage = "❌ Insufficient balance!"
+                onNavigateToWallet()
+                return
+            }
+            if (!repository.deductBetAmount(selectedStake, "$selectedRoom Entry")) return
+            roundWasPractice = false
         }
-        if (!repository.deductBetAmount(selectedStake, "Bingo Skill Entry")) return
         activeStake = selectedStake
         val nums = (1..50).shuffled().take(25)
         cardNumbers = nums
@@ -378,13 +394,21 @@ fun BingoSkillScreen(
         isPlaying = false
         if (won && mult > 0.0) {
             val payout = String.format(Locale.US, "%.2f", activeStake * mult).toDouble()
-            repository.recordWin(payout, "Bingo Skill (${String.format(Locale.US, "%.1f", mult)}x)")
-            resultIsWin = true
-            resultMessage = "$msg — WON ₹${String.format(Locale.US, "%.2f", payout)}!"
+            if (roundWasPractice) {
+                practiceChips += payout
+                resultIsWin = true
+                resultMessage = "[PRACTICE] $msg — WON ${payout.toInt()} Pts!"
+            } else {
+                repository.recordWin(payout, "$selectedRoom (${String.format(Locale.US, "%.1f", mult)}x)")
+                resultIsWin = true
+                resultMessage = "$msg — WON ₹${String.format(Locale.US, "%.2f", payout)}!"
+            }
         } else {
-            repository.recordLoss(activeStake, "Bingo Skill No Line")
+            if (!roundWasPractice) {
+                repository.recordLoss(activeStake, "$selectedRoom No Line")
+            }
             resultIsWin = false
-            resultMessage = msg
+            resultMessage = if (roundWasPractice) "[PRACTICE] $msg" else msg
         }
     }
 
@@ -450,6 +474,50 @@ fun BingoSkillScreen(
                 .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            // Bingo Room Selector (Daily Bingo / Multiplayer Hall / Practice Room)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                listOf("Daily Bingo", "Multiplayer Hall", "Practice Room").forEach { room ->
+                    val selected = selectedRoom == room
+                    Surface(
+                        color = if (selected) Color(0xFFE040FB).copy(alpha = 0.25f) else DarkSurface,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, if (selected) Color(0xFFE040FB) else DarkBorder),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .clickable(enabled = !isPlaying) { selectedRoom = room }
+                            .testTag("bingo_room_${room.lowercase().replace(" ", "_")}")
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
+                            modifier = Modifier.padding(horizontal = 4.dp)
+                        ) {
+                            Text(
+                                text = room,
+                                color = if (selected) Color.White else TextSecondary,
+                                fontWeight = FontWeight.Black,
+                                fontSize = 10.sp,
+                                maxLines = 1
+                            )
+                            Text(
+                                text = when (room) {
+                                    "Daily Bingo" -> "Daily ₹10K Pool"
+                                    "Multiplayer Hall" -> "24 Live Players"
+                                    else -> "${practiceChips.toInt()} Free Pts"
+                                },
+                                color = if (selected) GoldPrimary else TextMuted,
+                                fontSize = 8.5.sp,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+
             // Caller Balls Row (29, 28, 38 style)
             Surface(color = DarkSurface, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(10.dp)) {

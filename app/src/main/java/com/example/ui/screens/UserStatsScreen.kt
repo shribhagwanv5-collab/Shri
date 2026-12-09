@@ -42,7 +42,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
 import com.example.ui.components.CUSTOM_AVATAR_ID
 import com.example.ui.components.DailyCheckInStreakDialog
-import com.example.ui.components.DynamicNotificationsDialog
+import com.example.ui.components.InAppNotificationCenterDialog
 import com.example.ui.components.ProfileAvatarCatalog
 import com.example.ui.components.ProfileAvatarImage
 import com.example.ui.components.RealSafeVaultDialog
@@ -50,7 +50,6 @@ import com.example.ui.components.RedeemPromoCodeDialog
 import com.example.ui.components.SupportFaqSection
 import com.example.ui.components.VaultDrawerAction
 import com.example.ui.components.VaultDrawerSheetContent
-import com.example.ui.components.buildLiveNotificationItems
 import com.example.model.CryptoCoin
 import com.example.model.CryptoDualCurrencyFormatter
 import com.example.model.CryptoHubSection
@@ -100,14 +99,8 @@ fun UserStatsScreen(
     val currentThemeStyle = DarkThemeStyle.fromKey(darkThemeKey)
 
     val safeBalance = user?.safeVaultBalance ?: 0.0
-    val liveNotifications = remember(user, adminConfig, transactions) {
-        val cfg = adminConfig
-        if (cfg != null) {
-            buildLiveNotificationItems(user, cfg, transactions, repository)
-        } else {
-            emptyList()
-        }
-    }
+    val inAppNotifications by (repository?.inAppNotifications?.collectAsState() ?: remember { mutableStateOf(emptyList()) })
+    val unreadNotificationsCount = remember(inAppNotifications) { inAppNotifications.count { !it.isRead } }
     val canClaimCheckIn = repository?.canClaimDailyCheckIn(user) ?: false
     val cryptoPositions by (repository?.cryptoPositions?.collectAsState() ?: remember { mutableStateOf(emptyList()) })
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
@@ -843,7 +836,7 @@ fun UserStatsScreen(
                         icon = Icons.Default.MailOutline,
                         iconTint = Color(0xFFEF5350),
                         title = strings.notification,
-                        badge = liveNotifications.size.coerceAtLeast(1).toString(),
+                        badge = if (unreadNotificationsCount > 0) "$unreadNotificationsCount NEW" else inAppNotifications.size.takeIf { it > 0 }?.toString() ?: "INBOX",
                         onClick = { showNotificationDialog = true },
                         modifier = Modifier.testTag("account_notification_row")
                     )
@@ -1540,6 +1533,7 @@ fun UserStatsScreen(
                         onNavigateToDeposit = { onNavigate(AppScreen.WALLET_DEPOSIT) },
                         onNavigateToWithdraw = { onNavigate(AppScreen.WALLET_WITHDRAW) },
                         onNavigateToPassbook = { onNavigate(AppScreen.WALLET_HISTORY) },
+                        onOpenFullSupport = onOpenSupport,
                         isMiningApp = isMiningOnly,
                         testTagPrefix = "account_support_faq"
                     )
@@ -1658,10 +1652,24 @@ fun UserStatsScreen(
         )
     }
 
-    // Live Notifications Dialog
+    // In-App Notification Center Dialog
     if (showNotificationDialog) {
-        DynamicNotificationsDialog(
-            items = liveNotifications,
+        InAppNotificationCenterDialog(
+            notifications = inAppNotifications,
+            onMarkRead = { repository?.markNotificationRead(it) },
+            onMarkAllRead = { repository?.markAllNotificationsRead() },
+            onClearAll = { repository?.clearAllNotifications() },
+            onActionRoute = { route ->
+                when (route) {
+                    "WALLET_DEPOSIT" -> onNavigate(AppScreen.WALLET_DEPOSIT)
+                    "WALLET_WITHDRAW" -> onNavigate(AppScreen.WALLET_WITHDRAW)
+                    "WALLET_HISTORY" -> onNavigate(AppScreen.WALLET_HISTORY)
+                    "PROMOTION_AGENCY" -> onNavigate(AppScreen.PROMOTION_AGENCY)
+                    "VIP_LEVEL" -> onNavigate(AppScreen.VIP_LEVEL)
+                    else -> onNavigate(AppScreen.HOME)
+                }
+            },
+            onOpenSupport = onOpenSupport,
             onDismiss = { showNotificationDialog = false }
         )
     }

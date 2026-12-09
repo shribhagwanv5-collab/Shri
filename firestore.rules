@@ -1,8 +1,109 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
+
+    function isNonNegMoney(val) {
+      return (val is int || val is float) && val >= 0 && val <= 10000000;
+    }
+
+    function isValidHttpsOrEmpty(val) {
+      return val is string && (val == '' || val.matches('^https://.*'));
+    }
+
+    // Default deny for any undeclared collections
     match /{document=**} {
-      allow read, write: if true;
+      allow read, write: if false;
+    }
+
+    match /users/{mobileId} {
+      allow read: if mobileId.matches('^[0-9]{10}$');
+      allow create, update: if mobileId.matches('^[0-9]{10}$') &&
+        (!('depositBalance' in request.resource.data) || isNonNegMoney(request.resource.data.depositBalance)) &&
+        (!('winningsBalance' in request.resource.data) || isNonNegMoney(request.resource.data.winningsBalance)) &&
+        (!('bonusBalance' in request.resource.data) || isNonNegMoney(request.resource.data.bonusBalance)) &&
+        (!('totalWonAmount' in request.resource.data) || isNonNegMoney(request.resource.data.totalWonAmount)) &&
+        (!('totalLostAmount' in request.resource.data) || isNonNegMoney(request.resource.data.totalLostAmount)) &&
+        (!('safeVaultBalance' in request.resource.data) || isNonNegMoney(request.resource.data.safeVaultBalance)) &&
+        (!('dailyDepositLimit' in request.resource.data) || isNonNegMoney(request.resource.data.dailyDepositLimit));
+      allow delete: if false;
+    }
+
+    match /transactions/{txnId} {
+      allow read: if txnId.size() >= 3 && txnId.size() <= 100;
+      allow create, update: if txnId.size() >= 3 && txnId.size() <= 100 &&
+        (!('amount' in request.resource.data) || (
+          (request.resource.data.amount is int || request.resource.data.amount is float) &&
+          request.resource.data.amount > 0 &&
+          request.resource.data.amount <= 10000000
+        )) &&
+        (!('status' in request.resource.data) || request.resource.data.status in ['PENDING', 'APPROVED', 'REJECTED']);
+      allow delete: if false;
+    }
+
+    match /system/{docId} {
+      allow read: if docId == 'adminConfig';
+      allow create, update: if docId == 'adminConfig' &&
+        (!('otpBackendProxyUrl' in request.resource.data) || isValidHttpsOrEmpty(request.resource.data.otpBackendProxyUrl)) &&
+        (!('gmailWebhookUrl' in request.resource.data) || isValidHttpsOrEmpty(request.resource.data.gmailWebhookUrl)) &&
+        (!('btcLiveStreamUrl' in request.resource.data) || isValidHttpsOrEmpty(request.resource.data.btcLiveStreamUrl));
+      allow delete: if false;
+    }
+
+    match /support_chats/{msgId} {
+      allow read: if msgId.size() >= 2 && msgId.size() <= 100;
+      allow create, update: if msgId.size() >= 2 && msgId.size() <= 100 &&
+        (!('text' in request.resource.data) || (request.resource.data.text is string && request.resource.data.text.size() <= 2000));
+      allow delete: if false;
+    }
+
+    match /games/{docId} {
+      allow read: if docId == 'aviator_state';
+      allow create, update: if docId == 'aviator_state';
+      allow delete: if false;
+    }
+
+    match /aviatorBets/{betId} {
+      allow read: if betId.size() >= 3 && betId.size() <= 100;
+      allow create, update: if betId.size() >= 3 && betId.size() <= 100 &&
+        (!('amount' in request.resource.data) || isNonNegMoney(request.resource.data.amount));
+      allow delete: if betId.size() >= 3 && betId.size() <= 100;
+    }
+
+    match /aviator_history/{roundId} {
+      allow read: if roundId.size() >= 2 && roundId.size() <= 100;
+      allow create, update: if roundId.size() >= 2 && roundId.size() <= 100;
+      allow delete: if false;
+    }
+
+    match /email_alerts/{alertId} {
+      allow read: if alertId.size() >= 3 && alertId.size() <= 100;
+      allow create, update: if alertId.size() >= 3 && alertId.size() <= 100;
+      allow delete: if false;
+    }
+
+    match /whatsapp_otp_logs/{otpId} {
+      allow read: if otpId.size() >= 3 && otpId.size() <= 100;
+      allow create, update: if otpId.size() >= 3 && otpId.size() <= 100;
+      allow delete: if false;
+    }
+
+    match /crypto_investments/{posId} {
+      allow read: if posId.size() >= 3 && posId.size() <= 100;
+      allow create, update: if posId.size() >= 3 && posId.size() <= 100 &&
+        (!('investedInr' in request.resource.data) || isNonNegMoney(request.resource.data.investedInr));
+      allow delete: if false;
+    }
+
+    match /e_nach_mandates/{mandateId} {
+      allow read: if mandateId.size() >= 3 && mandateId.size() <= 100;
+      allow create, update: if mandateId.size() >= 3 && mandateId.size() <= 100 &&
+        (!('maxDebitAmount' in request.resource.data) || isNonNegMoney(request.resource.data.maxDebitAmount));
+      allow delete: if false;
+    }
+
+    match /salonPriveRooms/{roomCode} {
+      allow read, create, update: if roomCode.matches('^[A-Za-z0-9_-]{3,32}$');
+      allow delete: if false;
     }
   }
 }

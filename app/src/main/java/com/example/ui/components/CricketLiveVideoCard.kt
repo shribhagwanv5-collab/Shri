@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Intent
 import android.net.Uri
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -39,6 +40,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.data.LiveCricketMatch
 import com.example.ui.theme.*
+import com.example.util.SecurityCryptoHelper
 import java.net.URLEncoder
 import kotlin.math.PI
 import kotlin.math.cos
@@ -501,15 +503,35 @@ private fun CricketLiveStreamWebView(
                 settings.javaScriptEnabled = true
                 settings.domStorageEnabled = true
                 settings.mediaPlaybackRequiresUserGesture = false
-                settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                settings.allowFileAccess = false
+                settings.allowContentAccess = false
+                @Suppress("DEPRECATION")
+                settings.allowFileAccessFromFileURLs = false
+                @Suppress("DEPRECATION")
+                settings.allowUniversalAccessFromFileURLs = false
+                @Suppress("DEPRECATION")
+                settings.saveFormData = false
+                settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                 webChromeClient = WebChromeClient()
-                webViewClient = WebViewClient()
-                loadUrl(url)
+                webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                        val target = request?.url?.toString().orEmpty()
+                        return !SecurityCryptoHelper.isSafeHttpsUrl(target)
+                    }
+
+                    @Deprecated("Deprecated in Java")
+                    override fun shouldOverrideUrlLoading(view: WebView?, urlString: String?): Boolean {
+                        return !SecurityCryptoHelper.isSafeHttpsUrl(urlString.orEmpty())
+                    }
+                }
+                if (SecurityCryptoHelper.isSafeHttpsUrl(url)) {
+                    loadUrl(url)
+                }
                 webViewRef = this
             }
         },
         update = { wv ->
-            if (wv.url != url) {
+            if (SecurityCryptoHelper.isSafeHttpsUrl(url) && wv.url != url) {
                 wv.loadUrl(url)
             }
         },

@@ -11,6 +11,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,16 +23,24 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.CardGiftcard
+import androidx.compose.material.icons.filled.Casino
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.QuestionAnswer
+import androidx.compose.material.icons.filled.SupportAgent
 import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -39,7 +48,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -69,7 +78,17 @@ import com.example.ui.theme.PlayfairDisplayFontFamily
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 
+enum class FaqCategory(val label: String) {
+    ALL("All"),
+    DEPOSITS("Deposits"),
+    WITHDRAWALS("Withdrawals"),
+    GAMES("Casino Games"),
+    VIP_KYC("VIP & KYC")
+}
+
 private data class SupportFaqItem(
+    val id: String,
+    val category: FaqCategory,
     val question: String,
     val answer: String,
     val icon: ImageVector,
@@ -86,11 +105,13 @@ fun SupportFaqSection(
     onNavigateToDeposit: (() -> Unit)? = null,
     onNavigateToWithdraw: (() -> Unit)? = null,
     onNavigateToPassbook: (() -> Unit)? = null,
+    onOpenFullSupport: (() -> Unit)? = null,
     isMiningApp: Boolean = false,
     testTagPrefix: String = "support_faq",
     modifier: Modifier = Modifier
 ) {
-    var expandedIndex by rememberSaveable { mutableIntStateOf(-1) }
+    var selectedCategory by rememberSaveable { mutableStateOf(FaqCategory.ALL) }
+    var expandedId by rememberSaveable { mutableStateOf<String?>(null) }
 
     val qAddBalance = stringResource(R.string.faq_q_add_balance)
     val aAddBalance = stringResource(R.string.faq_a_add_balance, minDepositAmount.toInt().coerceAtLeast(1))
@@ -108,6 +129,14 @@ fun SupportFaqSection(
     } else {
         stringResource(R.string.faq_a_security_fairness)
     }
+    val qKyc = stringResource(R.string.faq_q_kyc_limits)
+    val aKyc = stringResource(R.string.faq_a_kyc_limits)
+    val qVipRefer = stringResource(R.string.faq_q_vip_refer)
+    val aVipRefer = stringResource(R.string.faq_a_vip_refer)
+    val qCasino = stringResource(R.string.faq_q_casino_rules)
+    val aCasino = stringResource(R.string.faq_a_casino_rules)
+    val qNotifSupport = stringResource(R.string.faq_q_notifications_support)
+    val aNotifSupport = stringResource(R.string.faq_a_notifications_support)
 
     val ctaDeposit = stringResource(R.string.faq_cta_deposit)
     val ctaWithdraw = stringResource(R.string.faq_cta_withdraw)
@@ -118,10 +147,16 @@ fun SupportFaqSection(
         qWithdraw, aWithdraw,
         qProcessing, aProcessing,
         qSecurity, aSecurity,
-        onNavigateToDeposit, onNavigateToWithdraw, onNavigateToPassbook
+        qKyc, aKyc,
+        qVipRefer, aVipRefer,
+        qCasino, aCasino,
+        qNotifSupport, aNotifSupport,
+        onNavigateToDeposit, onNavigateToWithdraw, onNavigateToPassbook, onOpenFullSupport
     ) {
         listOf(
             SupportFaqItem(
+                id = "deposit",
+                category = FaqCategory.DEPOSITS,
                 question = qAddBalance,
                 answer = aAddBalance,
                 icon = Icons.Default.AccountBalanceWallet,
@@ -131,6 +166,8 @@ fun SupportFaqSection(
                 ctaTestTag = "${testTagPrefix}_deposit_cta"
             ),
             SupportFaqItem(
+                id = "withdraw",
+                category = FaqCategory.WITHDRAWALS,
                 question = qWithdraw,
                 answer = aWithdraw,
                 icon = Icons.Default.Payments,
@@ -140,6 +177,8 @@ fun SupportFaqSection(
                 ctaTestTag = "${testTagPrefix}_withdraw_cta"
             ),
             SupportFaqItem(
+                id = "processing",
+                category = FaqCategory.DEPOSITS,
                 question = qProcessing,
                 answer = aProcessing,
                 icon = Icons.Default.Bolt,
@@ -149,12 +188,57 @@ fun SupportFaqSection(
                 ctaTestTag = "${testTagPrefix}_passbook_cta"
             ),
             SupportFaqItem(
+                id = "security",
+                category = FaqCategory.VIP_KYC,
                 question = qSecurity,
                 answer = aSecurity,
                 icon = Icons.Default.VerifiedUser,
                 accentColor = EmeraldAccent
+            ),
+            SupportFaqItem(
+                id = "kyc",
+                category = FaqCategory.VIP_KYC,
+                question = qKyc,
+                answer = aKyc,
+                icon = Icons.Default.Badge,
+                accentColor = Color(0xFF00E5FF)
+            ),
+            SupportFaqItem(
+                id = "vip",
+                category = FaqCategory.VIP_KYC,
+                question = qVipRefer,
+                answer = aVipRefer,
+                icon = Icons.Default.CardGiftcard,
+                accentColor = Color(0xFFFFB74D)
+            ),
+            SupportFaqItem(
+                id = "casino",
+                category = FaqCategory.GAMES,
+                question = qCasino,
+                answer = aCasino,
+                icon = Icons.Default.Casino,
+                accentColor = Color(0xFFE040FB)
+            ),
+            SupportFaqItem(
+                id = "notif",
+                category = FaqCategory.GAMES,
+                question = qNotifSupport,
+                answer = aNotifSupport,
+                icon = Icons.Default.NotificationsActive,
+                accentColor = GoldPrimary,
+                ctaLabel = if (onOpenFullSupport != null) "Open Support Chat" else null,
+                onCtaClick = onOpenFullSupport,
+                ctaTestTag = "${testTagPrefix}_notif_support_cta"
             )
         )
+    }
+
+    val filteredItems = remember(faqItems, selectedCategory) {
+        if (selectedCategory == FaqCategory.ALL) {
+            faqItems
+        } else {
+            faqItems.filter { it.category == selectedCategory }
+        }
     }
 
     val containerShape = remember { RoundedCornerShape(12.dp) }
@@ -213,12 +297,51 @@ fun SupportFaqSection(
 
         Spacer(modifier = Modifier.height(8.dp))
 
-        faqItems.forEachIndexed { index, item ->
-            val isExpanded = expandedIndex == index
+        // Category filter chips
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            FaqCategory.values().forEach { cat ->
+                val isSelected = selectedCategory == cat
+                Surface(
+                    color = if (isSelected) GoldPrimary else DarkCardSurface,
+                    shape = RoundedCornerShape(99.dp),
+                    border = BorderStroke(
+                        0.8.dp,
+                        if (isSelected) GoldLight else DarkBorder
+                    ),
+                    modifier = Modifier
+                        .heightIn(min = 34.dp)
+                        .clip(RoundedCornerShape(99.dp))
+                        .clickable { selectedCategory = cat }
+                        .testTag("${testTagPrefix}_cat_${cat.name.lowercase()}")
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    ) {
+                        Text(
+                            text = cat.label,
+                            color = if (isSelected) DarkBackground else TextSecondary,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 10.5.sp
+                        )
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        filteredItems.forEachIndexed { index, item ->
+            val isExpanded = expandedId == item.id
             val arrowRotation by animateFloatAsState(
                 targetValue = if (isExpanded) 180f else 0f,
                 animationSpec = tween(durationMillis = 180),
-                label = "faq_arrow_rotation_$index"
+                label = "faq_arrow_rotation_${item.id}"
             )
 
             Column(
@@ -243,7 +366,7 @@ fun SupportFaqSection(
                         .fillMaxWidth()
                         .heightIn(min = 48.dp)
                         .clickable {
-                            expandedIndex = if (isExpanded) -1 else index
+                            expandedId = if (isExpanded) null else item.id
                         }
                         .padding(horizontal = 8.dp, vertical = 8.dp)
                         .testTag("${testTagPrefix}_item_$index"),
@@ -344,11 +467,38 @@ fun SupportFaqSection(
                 }
             }
 
-            if (index < faqItems.lastIndex) {
+            if (index < filteredItems.lastIndex) {
                 HorizontalDivider(
                     color = DarkBorder.copy(alpha = 0.5f),
                     thickness = 0.6.dp,
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                )
+            }
+        }
+
+        if (onOpenFullSupport != null) {
+            Spacer(modifier = Modifier.height(10.dp))
+            Button(
+                onClick = onOpenFullSupport,
+                colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("${testTagPrefix}_open_full_btn")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.SupportAgent,
+                    contentDescription = null,
+                    tint = DarkBackground,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "24x7 Support & Full FAQ",
+                    color = DarkBackground,
+                    fontWeight = FontWeight.Black,
+                    fontSize = 12.sp
                 )
             }
         }

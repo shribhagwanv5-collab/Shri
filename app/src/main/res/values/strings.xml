@@ -15,4 +15,15 @@
     <string name="faq_cta_deposit">Add Balance</string>
     <string name="faq_cta_withdraw">Withdraw Winnings</string>
     <string name="faq_cta_passbook">Open Passbook</string>
+    <string name="faq_q_kyc_limits">How does KYC verification work and what are limits?</string>
+    <string name="faq_a_kyc_limits">Submit PAN &amp; Aadhaar details inside My Account → KYC Verification. Verified players unlock instant priority withdrawals and higher daily payout limits.</string>
+    <string name="faq_q_vip_refer">How do VIP Rewards, Check-In &amp; Refer &amp; Earn work?</string>
+    <string name="faq_a_vip_refer">Earn ₹100 bonus per verified referral link signup, claim 7-Day Daily Check-In streak bonuses, and unlock VIP Level 1–10 monthly rewards.</string>
+    <string name="faq_q_casino_rules">How to play Slots, Roulette, Blackjack, Poker, Bingo &amp; Teen Patti?</string>
+    <string name="faq_a_casino_rules">All 6 Casino Games include Real Cash &amp; Free Practice Mode! Blackjack pays 3:2 on Natural 21, Texas Hold\'em evaluates your best 5-card hand, Roulette supports up to 500x, Slots feature 3 luxury themes, Bingo supports Multiplayer Halls, and Teen Patti supports Private Rooms.</string>
+    <string name="faq_q_notifications_support">How do In-App Alerts and 24x7 Support work?</string>
+    <string name="faq_a_notifications_support">Tap the Bell icon in the top bar for live deposit, withdrawal, promo, and admin announcements. Need urgent help? Tap Open Full Support &amp; FAQ to message our 24x7 Live Support team or upload payment screenshots.</string>
+    <string name="notif_center_title">IN-APP NOTIFICATIONS</string>
+    <string name="notif_mark_all_read">Mark All Read</string>
+    <string name="notif_clear_all">Clear All</string>
 </resources>

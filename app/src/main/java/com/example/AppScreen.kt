@@ -32,6 +32,8 @@ enum class AppScreen(val title: String) {
     HOT_CRICKET("Hot Cricket Crash"),
     TRAINX("TrainX Express Crash"),
     TORNADO_ROULETTE("Tornado Roulette 500x"),
+    BLACKJACK_21("Blackjack 21 Royal"),
+    TEXAS_HOLDEM_POKER("Texas Hold'em Poker"),
     CARX("CarX SmartSoft"),
     BICHO("Bicho Animal Lottery"),
     ROLLX_SMARTSOFT("Rollx Wheel Pro"),

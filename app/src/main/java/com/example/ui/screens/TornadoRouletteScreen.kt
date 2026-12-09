@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -82,6 +83,10 @@ fun TornadoRouletteScreen(
         animationSpec = tween(2600, easing = FastOutSlowInEasing),
         label = "tornado_wheel"
     )
+    BackHandler { onBack() }
+
+    var isPracticeMode by remember { mutableStateOf(false) }
+    var practiceChips by remember { mutableStateOf(10_000.0) }
     var landedNumber by remember { mutableStateOf<Int?>(22) }
     var resultMessage by remember { mutableStateOf<String?>(null) }
     var resultIsWin by remember { mutableStateOf(false) }
@@ -146,13 +151,24 @@ fun TornadoRouletteScreen(
             resultMessage = "Tap any numbers or Outside bets on the table first!"
             return
         }
-        if (walletBalance < totalBet) {
-            resultIsWin = false
-            resultMessage = "❌ Insufficient balance for ₹${totalBet.toInt()} total bet!"
-            onNavigateToWallet()
-            return
+        val activePractice = isPracticeMode
+        if (activePractice) {
+            if (practiceChips < totalBet) {
+                practiceChips = 10_000.0
+                resultIsWin = true
+                resultMessage = "🎁 Refilled 10,000 Practice Chips! Spin again."
+                return
+            }
+            practiceChips -= totalBet
+        } else {
+            if (walletBalance < totalBet) {
+                resultIsWin = false
+                resultMessage = "❌ Insufficient balance for ₹${totalBet.toInt()} total bet!"
+                onNavigateToWallet()
+                return
+            }
+            if (!repository.deductBetAmount(totalBet, "Tornado Roulette Bet")) return
         }
-        if (!repository.deductBetAmount(totalBet, "Tornado Roulette Bet")) return
 
         isSpinning = true
         resultMessage = null
@@ -174,14 +190,22 @@ fun TornadoRouletteScreen(
             val payout = calculatePayoutForNumber(winningNum, nextTornadoCards)
             val roundedWin = String.format(Locale.US, "%.2f", payout).toDouble()
             if (roundedWin > 0.0) {
-                repository.recordWin(roundedWin, "Tornado Roulette #$winningNum")
+                if (activePractice) {
+                    practiceChips += roundedWin
+                } else {
+                    repository.recordWin(roundedWin, "Tornado Roulette #$winningNum")
+                }
                 resultIsWin = true
                 val tTag = nextTornadoCards[winningNum]?.let { " ⚡ ${it}x TORNADO!" } ?: ""
-                resultMessage = "🌪️ Landed #$winningNum$tTag — Won ₹${String.format(Locale.US, "%.2f", roundedWin)}!"
+                val prefix = if (activePractice) "[PRACTICE] " else ""
+                resultMessage = "${prefix}🌪️ Landed #$winningNum$tTag — Won ₹${String.format(Locale.US, "%.2f", roundedWin)}!"
             } else {
-                repository.recordLoss(totalBet, "Tornado Roulette #$winningNum")
+                if (!activePractice) {
+                    repository.recordLoss(totalBet, "Tornado Roulette #$winningNum")
+                }
                 resultIsWin = false
-                resultMessage = "Landed #$winningNum — Better luck next spin!"
+                val prefix = if (activePractice) "[PRACTICE] " else ""
+                resultMessage = "${prefix}Landed #$winningNum — Better luck next spin!"
             }
             isSpinning = false
         }
@@ -211,6 +235,51 @@ fun TornadoRouletteScreen(
                 .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            // Real Cash vs Practice Mode Free Chips Selector
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Surface(
+                    color = if (!isPracticeMode) NeonGreen.copy(alpha = 0.2f) else DarkSurface,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, if (!isPracticeMode) NeonGreen else DarkBorder),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .clickable(enabled = !isSpinning) { isPracticeMode = false }
+                        .testTag("roulette_real_mode_btn")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = "Real Cash (₹${walletBalance.toInt()})",
+                            color = if (!isPracticeMode) NeonGreen else TextSecondary,
+                            fontWeight = FontWeight.Black,
+                            fontSize = 11.sp
+                        )
+                    }
+                }
+                Surface(
+                    color = if (isPracticeMode) Color(0xFF00E5FF).copy(alpha = 0.2f) else DarkSurface,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, if (isPracticeMode) Color(0xFF00E5FF) else DarkBorder),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .clickable(enabled = !isSpinning) { isPracticeMode = true }
+                        .testTag("roulette_practice_mode_btn")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = "Practice Chips (${practiceChips.toInt()})",
+                            color = if (isPracticeMode) Color(0xFF00E5FF) else TextSecondary,
+                            fontWeight = FontWeight.Black,
+                            fontSize = 11.sp
+                        )
+                    }
+                }
+            }
+
             // History Pills
             Row(
                 modifier = Modifier.fillMaxWidth(),

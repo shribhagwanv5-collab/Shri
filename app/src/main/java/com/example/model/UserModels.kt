@@ -76,5 +76,11 @@ data class User(
     val kycPanNumber: String = "",
     val kycAadhaarNumber: String = "",
     val kycSubmittedAt: Long = 0L,
-    val kycRemarks: String = ""
+    val kycRemarks: String = "",
+    val isInBackground: Boolean = false,
+    val backgroundedAtMs: Long = 0L,
+    val lastActiveAtMs: Long = 0L,
+    val waitingStartedAtMs: Long = 0L,
+    val lastBetAtMs: Long = 0L,
+    val currentScreenLabel: String = ""
 )

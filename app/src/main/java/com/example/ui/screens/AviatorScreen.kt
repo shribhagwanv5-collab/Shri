@@ -704,7 +704,7 @@ fun AviatorScreen(
                                     .weight(1f)
                                     .clickable { betsTab = 0 }
                             ) {
-                                val myBetsCount = (if (myBet1 != null) 1 else 0) + (if (myBet2 != null) 1 else 0)
+                                val myBetsCount = (if (myBet1 != null || queuedBet1 != null) 1 else 0) + (if (myBet2 != null || queuedBet2 != null) 1 else 0)
                                 Text(
                                     text = "All Bets (${simulatedBets.size + myBetsCount})",
                                     color = if (betsTab == 0) providerThemeColor else TextSecondary,
@@ -762,6 +762,17 @@ fun AviatorScreen(
                                 multiplierFlow = multiplierFlow,
                                 tagColor = providerThemeColor
                             )
+                        } else if (queuedBet1 != null) {
+                            ActiveUserBetRow(
+                                label = "You (Bet 1 • Next)",
+                                betAmount = queuedBet1!!,
+                                wonAmount = null,
+                                cashoutMult = null,
+                                state = state,
+                                multiplierFlow = multiplierFlow,
+                                tagColor = Color(0xFF40C4FF),
+                                isQueued = true
+                            )
                         }
 
                         if (myBet2 != null || wonAmount2 != null) {
@@ -774,6 +785,17 @@ fun AviatorScreen(
                                 state = state,
                                 multiplierFlow = multiplierFlow,
                                 tagColor = providerAccentColor
+                            )
+                        } else if (queuedBet2 != null) {
+                            ActiveUserBetRow(
+                                label = "You (Bet 2 • Next)",
+                                betAmount = queuedBet2!!,
+                                wonAmount = null,
+                                cashoutMult = null,
+                                state = state,
+                                multiplierFlow = multiplierFlow,
+                                tagColor = Color(0xFF40C4FF),
+                                isQueued = true
                             )
                         }
 
@@ -1681,7 +1703,8 @@ fun ActiveUserBetRow(
     cashoutMult: Double?,
     state: AviatorState,
     multiplierFlow: StateFlow<Double>,
-    tagColor: Color
+    tagColor: Color,
+    isQueued: Boolean = false
 ) {
     val isUserWon = wonAmount != null
     val multiplier by multiplierFlow.collectAsState()
@@ -1718,7 +1741,17 @@ fun ActiveUserBetRow(
             Text("₹${betAmount.toInt()}", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 11.sp, modifier = Modifier.weight(0.8f), textAlign = TextAlign.End)
 
             Box(modifier = Modifier.weight(1.1f), contentAlignment = Alignment.CenterEnd) {
-                if (isUserWon) {
+                if (isQueued) {
+                    Surface(color = Color(0xFF00B0FF).copy(alpha = 0.2f), shape = RoundedCornerShape(4.dp)) {
+                        Text(
+                            text = "⏳ NEXT",
+                            color = Color(0xFF80D8FF),
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 10.sp,
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                        )
+                    }
+                } else if (isUserWon) {
                     Surface(color = NeonGreen.copy(alpha = 0.2f), shape = RoundedCornerShape(4.dp)) {
                         Text(
                             text = "${String.format(java.util.Locale.US, "%.2f", effectiveWinMult)}x",

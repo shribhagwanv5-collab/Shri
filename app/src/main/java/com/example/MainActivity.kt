@@ -75,6 +75,16 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        GameRepository.getInstance(applicationContext).reportPlayerAppLifecycle(inBackground = false)
+    }
+
+    override fun onStop() {
+        GameRepository.getInstance(applicationContext).reportPlayerAppLifecycle(inBackground = true)
+        super.onStop()
+    }
+
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -106,10 +116,40 @@ fun MainAppRoot(repository: GameRepository) {
     val activeInAppBanner by repository.activeInAppBanner.collectAsState()
     val unreadNotificationCount = remember(inAppNotifications) { inAppNotifications.count { !it.isRead } }
 
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+
     LaunchedEffect(activeInAppBanner?.id) {
         if (activeInAppBanner != null) {
             kotlinx.coroutines.delay(4500L)
             repository.dismissActiveInAppBanner()
+        }
+    }
+
+    LaunchedEffect(currentScreen, currentUser?.mobileNumber) {
+        if (currentUser != null) {
+            val nonGameScreens = setOf(
+                AppScreen.AUTH, AppScreen.HOME, AppScreen.WALLET_DEPOSIT,
+                AppScreen.WALLET_WITHDRAW, AppScreen.WALLET_HISTORY,
+                AppScreen.WALLET_DEPOSIT_HISTORY, AppScreen.WALLET_WITHDRAW_HISTORY,
+                AppScreen.ALL_GAME_HISTORY, AppScreen.USER_STATS,
+                AppScreen.CHANGE_AVATAR, AppScreen.TOP_UP_COUPONS,
+                AppScreen.SETTINGS, AppScreen.LANGUAGE,
+                AppScreen.VIP_LEVEL, AppScreen.PROMOTION_AGENCY
+            )
+            repository.reportPlayerScreenState(
+                screenLabel = currentScreen.title,
+                isWaitingInGame = currentScreen !in nonGameScreens
+            )
+        }
+    }
+
+    LaunchedEffect(currentUser?.mobileNumber, lifecycleOwner) {
+        if (currentUser == null) return@LaunchedEffect
+        while (true) {
+            kotlinx.coroutines.delay(15_000L)
+            if (lifecycleOwner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
+                repository.refreshPlayerPresenceHeartbeat()
+            }
         }
     }
 

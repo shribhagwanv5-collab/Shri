@@ -2064,4 +2064,115 @@ class ExampleRobolectricTest {
     assertEquals("AUTO", repo.adminConfig.value.aviatorOutcomeMode)
     assertEquals(false, repo.adminConfig.value.aviatorStealthLossEnabled)
   }
+
+  @Test
+  fun aviatorLiveDavActiveAndQueuedSyncWorks() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val instanceField = GameRepository::class.java.getDeclaredField("instance")
+    instanceField.isAccessible = true
+    instanceField.set(null, null)
+
+    val repo = GameRepository.getInstance(context)
+    repo.setAdminMonitorMode(false)
+
+    val mobile = "9876506655"
+    assertEquals(true, repo.loginWithMobile(mobile, "Dav Player").isSuccess)
+    repo.adminAdjustBalance(mobile, 4000.0, true, "DEPOSIT", "Live dav seed")
+    val provider = com.example.model.AviatorProvider.SPRIBE
+    repo.setAviatorProvider(provider)
+    repo.resetAviatorToWaitingForTest(provider)
+
+    // 1. Placing Aviator bet records exactly ONE ACTIVE bet (no duplicate from deductBetAmount)
+    assertEquals(true, repo.placeAviatorBet(250.0, panelIndex = 1, targetProvider = provider))
+    val activeForMobile = repo.liveAviatorBets.value.filter { it.userMobile == mobile && it.status == "ACTIVE" }
+    assertEquals(1, activeForMobile.size)
+    assertEquals(250.0, activeForMobile.first().amount, 0.01)
+    assertEquals(250.0, repo.activeFlightUserBetAmount.value, 0.01)
+
+    // Cancelling refunds & clears active live bet cleanly
+    assertEquals(true, repo.cancelAviatorBet(panelIndex = 1, targetProvider = provider))
+    assertEquals(0, repo.liveAviatorBets.value.count { it.userMobile == mobile && it.status == "ACTIVE" })
+    assertEquals(0.0, repo.activeFlightUserBetAmount.value, 0.01)
+
+    // 2. Queuing a bet while FLYING records a QUEUED live dav entry & activeFlightUserQueuedAmount
+    repo.triggerAviatorTakeoffForTest(provider, multiplier = 1.35)
+    assertEquals(true, repo.queueNextRoundAviatorBet(400.0, panelIndex = 2, targetProvider = provider))
+    val queuedForMobile = repo.liveAviatorBets.value.filter { it.userMobile == mobile && it.status == "QUEUED" }
+    assertEquals(1, queuedForMobile.size)
+    assertEquals(400.0, queuedForMobile.first().amount, 0.01)
+    assertEquals(400.0, repo.activeFlightUserQueuedAmount.value, 0.01)
+
+    // Cancelling queued bet removes it immediately
+    repo.cancelQueuedAviatorBet(panelIndex = 2, targetProvider = provider)
+    assertEquals(0, repo.liveAviatorBets.value.count { it.userMobile == mobile && it.status == "QUEUED" })
+    assertEquals(0.0, repo.activeFlightUserQueuedAmount.value, 0.01)
+
+    // 3. Generic non-Aviator bet via deductBetAmount still records LIVE ACTIVE dav with wallet MRP
+    assertEquals(true, repo.deductBetAmount(150.0, "Wingo 30s Bet: Big"))
+    val wingoLive = repo.liveAviatorBets.value.firstOrNull { it.userMobile == mobile && it.status == "ACTIVE" }
+    assertNotNull(wingoLive)
+    assertEquals(150.0, wingoLive?.amount ?: 0.0, 0.01)
+    assertEquals(repo.currentUser.value!!.wallet.totalBalance, wingoLive?.userWalletMrp ?: -1.0, 0.01)
+  }
+
+  @Test
+  fun playerBackgroundAndWaitingTimeTrackingWorks() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val instanceField = GameRepository::class.java.getDeclaredField("instance")
+    instanceField.isAccessible = true
+    instanceField.set(null, null)
+
+    val repo = GameRepository.getInstance(context)
+    repo.setAdminMonitorMode(false)
+
+    val mobile = "9876504411"
+    assertEquals(true, repo.loginWithMobile(mobile, "Presence Tester").isSuccess)
+    repo.adminAdjustBalance(mobile, 1500.0, true, "DEPOSIT", "Presence seed")
+
+    // 1. Entering Aviator game waiting room stamps waitingStartedAtMs and screen label
+    val provider = com.example.model.AviatorProvider.SPRIBE
+    repo.setAviatorProvider(provider)
+    repo.resetAviatorToWaitingForTest(provider)
+    repo.setPlayerOnAviatorScreen(true)
+
+    val waitingUser = repo.currentUser.value!!
+    assertEquals(false, waitingUser.isInBackground)
+    assertEquals(true, waitingUser.waitingStartedAtMs > 0L)
+    assertEquals(true, repo.activeFlightUserWaitingSinceMs.value > 0L)
+    assertEquals(provider.brandName, waitingUser.currentScreenLabel)
+
+    // 2. Placing a bet stamps lastBetAtMs cleanly
+    assertEquals(true, repo.placeAviatorBet(100.0, panelIndex = 1, targetProvider = provider))
+    val betUser = repo.currentUser.value!!
+    assertEquals(true, betUser.lastBetAtMs > 0L)
+    assertEquals(true, repo.activeFlightUserLastBetAtMs.value > 0L)
+
+    // 3. Moving app to background sets isInBackground = true, stamps backgroundedAtMs, and persists locally
+    repo.reportPlayerAppLifecycle(inBackground = true)
+    val bgUser = repo.currentUser.value!!
+    assertEquals(true, bgUser.isInBackground)
+    assertEquals(true, bgUser.backgroundedAtMs > 0L)
+    assertEquals(true, repo.activeFlightUserInBackground.value)
+    assertEquals(bgUser.backgroundedAtMs, repo.activeFlightUserBackgroundedAtMs.value)
+
+    val persisted = repo.loadUserFromPrefs(mobile)
+    assertNotNull(persisted)
+    assertEquals(true, persisted?.isInBackground)
+    assertEquals(bgUser.backgroundedAtMs, persisted?.backgroundedAtMs ?: 0L)
+    assertEquals(betUser.lastBetAtMs, persisted?.lastBetAtMs ?: 0L)
+    assertEquals(waitingUser.waitingStartedAtMs, persisted?.waitingStartedAtMs ?: 0L)
+
+    // 4. Returning to foreground clears isInBackground while keeping last backgroundedAtMs
+    repo.reportPlayerAppLifecycle(inBackground = false)
+    val fgUser = repo.currentUser.value!!
+    assertEquals(false, fgUser.isInBackground)
+    assertEquals(bgUser.backgroundedAtMs, fgUser.backgroundedAtMs)
+    assertEquals(false, repo.activeFlightUserInBackground.value)
+
+    // 5. Elapsed formatting helper checks
+    val baseNow = 10_000_000L
+    assertEquals("45s pahle", com.example.ui.screens.formatElapsedAgoShort(baseNow - 45_000L, baseNow))
+    assertEquals("2m 15s pahle", com.example.ui.screens.formatElapsedAgoShort(baseNow - 135_000L, baseNow))
+    assertEquals("1h 5m pahle", com.example.ui.screens.formatElapsedAgoShort(baseNow - 3_900_000L, baseNow))
+  }
 }

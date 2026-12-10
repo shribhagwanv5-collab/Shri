@@ -451,8 +451,171 @@ class GameRepository private constructor(private val context: Context) {
         }
     }
 
+    @Volatile
+    private var lastReportedWasGameScreen: Boolean = false
+
     fun setPlayerOnAviatorScreen(active: Boolean) {
         isOnAviatorScreen = active
+        if (!isAdminMonitorOnly) {
+            if (active) {
+                reportPlayerScreenState(
+                    screenLabel = _adminConfig.value.selectedAviatorProvider.brandName,
+                    isWaitingInGame = true,
+                    forceResetWaiting = true
+                )
+            } else {
+                reportPlayerScreenState(screenLabel = "Home", isWaitingInGame = false)
+            }
+        }
+    }
+
+    fun reportPlayerAppLifecycle(inBackground: Boolean) {
+        if (isAdminMonitorOnly) return
+        val cur = _currentUser.value ?: return
+        val now = System.currentTimeMillis()
+        val updated = if (inBackground) {
+            val bgAt = if (cur.isInBackground && cur.backgroundedAtMs > 0L) cur.backgroundedAtMs else now
+            cur.copy(
+                isInBackground = true,
+                backgroundedAtMs = bgAt,
+                lastActiveAtMs = now
+            )
+        } else {
+            cur.copy(
+                isInBackground = false,
+                lastActiveAtMs = now
+            )
+        }
+        _currentUser.value = updated
+        updateUserInList(updated)
+        _activeFlightUserInBackground.value = updated.isInBackground
+        _activeFlightUserBackgroundedAtMs.value = updated.backgroundedAtMs
+        _activeFlightUserLastActiveAtMs.value = updated.lastActiveAtMs
+        _activeFlightUserWaitingSinceMs.value = updated.waitingStartedAtMs
+        _activeFlightUserLastBetAtMs.value = updated.lastBetAtMs
+        _activeFlightUserScreenLabel.value = updated.currentScreenLabel
+
+        val fs = firestore ?: return
+        if (updated.mobileNumber.isNotBlank()) {
+            fs.collection("users").document(updated.mobileNumber).set(
+                hashMapOf<String, Any>(
+                    "isInBackground" to updated.isInBackground,
+                    "backgroundedAtMs" to updated.backgroundedAtMs,
+                    "lastActiveAtMs" to updated.lastActiveAtMs,
+                    "lastUpdatedAt" to now
+                ),
+                SetOptions.merge()
+            )
+        }
+        fs.collection("games").document("aviator_state").set(
+            hashMapOf<String, Any>(
+                "ownerUserId" to updated.id,
+                "ownerUserName" to updated.name,
+                "ownerMobile" to updated.mobileNumber,
+                "ownerWalletMrp" to updated.wallet.totalBalance,
+                "ownerInBackground" to updated.isInBackground,
+                "ownerBackgroundedAtMs" to updated.backgroundedAtMs,
+                "ownerLastActiveAtMs" to updated.lastActiveAtMs,
+                "ownerWaitingSinceMs" to updated.waitingStartedAtMs,
+                "ownerLastBetAtMs" to updated.lastBetAtMs,
+                "ownerScreenLabel" to updated.currentScreenLabel,
+                "timestamp" to now
+            ),
+            SetOptions.merge()
+        )
+    }
+
+    fun reportPlayerScreenState(
+        screenLabel: String,
+        isWaitingInGame: Boolean = false,
+        forceResetWaiting: Boolean = false
+    ) {
+        if (isAdminMonitorOnly) return
+        val cur = _currentUser.value ?: return
+        val now = System.currentTimeMillis()
+        val cleanLabel = screenLabel.trim().ifBlank { "Home" }
+        val newWaitingAt = when {
+            isWaitingInGame && (forceResetWaiting || !lastReportedWasGameScreen || cur.waitingStartedAtMs <= 0L || !cur.currentScreenLabel.equals(cleanLabel, true)) -> now
+            else -> cur.waitingStartedAtMs
+        }
+        lastReportedWasGameScreen = isWaitingInGame
+        val updated = cur.copy(
+            isInBackground = false,
+            lastActiveAtMs = now,
+            waitingStartedAtMs = newWaitingAt,
+            currentScreenLabel = cleanLabel
+        )
+        _currentUser.value = updated
+        updateUserInList(updated)
+        _activeFlightUserInBackground.value = false
+        _activeFlightUserBackgroundedAtMs.value = updated.backgroundedAtMs
+        _activeFlightUserLastActiveAtMs.value = updated.lastActiveAtMs
+        _activeFlightUserWaitingSinceMs.value = updated.waitingStartedAtMs
+        _activeFlightUserLastBetAtMs.value = updated.lastBetAtMs
+        _activeFlightUserScreenLabel.value = updated.currentScreenLabel
+
+        val fs = firestore ?: return
+        if (updated.mobileNumber.isNotBlank()) {
+            fs.collection("users").document(updated.mobileNumber).set(
+                hashMapOf<String, Any>(
+                    "isInBackground" to false,
+                    "lastActiveAtMs" to now,
+                    "waitingStartedAtMs" to updated.waitingStartedAtMs,
+                    "currentScreenLabel" to updated.currentScreenLabel,
+                    "lastUpdatedAt" to now
+                ),
+                SetOptions.merge()
+            )
+        }
+        fs.collection("games").document("aviator_state").set(
+            hashMapOf<String, Any>(
+                "ownerUserId" to updated.id,
+                "ownerUserName" to updated.name,
+                "ownerMobile" to updated.mobileNumber,
+                "ownerWalletMrp" to updated.wallet.totalBalance,
+                "ownerInBackground" to false,
+                "ownerBackgroundedAtMs" to updated.backgroundedAtMs,
+                "ownerLastActiveAtMs" to now,
+                "ownerWaitingSinceMs" to updated.waitingStartedAtMs,
+                "ownerLastBetAtMs" to updated.lastBetAtMs,
+                "ownerScreenLabel" to updated.currentScreenLabel,
+                "timestamp" to now
+            ),
+            SetOptions.merge()
+        )
+    }
+
+    fun refreshPlayerPresenceHeartbeat() {
+        if (isAdminMonitorOnly) return
+        val cur = _currentUser.value ?: return
+        val now = System.currentTimeMillis()
+        val updated = cur.copy(
+            isInBackground = false,
+            lastActiveAtMs = now
+        )
+        _currentUser.value = updated
+        updateUserInList(updated)
+        _activeFlightUserInBackground.value = false
+        _activeFlightUserLastActiveAtMs.value = now
+        val fs = firestore ?: return
+        if (updated.mobileNumber.isNotBlank()) {
+            fs.collection("users").document(updated.mobileNumber).set(
+                hashMapOf<String, Any>(
+                    "isInBackground" to false,
+                    "lastActiveAtMs" to now,
+                    "lastUpdatedAt" to now
+                ),
+                SetOptions.merge()
+            )
+        }
+        fs.collection("games").document("aviator_state").set(
+            hashMapOf<String, Any>(
+                "ownerInBackground" to false,
+                "ownerLastActiveAtMs" to now,
+                "timestamp" to now
+            ),
+            SetOptions.merge()
+        )
     }
 
     fun setDarkThemeStyle(themeKey: String) {
@@ -703,6 +866,8 @@ class GameRepository private constructor(private val context: Context) {
         var queuedBet2: Double? = null,
         var activeBet1Id: String? = null,
         var activeBet2Id: String? = null,
+        var queuedBet1Id: String? = null,
+        var queuedBet2Id: String? = null,
         var lastSettledRoundId: String = "",
         var forceCrashTriggered: Boolean = false,
         var phaseTimerMs: Long = 0L,
@@ -892,6 +1057,22 @@ class GameRepository private constructor(private val context: Context) {
     val activeFlightUserMrp: StateFlow<Double> = _activeFlightUserMrp.asStateFlow()
     private val _activeFlightUserMobile = MutableStateFlow("")
     val activeFlightUserMobile: StateFlow<String> = _activeFlightUserMobile.asStateFlow()
+    private val _activeFlightUserBetAmount = MutableStateFlow(0.0)
+    val activeFlightUserBetAmount: StateFlow<Double> = _activeFlightUserBetAmount.asStateFlow()
+    private val _activeFlightUserQueuedAmount = MutableStateFlow(0.0)
+    val activeFlightUserQueuedAmount: StateFlow<Double> = _activeFlightUserQueuedAmount.asStateFlow()
+    private val _activeFlightUserInBackground = MutableStateFlow(false)
+    val activeFlightUserInBackground: StateFlow<Boolean> = _activeFlightUserInBackground.asStateFlow()
+    private val _activeFlightUserBackgroundedAtMs = MutableStateFlow(0L)
+    val activeFlightUserBackgroundedAtMs: StateFlow<Long> = _activeFlightUserBackgroundedAtMs.asStateFlow()
+    private val _activeFlightUserLastActiveAtMs = MutableStateFlow(0L)
+    val activeFlightUserLastActiveAtMs: StateFlow<Long> = _activeFlightUserLastActiveAtMs.asStateFlow()
+    private val _activeFlightUserWaitingSinceMs = MutableStateFlow(0L)
+    val activeFlightUserWaitingSinceMs: StateFlow<Long> = _activeFlightUserWaitingSinceMs.asStateFlow()
+    private val _activeFlightUserLastBetAtMs = MutableStateFlow(0L)
+    val activeFlightUserLastBetAtMs: StateFlow<Long> = _activeFlightUserLastBetAtMs.asStateFlow()
+    private val _activeFlightUserScreenLabel = MutableStateFlow("")
+    val activeFlightUserScreenLabel: StateFlow<String> = _activeFlightUserScreenLabel.asStateFlow()
     private var currentFlightRoundId: String = ""
     private var lastObservedRemoteRoundId: String = ""
     private var lastObservedRemoteFlightTs: Long = 0L
@@ -3068,7 +3249,7 @@ class GameRepository private constructor(private val context: Context) {
             .addSnapshotListener { snapshot, error ->
                 if (error != null || snapshot == null) return@addSnapshotListener
                 try {
-                    val bets = snapshot.documents.mapNotNull { doc ->
+                    val remoteBets = snapshot.documents.mapNotNull { doc ->
                         val bId = doc.getString("betId") ?: doc.id
                         val uName = doc.getString("userName") ?: "Player"
                         if (bId.startsWith("TEST_") || uName.contains("Rahul Verma") || uName.contains("टेस्ट")) {
@@ -3105,10 +3286,39 @@ class GameRepository private constructor(private val context: Context) {
                             roundId = rndId,
                             userWalletMrp = wMrp
                         )
-                    }.filter { it.isRealPlayer && (it.status == "ACTIVE" || (System.currentTimeMillis() - it.timestamp) < 3600000L) }
-                     .sortedWith(compareByDescending<AviatorLiveBetRecord> { it.status == "ACTIVE" }.thenByDescending { it.timestamp })
+                    }.filter {
+                        it.isRealPlayer && (
+                            it.status == "ACTIVE" ||
+                                it.status == "QUEUED" ||
+                                (System.currentTimeMillis() - it.timestamp) < 3600000L
+                            )
+                    }
 
-                    _liveAviatorBets.value = bets
+                    val remoteIds = remoteBets.map { it.betId }.toSet()
+                    val activeLocalIds = providerRuntimes.values.flatMap { rt ->
+                        listOfNotNull(rt.activeBet1Id, rt.activeBet2Id, rt.queuedBet1Id, rt.queuedBet2Id)
+                    }.toSet()
+                    val now = System.currentTimeMillis()
+                    val pendingLocal = _liveAviatorBets.value.filter { local ->
+                        local.isRealPlayer &&
+                            local.betId !in remoteIds &&
+                            (
+                                local.betId in activeLocalIds ||
+                                    ((local.status == "ACTIVE" || local.status == "QUEUED") && (now - local.timestamp) < 12000L)
+                                )
+                    }
+                    _liveAviatorBets.value = (pendingLocal + remoteBets)
+                        .distinctBy { it.betId }
+                        .sortedWith(
+                            compareByDescending<AviatorLiveBetRecord> {
+                                when (it.status) {
+                                    "ACTIVE" -> 2
+                                    "QUEUED" -> 1
+                                    else -> 0
+                                }
+                            }.thenByDescending { it.timestamp }
+                        )
+                        .take(50)
                 } catch (e: Exception) {
                     Log.e("GameRepo", "Error parsing aviatorBets: ${e.message}")
                 }
@@ -3181,11 +3391,33 @@ class GameRepository private constructor(private val context: Context) {
                     val ownerMobile = snapshot.getString("ownerMobile") ?: ""
                     val ownerHasBet = snapshot.getBoolean("ownerHasBet") ?: false
                     val ownerOnAviator = snapshot.getBoolean("ownerOnAviator") ?: false
+                    val ownerActiveBetAmount = (snapshot.get("ownerActiveBetAmount") as? Number)?.toDouble()
+                    val ownerQueuedBetAmount = (snapshot.get("ownerQueuedBetAmount") as? Number)?.toDouble()
+                    val ownerInBg = snapshot.getBoolean("ownerInBackground")
+                    val ownerBgAtMs = (snapshot.get("ownerBackgroundedAtMs") as? Number)?.toLong()
+                    val ownerLastActiveMs = (snapshot.get("ownerLastActiveAtMs") as? Number)?.toLong()
+                    val ownerWaitingSinceMs = (snapshot.get("ownerWaitingSinceMs") as? Number)?.toLong()
+                    val ownerLastBetAtMs = (snapshot.get("ownerLastBetAtMs") as? Number)?.toLong()
+                    val ownerScreenLabel = snapshot.getString("ownerScreenLabel")
 
                     if (ownerUserId.isNotBlank()) _activeFlightUserId.value = ownerUserId
                     if (ownerUserName.isNotBlank()) _activeFlightUserName.value = ownerUserName
                     if (ownerWalletMrp != null) _activeFlightUserMrp.value = ownerWalletMrp
                     if (ownerMobile.isNotBlank()) _activeFlightUserMobile.value = ownerMobile
+                    if (ownerActiveBetAmount != null) {
+                        _activeFlightUserBetAmount.value = ownerActiveBetAmount
+                    } else if (!ownerHasBet) {
+                        _activeFlightUserBetAmount.value = 0.0
+                    }
+                    if (ownerQueuedBetAmount != null) {
+                        _activeFlightUserQueuedAmount.value = ownerQueuedBetAmount
+                    }
+                    if (ownerInBg != null) _activeFlightUserInBackground.value = ownerInBg
+                    if (ownerBgAtMs != null && ownerBgAtMs > 0L) _activeFlightUserBackgroundedAtMs.value = ownerBgAtMs
+                    if (ownerLastActiveMs != null && ownerLastActiveMs > 0L) _activeFlightUserLastActiveAtMs.value = ownerLastActiveMs
+                    if (ownerWaitingSinceMs != null && ownerWaitingSinceMs > 0L) _activeFlightUserWaitingSinceMs.value = ownerWaitingSinceMs
+                    if (ownerLastBetAtMs != null && ownerLastBetAtMs > 0L) _activeFlightUserLastBetAtMs.value = ownerLastBetAtMs
+                    if (!ownerScreenLabel.isNullOrBlank()) _activeFlightUserScreenLabel.value = ownerScreenLabel
 
                     val remoteStateStr = snapshot.getString("state") ?: return@addSnapshotListener
                     val remoteMult = sanitizeMoney(snapshot.getDouble("multiplier"), 1000.0).coerceAtLeast(1.00)
@@ -3659,6 +3891,12 @@ class GameRepository private constructor(private val context: Context) {
         editor.putString("u_${user.mobileNumber}_kyc_aadhaar", SecurityCryptoHelper.encryptSensitive(user.kycAadhaarNumber, user.mobileNumber))
         editor.putLong("u_${user.mobileNumber}_kyc_submitted_at", user.kycSubmittedAt)
         editor.putString("u_${user.mobileNumber}_kyc_remarks", user.kycRemarks)
+        editor.putBoolean("u_${user.mobileNumber}_in_bg", user.isInBackground)
+        editor.putLong("u_${user.mobileNumber}_bg_at", user.backgroundedAtMs)
+        editor.putLong("u_${user.mobileNumber}_last_active_at", user.lastActiveAtMs)
+        editor.putLong("u_${user.mobileNumber}_waiting_at", user.waitingStartedAtMs)
+        editor.putLong("u_${user.mobileNumber}_last_bet_at", user.lastBetAtMs)
+        editor.putString("u_${user.mobileNumber}_screen_label", user.currentScreenLabel)
 
         val currentMobiles = prefs.getStringSet("registered_user_mobiles", emptySet()) ?: emptySet()
         val newMobiles = HashSet(currentMobiles).apply { add(user.mobileNumber) }
@@ -3743,6 +3981,12 @@ class GameRepository private constructor(private val context: Context) {
         val kycAadhaar = SecurityCryptoHelper.decryptSensitive(prefs.getString("u_${mobile}_kyc_aadhaar", "") ?: "", mobile)
         val kycSubmittedAt = prefs.getLong("u_${mobile}_kyc_submitted_at", 0L)
         val kycRemarks = prefs.getString("u_${mobile}_kyc_remarks", "") ?: ""
+        val isInBackground = prefs.getBoolean("u_${mobile}_in_bg", false)
+        val backgroundedAtMs = prefs.getLong("u_${mobile}_bg_at", 0L)
+        val lastActiveAtMs = prefs.getLong("u_${mobile}_last_active_at", 0L)
+        val waitingStartedAtMs = prefs.getLong("u_${mobile}_waiting_at", 0L)
+        val lastBetAtMs = prefs.getLong("u_${mobile}_last_bet_at", 0L)
+        val currentScreenLabel = prefs.getString("u_${mobile}_screen_label", "") ?: ""
 
         return User(
             id = id,
@@ -3783,7 +4027,13 @@ class GameRepository private constructor(private val context: Context) {
             kycPanNumber = kycPan,
             kycAadhaarNumber = kycAadhaar,
             kycSubmittedAt = kycSubmittedAt,
-            kycRemarks = kycRemarks
+            kycRemarks = kycRemarks,
+            isInBackground = isInBackground,
+            backgroundedAtMs = backgroundedAtMs,
+            lastActiveAtMs = lastActiveAtMs,
+            waitingStartedAtMs = waitingStartedAtMs,
+            lastBetAtMs = lastBetAtMs,
+            currentScreenLabel = currentScreenLabel
         )
     }
 
@@ -4456,6 +4706,12 @@ class GameRepository private constructor(private val context: Context) {
             val kycAadhaarNumber = readFirestoreString(doc, "kycAadhaarNumber") ?: (local?.kycAadhaarNumber ?: "")
             val kycSubmittedAt = readFirestoreLong(doc, "kycSubmittedAt") ?: (local?.kycSubmittedAt ?: 0L)
             val kycRemarks = readFirestoreString(doc, "kycRemarks") ?: (local?.kycRemarks ?: "")
+            val isInBackground = readFirestoreBoolean(doc, "isInBackground") ?: (local?.isInBackground ?: false)
+            val backgroundedAtMs = readFirestoreLong(doc, "backgroundedAtMs") ?: (local?.backgroundedAtMs ?: 0L)
+            val lastActiveAtMs = readFirestoreLong(doc, "lastActiveAtMs") ?: (local?.lastActiveAtMs ?: 0L)
+            val waitingStartedAtMs = readFirestoreLong(doc, "waitingStartedAtMs") ?: (local?.waitingStartedAtMs ?: 0L)
+            val lastBetAtMs = readFirestoreLong(doc, "lastBetAtMs") ?: (local?.lastBetAtMs ?: 0L)
+            val currentScreenLabel = readFirestoreString(doc, "currentScreenLabel") ?: (local?.currentScreenLabel ?: "")
 
             User(
                 id = id,
@@ -4496,7 +4752,13 @@ class GameRepository private constructor(private val context: Context) {
                 kycPanNumber = kycPanNumber,
                 kycAadhaarNumber = kycAadhaarNumber,
                 kycSubmittedAt = kycSubmittedAt,
-                kycRemarks = kycRemarks
+                kycRemarks = kycRemarks,
+                isInBackground = isInBackground,
+                backgroundedAtMs = backgroundedAtMs,
+                lastActiveAtMs = lastActiveAtMs,
+                waitingStartedAtMs = waitingStartedAtMs,
+                lastBetAtMs = lastBetAtMs,
+                currentScreenLabel = currentScreenLabel
             )
         } catch (e: Exception) {
             Log.e("GameRepo", "Failed parsing user doc ${doc.id}: ${e.message}")
@@ -4847,6 +5109,12 @@ class GameRepository private constructor(private val context: Context) {
             "kycAadhaarNumber" to user.kycAadhaarNumber,
             "kycSubmittedAt" to user.kycSubmittedAt,
             "kycRemarks" to user.kycRemarks,
+            "isInBackground" to user.isInBackground,
+            "backgroundedAtMs" to user.backgroundedAtMs,
+            "lastActiveAtMs" to user.lastActiveAtMs,
+            "waitingStartedAtMs" to user.waitingStartedAtMs,
+            "lastBetAtMs" to user.lastBetAtMs,
+            "currentScreenLabel" to user.currentScreenLabel,
             "lastUpdatedAt" to now
         )
         // Never overwrite an old real user name in Firestore with a generic placeholder name
@@ -5252,11 +5520,23 @@ class GameRepository private constructor(private val context: Context) {
         val userName = curUser?.name ?: "Player"
         val userMrp = curUser?.wallet?.totalBalance ?: 0.0
         val userMobile = curUser?.mobileNumber ?: ""
-        val hasBet = rt.activeBet1 != null || rt.activeBet2 != null
+        val activeBetAmt = (rt.activeBet1 ?: 0.0) + (rt.activeBet2 ?: 0.0)
+        val queuedBetAmt = (rt.queuedBet1 ?: 0.0) + (rt.queuedBet2 ?: 0.0)
+        val hasBet = activeBetAmt > 0.0
         _activeFlightUserId.value = userId
         _activeFlightUserName.value = userName
         _activeFlightUserMrp.value = userMrp
         if (userMobile.isNotBlank()) _activeFlightUserMobile.value = userMobile
+        _activeFlightUserBetAmount.value = activeBetAmt
+        _activeFlightUserQueuedAmount.value = queuedBetAmt
+        if (curUser != null) {
+            _activeFlightUserInBackground.value = curUser.isInBackground
+            _activeFlightUserBackgroundedAtMs.value = curUser.backgroundedAtMs
+            _activeFlightUserLastActiveAtMs.value = curUser.lastActiveAtMs
+            _activeFlightUserWaitingSinceMs.value = curUser.waitingStartedAtMs
+            _activeFlightUserLastBetAtMs.value = curUser.lastBetAtMs
+            _activeFlightUserScreenLabel.value = curUser.currentScreenLabel
+        }
         if (provider == _adminConfig.value.selectedAviatorProvider) {
             _aviatorTargetCrashDisplay.value = targetCrash
         }
@@ -5274,7 +5554,15 @@ class GameRepository private constructor(private val context: Context) {
             "ownerWalletMrp" to userMrp,
             "ownerMobile" to userMobile,
             "ownerHasBet" to hasBet,
+            "ownerActiveBetAmount" to activeBetAmt,
+            "ownerQueuedBetAmount" to queuedBetAmt,
             "ownerOnAviator" to isOnAviatorScreen,
+            "ownerInBackground" to (curUser?.isInBackground ?: false),
+            "ownerBackgroundedAtMs" to (curUser?.backgroundedAtMs ?: 0L),
+            "ownerLastActiveAtMs" to (curUser?.lastActiveAtMs ?: 0L),
+            "ownerWaitingSinceMs" to (curUser?.waitingStartedAtMs ?: 0L),
+            "ownerLastBetAtMs" to (curUser?.lastBetAtMs ?: 0L),
+            "ownerScreenLabel" to (curUser?.currentScreenLabel ?: ""),
             "providerId" to provider.id,
             "providerName" to provider.brandName,
             "serverSeedHash" to rt.roundServerHash,
@@ -5584,22 +5872,34 @@ class GameRepository private constructor(private val context: Context) {
     private fun processQueuedAviatorBets(provider: AviatorProvider = _adminConfig.value.selectedAviatorProvider) {
         val rt = runtimeFor(provider)
         val q1 = rt.queuedBet1
-        if (q1 != null) {
+        val q1Id = rt.queuedBet1Id
+        if (q1 != null || q1Id != null) {
             rt.queuedBet1 = null
+            rt.queuedBet1Id = null
             if (provider == _adminConfig.value.selectedAviatorProvider) {
                 _myQueuedAviatorBet1.value = null
             }
-            if (rt.activeBet1 == null) {
+            if (q1Id != null) {
+                _liveAviatorBets.value = _liveAviatorBets.value.filterNot { it.betId == q1Id }
+                firestore?.collection("aviatorBets")?.document(q1Id)?.delete()
+            }
+            if (q1 != null && rt.activeBet1 == null) {
                 placeAviatorBet(q1, panelIndex = 1, targetProvider = provider)
             }
         }
         val q2 = rt.queuedBet2
-        if (q2 != null) {
+        val q2Id = rt.queuedBet2Id
+        if (q2 != null || q2Id != null) {
             rt.queuedBet2 = null
+            rt.queuedBet2Id = null
             if (provider == _adminConfig.value.selectedAviatorProvider) {
                 _myQueuedAviatorBet2.value = null
             }
-            if (rt.activeBet2 == null) {
+            if (q2Id != null) {
+                _liveAviatorBets.value = _liveAviatorBets.value.filterNot { it.betId == q2Id }
+                firestore?.collection("aviatorBets")?.document(q2Id)?.delete()
+            }
+            if (q2 != null && rt.activeBet2 == null) {
                 placeAviatorBet(q2, panelIndex = 2, targetProvider = provider)
             }
         }
@@ -5752,6 +6052,20 @@ class GameRepository private constructor(private val context: Context) {
                     generateSimulatedBets(provider)
                     processQueuedAviatorBets(provider)
                     if (isSelectedProvider) {
+                        if (!isAdminMonitorOnly && isOnAviatorScreen && rt.activeBet1 == null && rt.activeBet2 == null) {
+                            val waitNow = System.currentTimeMillis()
+                            _currentUser.value?.let { cur ->
+                                val waitedUser = cur.copy(
+                                    waitingStartedAtMs = waitNow,
+                                    lastActiveAtMs = waitNow,
+                                    currentScreenLabel = provider.brandName
+                                )
+                                _currentUser.value = waitedUser
+                                updateUserInList(waitedUser)
+                                _activeFlightUserWaitingSinceMs.value = waitNow
+                                _activeFlightUserLastActiveAtMs.value = waitNow
+                            }
+                        }
                         syncActiveProviderToPublicFlows(provider)
                         if (canLeadCloud) {
                             broadcastAviatorState("WAITING_BETS", 1.00, 5, rt.targetCrash, provider)
@@ -5825,15 +6139,35 @@ class GameRepository private constructor(private val context: Context) {
     ) {
         val clean = targetMultiplier?.takeIf { it >= 1.05 }?.let { round2(it) }
         val rt = runtimeFor(targetProvider)
-        if (panelIndex == 1) {
+        val targetBetIds = if (panelIndex == 1) {
             rt.autoCashout1 = clean
             if (targetProvider == _adminConfig.value.selectedAviatorProvider) {
                 _aviatorAutoCashout1.value = clean
             }
+            listOfNotNull(rt.activeBet1Id, rt.queuedBet1Id)
         } else {
             rt.autoCashout2 = clean
             if (targetProvider == _adminConfig.value.selectedAviatorProvider) {
                 _aviatorAutoCashout2.value = clean
+            }
+            listOfNotNull(rt.activeBet2Id, rt.queuedBet2Id)
+        }
+        if (targetBetIds.isNotEmpty()) {
+            _liveAviatorBets.value = _liveAviatorBets.value.map { bet ->
+                if (bet.betId in targetBetIds) {
+                    val basePrefix = if (bet.status == "QUEUED") {
+                        "Panel $panelIndex • Next Round (₹${bet.amount.toInt()})"
+                    } else {
+                        "Panel $panelIndex (₹${bet.amount.toInt()})"
+                    }
+                    val updatedDetails = basePrefix + (clean?.let { " • Auto ${it}x" } ?: "")
+                    val updates = hashMapOf<String, Any>(
+                        "betDetails" to updatedDetails,
+                        "autoCashoutTarget" to (clean ?: com.google.firebase.firestore.FieldValue.delete())
+                    )
+                    firestore?.collection("aviatorBets")?.document(bet.betId)?.update(updates)
+                    bet.copy(autoCashoutTarget = clean, betDetails = updatedDetails)
+                } else bet
             }
         }
         publishProviderPublicState(targetProvider)
@@ -5845,20 +6179,78 @@ class GameRepository private constructor(private val context: Context) {
         targetProvider: AviatorProvider = _adminConfig.value.selectedAviatorProvider
     ): Boolean {
         val user = _currentUser.value ?: return false
+        if (user.isFrozen) return false
         val rt = runtimeFor(targetProvider)
         val isSelected = targetProvider == _adminConfig.value.selectedAviatorProvider
         if (amount <= 0.0 || user.wallet.totalBalance < amount) return false
         if (rt.state == AviatorState.WAITING_BETS) {
             return placeAviatorBet(amount, panelIndex, targetProvider)
         }
+        val prevQueuedId = if (panelIndex == 1) rt.queuedBet1Id else rt.queuedBet2Id
+        if (prevQueuedId != null) {
+            _liveAviatorBets.value = _liveAviatorBets.value.filterNot { it.betId == prevQueuedId }
+            firestore?.collection("aviatorBets")?.document(prevQueuedId)?.delete()
+        }
+        val autoTarget = if (panelIndex == 1) rt.autoCashout1 else rt.autoCashout2
+        val queuedBetId = "QBET_${System.currentTimeMillis()}_${user.id.takeLast(4)}_p$panelIndex"
+        val walletMrp = user.wallet.totalBalance
+        val queuedRecord = AviatorLiveBetRecord(
+            betId = queuedBetId,
+            userId = user.id,
+            userName = "${user.name} (Bet $panelIndex)",
+            userMobile = user.mobileNumber,
+            amount = amount,
+            status = "QUEUED",
+            timestamp = System.currentTimeMillis(),
+            isRealPlayer = true,
+            gameName = "✈️ ${targetProvider.brandName}",
+            betDetails = "Panel $panelIndex • Next Round (₹${amount.toInt()})" + (autoTarget?.let { " • Auto ${it}x" } ?: ""),
+            autoCashoutTarget = autoTarget,
+            roundId = rt.roundId,
+            userWalletMrp = walletMrp
+        )
         if (panelIndex == 1) {
             rt.queuedBet1 = amount
+            rt.queuedBet1Id = queuedBetId
             if (isSelected) _myQueuedAviatorBet1.value = amount
         } else {
             rt.queuedBet2 = amount
+            rt.queuedBet2Id = queuedBetId
             if (isSelected) _myQueuedAviatorBet2.value = amount
         }
+        val betNow = System.currentTimeMillis()
+        val updatedUserWithBet = user.copy(
+            lastBetAtMs = betNow,
+            lastActiveAtMs = betNow,
+            isInBackground = false
+        )
+        _currentUser.value = updatedUserWithBet
+        updateUserInList(updatedUserWithBet)
+        _activeFlightUserLastBetAtMs.value = betNow
+        _activeFlightUserLastActiveAtMs.value = betNow
+        _liveAviatorBets.value = (listOf(queuedRecord) + _liveAviatorBets.value.filter { it.betId != queuedBetId }).take(50)
+        val cloudQueued = hashMapOf<String, Any>(
+            "betId" to queuedRecord.betId,
+            "userId" to queuedRecord.userId,
+            "userName" to queuedRecord.userName,
+            "userMobile" to queuedRecord.userMobile,
+            "amount" to queuedRecord.amount,
+            "status" to "QUEUED",
+            "timestamp" to queuedRecord.timestamp,
+            "isRealPlayer" to true,
+            "gameName" to queuedRecord.gameName,
+            "betDetails" to queuedRecord.betDetails,
+            "roundId" to queuedRecord.roundId,
+            "userWalletMrp" to walletMrp
+        )
+        if (autoTarget != null) {
+            cloudQueued["autoCashoutTarget"] = autoTarget
+        }
+        firestore?.collection("aviatorBets")?.document(queuedBetId)?.set(cloudQueued)
         publishProviderPublicState(targetProvider)
+        if (isSelected) {
+            broadcastAviatorState(rt.state.name, rt.multiplier, rt.countdown, rt.targetCrash, targetProvider)
+        }
         return true
     }
 
@@ -5868,14 +6260,23 @@ class GameRepository private constructor(private val context: Context) {
     ) {
         val rt = runtimeFor(targetProvider)
         val isSelected = targetProvider == _adminConfig.value.selectedAviatorProvider
-        if (panelIndex == 1) {
+        val cancelledQueueId = if (panelIndex == 1) {
             rt.queuedBet1 = null
             if (isSelected) _myQueuedAviatorBet1.value = null
+            rt.queuedBet1Id.also { rt.queuedBet1Id = null }
         } else {
             rt.queuedBet2 = null
             if (isSelected) _myQueuedAviatorBet2.value = null
+            rt.queuedBet2Id.also { rt.queuedBet2Id = null }
+        }
+        if (cancelledQueueId != null) {
+            _liveAviatorBets.value = _liveAviatorBets.value.filterNot { it.betId == cancelledQueueId }
+            firestore?.collection("aviatorBets")?.document(cancelledQueueId)?.delete()
         }
         publishProviderPublicState(targetProvider)
+        if (isSelected) {
+            broadcastAviatorState(rt.state.name, rt.multiplier, rt.countdown, rt.targetCrash, targetProvider)
+        }
     }
 
     fun cancelAviatorBet(
@@ -5939,7 +6340,7 @@ class GameRepository private constructor(private val context: Context) {
         if (panelIndex == 2 && rt.activeBet2 != null) return false
         if (user.wallet.totalBalance < amount || amount <= 0) return false
 
-        deductBetAmount(amount, "${targetProvider.brandName} Bet $panelIndex Placed")
+        deductBetAmount(amount, "${targetProvider.brandName} Bet $panelIndex Placed", recordLiveBet = false)
         if (panelIndex == 1) {
             rt.activeBet1 = amount
             rt.wonAmount1 = null
@@ -6107,6 +6508,9 @@ class GameRepository private constructor(private val context: Context) {
             }
         }
         publishProviderPublicState(targetProvider)
+        if (isSelected) {
+            broadcastAviatorState(rt.state.name, rt.multiplier, rt.countdown, rt.targetCrash, targetProvider)
+        }
 
         // Update exact live bet record in Admin view & Cloud
         _liveAviatorBets.value = _liveAviatorBets.value.map { b ->
@@ -6247,12 +6651,12 @@ class GameRepository private constructor(private val context: Context) {
             _simulatedLobbyBets.value = bets
         }
 
-        // liveAviatorBets contains strictly REAL active player bets
+        // liveAviatorBets contains strictly REAL active & queued player bets (plus recent settled history)
         _liveAviatorBets.value = _liveAviatorBets.value.filter {
             it.isRealPlayer &&
             !it.betId.startsWith("TEST_") &&
             !it.userName.contains("Rahul Verma") &&
-            (it.status == "ACTIVE" || (System.currentTimeMillis() - it.timestamp) < 180000)
+            (it.status == "ACTIVE" || it.status == "QUEUED" || (System.currentTimeMillis() - it.timestamp) < 180000)
         }
     }
 
@@ -11354,7 +11758,7 @@ class GameRepository private constructor(private val context: Context) {
     // INTERNAL UTILITIES
     // =========================================================================
 
-    fun deductBetAmount(amount: Double, reason: String): Boolean {
+    fun deductBetAmount(amount: Double, reason: String, recordLiveBet: Boolean = true): Boolean {
         val user = _currentUser.value ?: return false
         if (user.wallet.totalBalance < amount || amount <= 0.0) return false
         var remaining = amount
@@ -11377,11 +11781,17 @@ class GameRepository private constructor(private val context: Context) {
             bonusBalance = user.wallet.bonusBalance - bonusDeduct
         )
 
+        val betNow = System.currentTimeMillis()
         val updatedUser = user.copy(
             wallet = updatedWallet,
-            totalGamesPlayed = user.totalGamesPlayed + 1
+            totalGamesPlayed = user.totalGamesPlayed + 1,
+            lastBetAtMs = betNow,
+            lastActiveAtMs = betNow,
+            isInBackground = false
         )
         _currentUser.value = updatedUser
+        _activeFlightUserLastBetAtMs.value = betNow
+        _activeFlightUserLastActiveAtMs.value = betNow
         updateUserInList(updatedUser)
         syncUserToCloud(updatedUser)
         saveUserLocal(updatedUser)
@@ -11398,6 +11808,10 @@ class GameRepository private constructor(private val context: Context) {
                 remarks = reason
             )
         )
+
+        if (!recordLiveBet) {
+            return true
+        }
 
         // Parse Game Name from Reason
         val gameDisplayName = when {
@@ -11438,6 +11852,7 @@ class GameRepository private constructor(private val context: Context) {
 
         // Live Real Player Bet Recording for Master Admin Panel
         val betId = "BET_${System.currentTimeMillis()}_${user.id.takeLast(4)}"
+        val postBetMrp = updatedUser.wallet.totalBalance
         val liveRecord = AviatorLiveBetRecord(
             betId = betId,
             userId = user.id,
@@ -11448,7 +11863,8 @@ class GameRepository private constructor(private val context: Context) {
             timestamp = System.currentTimeMillis(),
             isRealPlayer = true,
             gameName = gameDisplayName,
-            betDetails = reason
+            betDetails = reason,
+            userWalletMrp = postBetMrp
         )
         _liveAviatorBets.value = (listOf(liveRecord) + _liveAviatorBets.value.filter { it.betId != liveRecord.betId }).take(50)
 
@@ -11464,7 +11880,8 @@ class GameRepository private constructor(private val context: Context) {
                 "timestamp" to liveRecord.timestamp,
                 "isRealPlayer" to true,
                 "gameName" to gameDisplayName,
-                "betDetails" to reason
+                "betDetails" to reason,
+                "userWalletMrp" to postBetMrp
             )
         )
 

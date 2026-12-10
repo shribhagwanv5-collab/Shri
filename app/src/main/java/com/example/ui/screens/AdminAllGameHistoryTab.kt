@@ -136,6 +136,7 @@ fun AdminAllGameHistoryTab(
                 val badge = when (bet.status) {
                     "CASHED_OUT", "WON" -> "WON (${String.format(Locale.US, "%.2f", bet.cashedOutMultiplier ?: 1.0)}x)"
                     "CRASHED", "LOST" -> "CRASHED"
+                    "QUEUED" -> "QUEUED NEXT"
                     else -> "ACTIVE"
                 }
                 list.add(

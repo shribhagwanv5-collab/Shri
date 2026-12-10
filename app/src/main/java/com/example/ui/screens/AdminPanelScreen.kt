@@ -41,6 +41,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.asImageBitmap
@@ -4832,6 +4833,14 @@ fun UsersControlTab(
     var adjustWalletType by remember { mutableStateOf("DEPOSIT") }
     var showAdjustDialog by remember { mutableStateOf(false) }
 
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            kotlinx.coroutines.delay(1000L)
+            nowMs = System.currentTimeMillis()
+        }
+    }
+
     val dummyMobiles = remember { setOf("9876543210", "9823001122", "9711883344") }
     val filteredUsers = remember(users, searchQuery) {
         val matching = if (searchQuery.isBlank()) users
@@ -5031,6 +5040,59 @@ fun UsersControlTab(
                                         fontWeight = FontWeight.Bold,
                                         maxLines = 1,
                                         softWrap = false,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                                val (bgBadgeText, bgBadgeColor) = when {
+                                    user.isInBackground && user.backgroundedAtMs > 0L ->
+                                        "⚫ BG Band: ${formatElapsedAgoShort(user.backgroundedAtMs, nowMs)}" to NeonRed
+                                    user.lastActiveAtMs > 0L && (nowMs - user.lastActiveAtMs) <= 45_000L -> {
+                                        val lastBgSuffix = if (user.backgroundedAtMs > 0L) {
+                                            " • Last BG: ${formatElapsedAgoShort(user.backgroundedAtMs, nowMs)}"
+                                        } else ""
+                                        "🟢 Live$lastBgSuffix" to NeonGreen
+                                    }
+                                    user.backgroundedAtMs > 0L ->
+                                        "⚫ Last BG: ${formatElapsedAgoShort(user.backgroundedAtMs, nowMs)}" to WarningOrange
+                                    user.lastActiveAtMs > 0L ->
+                                        "⚫ Last Seen: ${formatElapsedAgoShort(user.lastActiveAtMs, nowMs)}" to TextSecondary
+                                    else -> "⚪ BG: No Data" to TextSecondary
+                                }
+                                Surface(
+                                    color = bgBadgeColor.copy(alpha = 0.16f),
+                                    shape = RoundedCornerShape(4.dp)
+                                ) {
+                                    Text(
+                                        text = bgBadgeText,
+                                        color = bgBadgeColor,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                                val waitBadgeText = buildString {
+                                    if (user.waitingStartedAtMs > 0L) {
+                                        append("⏳ Wait: ${formatElapsedAgoShort(user.waitingStartedAtMs, nowMs)}")
+                                    } else {
+                                        append("⏳ Wait: —")
+                                    }
+                                    if (user.lastBetAtMs > 0L) {
+                                        append(" • 🎯 Bet: ${formatElapsedAgoShort(user.lastBetAtMs, nowMs)}")
+                                    }
+                                }
+                                Surface(
+                                    color = ChampagneGold.copy(alpha = 0.14f),
+                                    shape = RoundedCornerShape(4.dp)
+                                ) {
+                                    Text(
+                                        text = waitBadgeText,
+                                        color = ChampagneGold,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                     )
                                 }

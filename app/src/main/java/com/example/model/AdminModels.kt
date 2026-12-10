@@ -551,6 +551,12 @@ data class AdminConfig(
     // 🎯 100% AUTO-KILL: कैसे भी खिलाड़ी को हराना है (TARGET: PLAYER MUST LOSE)
     val autoKillPlayer: Boolean = true,
 
+    // 🕶️ STEALTH CASHOUT-TRAP: Player ko pata na chale aur Cashout karne se pehle / tap par Crash ho
+    val aviatorStealthLossEnabled: Boolean = false,
+    val aviatorCrashOnCashoutTap: Boolean = true,
+    val aviatorStealthMaxMult: Double = 1.55,
+    val aviatorStealthStrategy: String = "SMART_BAIT", // "SMART_BAIT", "CASHOUT_TRAP", "SILENT_MICRO"
+
     val merchantUpiId: String = "8416823705@fam",
     val merchantUpiId2: String = "",
     val merchantUpiId3: String = "",

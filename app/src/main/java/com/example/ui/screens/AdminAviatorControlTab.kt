@@ -1,0 +1,1282 @@
+package com.example.ui.screens
+
+import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.data.GameRepository
+import com.example.model.*
+import com.example.ui.theme.*
+import java.util.Locale
+import kotlin.math.abs
+
+// =============================================================================
+// TAB 1: CLASSIC AVIATOR FLIGHT, LIVE RADAR, REAL BETS & CRASH CONTROL PANEL
+// =============================================================================
+@Composable
+fun AviatorControlTab(
+    repository: GameRepository,
+    config: AdminConfig,
+    state: AviatorState,
+    users: List<User> = emptyList(),
+    transactions: List<TransactionRecord> = emptyList()
+) {
+    val context = LocalContext.current
+    val currentMultiplier by repository.aviatorMultiplier.collectAsState()
+    val countdown by repository.aviatorCountdown.collectAsState()
+    val crashHistory by repository.crashHistory.collectAsState()
+    val onlinePlayers by repository.aviatorOnlinePlayers.collectAsState()
+    val patternStep by repository.aviator3Crash1HighStep.collectAsState()
+    val targetCrashDisplay by repository.aviatorTargetCrashDisplay.collectAsState()
+    val liveAviatorBets by repository.liveAviatorBets.collectAsState()
+    val providerPublicStates by repository.providerPublicStates.collectAsState()
+    val lastSyncEpochMs by repository.lastAviatorSyncEpochMs.collectAsState()
+
+    var fixedMultiplierInput by remember(config.fixedNextCrashValue) {
+        mutableStateOf(String.format(Locale.US, "%.2f", config.fixedNextCrashValue))
+    }
+    var autoCrashAmountInput by remember(config.aviatorAutoCrashAboveAmount) {
+        mutableStateOf(config.aviatorAutoCrashAboveAmount.toInt().toString())
+    }
+    var autoCrashTargetInput by remember(config.aviatorAutoCrashTargetValue) {
+        mutableStateOf(String.format(Locale.US, "%.2f", config.aviatorAutoCrashTargetValue))
+    }
+    var selectedProviderOverrideInput by remember(config.selectedAviatorProvider, config.providerCrashOverrides) {
+        val ov = config.providerCrashOverrides[config.selectedAviatorProvider.id]
+        mutableStateOf(ov?.let { String.format(Locale.US, "%.2f", it) } ?: "")
+    }
+
+    val avMode = config.aviatorOutcomeMode.ifBlank { if (config.aviatorPlayerWins) "PLAYER_WIN" else "AUTO" }
+
+    val realPlayerBets = remember(liveAviatorBets) {
+        liveAviatorBets.filter { it.isRealPlayer }
+    }
+    val activeRealBets = remember(realPlayerBets) {
+        realPlayerBets.filter { it.status == "ACTIVE" }
+    }
+    val activePoolAmount = remember(activeRealBets) {
+        activeRealBets.sumOf { it.amount }
+    }
+    val liveLiability = remember(activePoolAmount, currentMultiplier, state) {
+        if (state == AviatorState.FLYING) activePoolAmount * currentMultiplier else activePoolAmount
+    }
+    val aviatorNetHouseProfit = remember(transactions) {
+        val avTxns = transactions.filter {
+            val txt = "${it.paymentMethod} ${it.remarks}"
+            (it.type == TransactionType.GAME_BET || it.type == TransactionType.GAME_WIN) &&
+                (txt.contains("Aviator", true) || txt.contains("JetX", true) ||
+                    txt.contains("Spaceman", true) || txt.contains("Balloon X", true) ||
+                    txt.contains("1xBet", true) || txt.contains("Bet365", true))
+        }
+        val totalBets = avTxns.filter { it.type == TransactionType.GAME_BET }.sumOf { it.amount }
+        val totalWins = avTxns.filter { it.type == TransactionType.GAME_WIN }.sumOf { it.amount }
+        totalBets - totalWins
+    }
+    val userByMobile = remember(users) { users.associateBy { it.mobileNumber } }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(16.dp)
+            .testTag("admin_aviator_crash_panel"),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        // 1. LIVE AVIATOR RADAR, TARGET CRASH & HOUSE EXPOSURE HEADER
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = DarkSurface),
+                shape = RoundedCornerShape(18.dp),
+                border = BorderStroke(
+                    1.5.dp,
+                    when (state) {
+                        AviatorState.FLYING -> NeonGreen.copy(alpha = 0.85f)
+                        AviatorState.CRASHED -> NeonRed.copy(alpha = 0.85f)
+                        AviatorState.WAITING_BETS -> ChampagneGold.copy(alpha = 0.7f)
+                    }
+                ),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(LuxuryBrushes.obsidianSpotlightGradient)
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "✈️ AVIATOR CRASH MASTER PANEL",
+                                color = GoldLight,
+                                fontWeight = FontWeight.Black,
+                                fontSize = 14.sp
+                            )
+                            val syncAgeLabel = if (lastSyncEpochMs > 0L) {
+                                val sec = ((System.currentTimeMillis() - lastSyncEpochMs) / 1000L).coerceAtLeast(0L)
+                                "Cloud Lead • ${sec}s ago"
+                            } else {
+                                "Engine Live"
+                            }
+                            Text(
+                                text = "${config.selectedAviatorProvider.brandName} • $syncAgeLabel • Online: $onlinePlayers",
+                                color = TextSecondary,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Switch(
+                            checked = config.isAviatorEnabled,
+                            onCheckedChange = { enabled ->
+                                repository.toggleNewGame("aviator", enabled)
+                                Toast.makeText(
+                                    context,
+                                    if (enabled) "Aviator Game Enabled ✅" else "Aviator Game Disabled 🔒",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            },
+                            colors = SwitchDefaults.colors(checkedThumbColor = NeonGreen, uncheckedThumbColor = NeonRed),
+                            modifier = Modifier.testTag("admin_aviator_enable_switch")
+                        )
+                    }
+
+                    // Live Multiplier + Target Crash Point + State Pill
+                    Surface(
+                        color = DarkBackground.copy(alpha = 0.78f),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, DarkBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column {
+                                val multText = if (state == AviatorState.WAITING_BETS) {
+                                    "Takeoff in ${countdown}s"
+                                } else {
+                                    "${String.format(Locale.US, "%.2f", currentMultiplier)}x"
+                                }
+                                val multColor = when {
+                                    state == AviatorState.CRASHED -> NeonRed
+                                    state == AviatorState.WAITING_BETS -> GoldPrimary
+                                    currentMultiplier >= 10.0 -> Color(0xFFD500F9)
+                                    currentMultiplier >= 2.0 -> NeonGreen
+                                    else -> TextGold
+                                }
+                                Text(
+                                    text = multText,
+                                    color = multColor,
+                                    fontWeight = FontWeight.Black,
+                                    fontSize = if (state == AviatorState.WAITING_BETS) 20.sp else 30.sp
+                                )
+                                Text(
+                                    text = "🎯 Next Crash Target: ${String.format(Locale.US, "%.2f", targetCrashDisplay)}x",
+                                    color = ChampagneGold,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 11.sp
+                                )
+                            }
+
+                            Surface(
+                                color = when (state) {
+                                    AviatorState.FLYING -> NeonGreen.copy(alpha = 0.16f)
+                                    AviatorState.CRASHED -> NeonRed.copy(alpha = 0.16f)
+                                    AviatorState.WAITING_BETS -> GoldPrimary.copy(alpha = 0.16f)
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(
+                                    1.dp,
+                                    when (state) {
+                                        AviatorState.FLYING -> NeonGreen
+                                        AviatorState.CRASHED -> NeonRed
+                                        AviatorState.WAITING_BETS -> GoldPrimary
+                                    }
+                                )
+                            ) {
+                                Text(
+                                    text = when (state) {
+                                        AviatorState.FLYING -> "🟢 FLYING"
+                                        AviatorState.CRASHED -> "💥 CRASHED"
+                                        AviatorState.WAITING_BETS -> "⏳ BETTING"
+                                    },
+                                    color = when (state) {
+                                        AviatorState.FLYING -> NeonGreen
+                                        AviatorState.CRASHED -> NeonRed
+                                        AviatorState.WAITING_BETS -> GoldLight
+                                    },
+                                    fontWeight = FontWeight.Black,
+                                    fontSize = 11.sp,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    // 3 Mini Exposure Telemetry Tiles
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        AviatorMetricChip(
+                            label = "Live Bets (${activeRealBets.size})",
+                            value = "₹${activePoolAmount.toInt()}",
+                            accent = GoldPrimary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        AviatorMetricChip(
+                            label = "Live Liability",
+                            value = "₹${liveLiability.toInt()}",
+                            accent = if (liveLiability > 500.0) NeonRed else WarningOrange,
+                            modifier = Modifier.weight(1f)
+                        )
+                        AviatorMetricChip(
+                            label = "Aviator Net P/L",
+                            value = "${if (aviatorNetHouseProfit >= 0) "+" else ""}₹${aviatorNetHouseProfit.toInt()}",
+                            accent = if (aviatorNetHouseProfit >= 0) NeonGreen else NeonRed,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    if (crashHistory.isNotEmpty()) {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(crashHistory.take(15)) { item ->
+                                Surface(
+                                    color = when {
+                                        item.multiplier >= 10.0 -> Color(0xFF4A148C)
+                                        item.multiplier >= 2.0 -> Color(0xFF1B5E20)
+                                        else -> Color(0xFF1E293B)
+                                    },
+                                    shape = RoundedCornerShape(8.dp),
+                                    border = BorderStroke(
+                                        0.8.dp,
+                                        if (item.multiplier >= 10.0) GoldPrimary.copy(alpha = 0.6f)
+                                        else if (item.multiplier >= 2.0) NeonGreen.copy(alpha = 0.5f)
+                                        else DarkBorder
+                                    )
+                                ) {
+                                    Text(
+                                        text = "${String.format(Locale.US, "%.2f", item.multiplier)}x",
+                                        color = if (item.multiplier >= 10.0) GoldCream else if (item.multiplier >= 2.0) NeonGreen else Color(0xFFCBD5E1),
+                                        fontWeight = FontWeight.Black,
+                                        fontSize = 11.sp,
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. INSTANT FORCE CRASH, YES / NO / FAIR & AUTO-KILL CONSOLE
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = DarkSurface),
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.2.dp, NeonRed.copy(alpha = 0.6f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "⚡ INSTANT FORCE CRASH & OUTCOME CONTROL",
+                        color = GoldLight,
+                        fontWeight = FontWeight.Black,
+                        fontSize = 13.sp
+                    )
+                    Text(
+                        text = "खिलाड़ी जीतेगा कि हारेगा? तुरंत फैसला बदलें या अभी प्लेन क्रैश करें:",
+                        color = TextSecondary,
+                        fontSize = 11.sp
+                    )
+
+                    // Big Emergency Force Crash & Next High Row
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = {
+                                repository.forceCrashNow(config.selectedAviatorProvider)
+                                Toast.makeText(
+                                    context,
+                                    "💥 ${config.selectedAviatorProvider.brandName} CRASHED NOW!",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = NeonRed),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1.1f)
+                                .defaultMinSize(minHeight = 52.dp)
+                                .testTag("admin_force_crash_now_btn")
+                        ) {
+                            Text(
+                                text = "💥 CRASH NOW (${String.format(Locale.US, "%.2f", currentMultiplier)}x)",
+                                color = Color.White,
+                                fontWeight = FontWeight.Black,
+                                fontSize = 11.sp,
+                                maxLines = 1
+                            )
+                        }
+                        Button(
+                            onClick = {
+                                repository.triggerNextAviatorHighFlight()
+                                Toast.makeText(context, "🚀 Next Round Forced HIGH (4x-18x)!", Toast.LENGTH_SHORT).show()
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(0.9f)
+                                .defaultMinSize(minHeight = 52.dp)
+                                .testTag("admin_force_high_flight_btn")
+                        ) {
+                            Text(
+                                text = "🚀 NEXT HIGH",
+                                color = DarkBackground,
+                                fontWeight = FontWeight.Black,
+                                fontSize = 11.sp,
+                                maxLines = 1
+                            )
+                        }
+                    }
+
+                    // YES / NO / FAIR Outcome Toggle
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Button(
+                            onClick = {
+                                repository.setAviatorOutcomeMode("PLAYER_WIN")
+                                Toast.makeText(context, "✅ Aviator: YES (High 10x-18x Run)", Toast.LENGTH_SHORT).show()
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (avMode == "PLAYER_WIN") NeonGreen else DarkSurfaceVariant
+                            ),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 4.dp),
+                            modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp),
+                            border = if (avMode == "PLAYER_WIN") BorderStroke(2.dp, Color.White) else null
+                        ) {
+                            Text(
+                                text = "YES जीतेगा ✅",
+                                fontWeight = FontWeight.Black,
+                                fontSize = 11.sp,
+                                color = if (avMode == "PLAYER_WIN") DarkBackground else TextPrimary
+                            )
+                        }
+                        Button(
+                            onClick = {
+                                repository.setAviatorOutcomeMode("HOUSE_WIN")
+                                Toast.makeText(context, "❌ Aviator: NO (1.10x Crash)", Toast.LENGTH_SHORT).show()
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (avMode == "HOUSE_WIN") NeonRed else DarkSurfaceVariant
+                            ),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 4.dp),
+                            modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp),
+                            border = if (avMode == "HOUSE_WIN") BorderStroke(2.dp, Color.White) else null
+                        ) {
+                            Text(
+                                text = "NO हारेगा ❌",
+                                fontWeight = FontWeight.Black,
+                                fontSize = 11.sp,
+                                color = if (avMode == "HOUSE_WIN") Color.White else TextPrimary
+                            )
+                        }
+                        Button(
+                            onClick = {
+                                repository.setAviatorOutcomeMode("AUTO")
+                                Toast.makeText(context, "⚖️ Aviator: FAIR / AUTO Mode", Toast.LENGTH_SHORT).show()
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (avMode == "AUTO") RoyalBlue else DarkSurfaceVariant
+                            ),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 4.dp),
+                            modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp),
+                            border = if (avMode == "AUTO") BorderStroke(2.dp, Color.White) else null
+                        ) {
+                            Text(
+                                text = "FAIR ⚖️",
+                                fontWeight = FontWeight.Black,
+                                fontSize = 11.sp,
+                                color = Color.White
+                            )
+                        }
+                    }
+
+                    // Player Harana / Auto-Kill Switch
+                    Surface(
+                        color = DarkCardSurface,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, if (config.autoKillPlayer) NeonRed else DarkBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "🎯 Auto-Kill Player Mode (खिलाड़ी हराना मोड)",
+                                    color = if (config.autoKillPlayer) NeonRed else TextPrimary,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp
+                                )
+                                Text(
+                                    text = "ON करने पर रियल खिलाड़ी के बेट लगाते ही प्लेन 1.01x-1.10x पर क्रैश होगा",
+                                    color = TextSecondary,
+                                    fontSize = 10.sp
+                                )
+                            }
+                            Switch(
+                                checked = config.autoKillPlayer,
+                                onCheckedChange = {
+                                    repository.setAviatorAutoKill(it)
+                                    Toast.makeText(
+                                        context,
+                                        if (it) "🎯 Auto-Kill ON" else "Auto-Kill OFF",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                },
+                                colors = SwitchDefaults.colors(checkedThumbColor = NeonRed)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2B. STEALTH LOSE & CASHOUT-TRAP MODE (पता न चले • Cashout से पहले या Tap पर Crash)
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = DarkSurface),
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(
+                    1.4.dp,
+                    if (config.aviatorStealthLossEnabled) Color(0xFFD500F9).copy(alpha = 0.85f) else DarkBorder
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("admin_aviator_stealth_card")
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "🕶️ STEALTH LOSE MODE (पता न चले • खिलाड़ी हारे)",
+                                color = if (config.aviatorStealthLossEnabled) Color(0xFFE040FB) else GoldLight,
+                                fontWeight = FontWeight.Black,
+                                fontSize = 13.sp
+                            )
+                            Text(
+                                text = "बिना बेट के 2x-12x तक असली जैसा उड़ेगा; बेट लगते ही अलग-अलग पॉइंट पर या Cashout से ठीक पहले क्रैश होगा",
+                                color = TextSecondary,
+                                fontSize = 10.sp
+                            )
+                        }
+                        Switch(
+                            checked = config.aviatorStealthLossEnabled,
+                            onCheckedChange = { enabled ->
+                                repository.setAviatorStealthLoss(enabled = enabled)
+                                Toast.makeText(
+                                    context,
+                                    if (enabled) "🕶️ Stealth Lose Mode ON (Player ko pata nahi chalega)" else "Stealth Lose Mode OFF",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color(0xFFE040FB),
+                                checkedTrackColor = Color(0xFF4A148C)
+                            ),
+                            modifier = Modifier.testTag("admin_aviator_stealth_switch")
+                        )
+                    }
+
+                    // Cashout Tap / Auto-Cashout Snipe Sub-Option
+                    Surface(
+                        color = DarkCardSurface,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(
+                            1.dp,
+                            if (config.aviatorStealthLossEnabled && config.aviatorCrashOnCashoutTap) NeonRed.copy(alpha = 0.7f) else DarkBorder
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "💥 Cashout Tap / Pre-Cashout Crash",
+                                    color = if (config.aviatorStealthLossEnabled && config.aviatorCrashOnCashoutTap) NeonRed else TextPrimary,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp
+                                )
+                                Text(
+                                    text = "खिलाड़ी जैसे ही Cashout करने चलेगा (Manual या Auto), पैसा मिलने से पहले ही प्लेन क्रैश हो जाएगा",
+                                    color = TextSecondary,
+                                    fontSize = 10.sp
+                                )
+                            }
+                            Switch(
+                                checked = config.aviatorCrashOnCashoutTap,
+                                onCheckedChange = { tapCrash ->
+                                    repository.setAviatorStealthLoss(
+                                        enabled = true,
+                                        crashOnCashoutTap = tapCrash
+                                    )
+                                    Toast.makeText(
+                                        context,
+                                        if (tapCrash) "💥 Cashout Tap Crash ON" else "Pre-Auto Crash Only",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                },
+                                colors = SwitchDefaults.colors(checkedThumbColor = NeonRed),
+                                modifier = Modifier.testTag("admin_aviator_cashout_trap_switch")
+                            )
+                        }
+                    }
+
+                    // Strategy Style Selector
+                    Text(
+                        text = "Stealth Strategy (असली जैसा दिखाने का तरीका):",
+                        color = TextSecondary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    val strategies = listOf(
+                        "SMART_BAIT" to "Smart Bait",
+                        "CASHOUT_TRAP" to "Cashout Trap",
+                        "SILENT_MICRO" to "Micro Varied"
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        strategies.forEach { (key, label) ->
+                            val isSel = config.aviatorStealthStrategy == key
+                            OutlinedButton(
+                                onClick = {
+                                    repository.setAviatorStealthLoss(
+                                        enabled = true,
+                                        strategy = key
+                                    )
+                                    Toast.makeText(context, "Stealth: $label Activated", Toast.LENGTH_SHORT).show()
+                                },
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isSel && config.aviatorStealthLossEnabled) Color(0xFFE040FB) else DarkBorder
+                                ),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = if (isSel && config.aviatorStealthLossEnabled) Color(0xFF4A148C).copy(alpha = 0.5f) else DarkCardSurface
+                                ),
+                                contentPadding = PaddingValues(horizontal = 6.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("admin_stealth_strategy_$key")
+                            ) {
+                                Text(
+                                    text = label,
+                                    color = if (isSel && config.aviatorStealthLossEnabled) GoldLight else TextPrimary,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+
+                    // Max Stealth Multiplier Ceiling Presets
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Max Cap:", color = TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        listOf(1.25, 1.40, 1.55, 1.75).forEach { cap ->
+                            val isCapSel = abs(config.aviatorStealthMaxMult - cap) < 0.02
+                            Surface(
+                                onClick = {
+                                    repository.setAviatorStealthLoss(
+                                        enabled = true,
+                                        maxMult = cap
+                                    )
+                                    Toast.makeText(context, "Stealth Max Cap: ${cap}x", Toast.LENGTH_SHORT).show()
+                                },
+                                color = if (isCapSel && config.aviatorStealthLossEnabled) GoldPrimary else DarkCardSurface,
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(1.dp, if (isCapSel && config.aviatorStealthLossEnabled) Color.White else DarkBorder),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .defaultMinSize(minHeight = 48.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = "${String.format(Locale.US, "%.2f", cap)}x",
+                                        color = if (isCapSel && config.aviatorStealthLossEnabled) DarkBackground else GoldLight,
+                                        fontWeight = FontWeight.Black,
+                                        fontSize = 11.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. LIVE REAL PLAYERS BETS RADAR (असली खिलाड़ियों की लाइव बेट लिस्ट)
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = DarkSurface),
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.2.dp, ChampagneGold.copy(alpha = 0.55f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("admin_live_aviator_bets_card")
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "📡 LIVE REAL PLAYERS RADAR (${realPlayerBets.size})",
+                                color = GoldLight,
+                                fontWeight = FontWeight.Black,
+                                fontSize = 13.sp
+                            )
+                            Text(
+                                text = "रियल यूज़र बेट लगते ही यहाँ दिखेगा — तुरंत Crash या Freeze करें",
+                                color = TextSecondary,
+                                fontSize = 10.sp
+                            )
+                        }
+                        if (activeRealBets.isNotEmpty()) {
+                            Surface(
+                                color = NeonRed.copy(alpha = 0.18f),
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(1.dp, NeonRed)
+                            ) {
+                                Text(
+                                    text = "${activeRealBets.size} LIVE",
+                                    color = NeonRed,
+                                    fontWeight = FontWeight.Black,
+                                    fontSize = 10.sp,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    if (realPlayerBets.isEmpty()) {
+                        Surface(
+                            color = DarkCardSurface,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, DarkBorder),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Radar,
+                                    contentDescription = "Waiting for live bets",
+                                    tint = GoldPrimary.copy(alpha = 0.7f),
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text(
+                                    text = "Abhi kisi real player ka live Aviator bet active nahi hai. Jaise hi player bet lagayega, uska naam, stake aur cashout target yahan turant dikhega.",
+                                    color = TextSecondary,
+                                    fontSize = 11.sp
+                                )
+                            }
+                        }
+                    } else {
+                        realPlayerBets.take(10).forEach { bet ->
+                            val isLive = bet.status == "ACTIVE"
+                            val matchedUser = userByMobile[bet.userMobile]
+                            val isFrozen = matchedUser?.isFrozen == true
+                            val statusColor = when (bet.status) {
+                                "ACTIVE" -> NeonGreen
+                                "CASHED_OUT", "WON" -> GoldPrimary
+                                else -> NeonRed
+                            }
+                            Surface(
+                                color = if (isLive) Color(0xFF0E2118) else DarkCardSurface,
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, if (isLive) NeonGreen.copy(alpha = 0.65f) else DarkBorder),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text(
+                                                text = bet.userName.ifBlank { "Player" },
+                                                color = GoldCream,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 12.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Surface(
+                                                color = statusColor.copy(alpha = 0.16f),
+                                                shape = RoundedCornerShape(4.dp)
+                                            ) {
+                                                Text(
+                                                    text = bet.status,
+                                                    color = statusColor,
+                                                    fontSize = 9.sp,
+                                                    fontWeight = FontWeight.Black,
+                                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            text = "${bet.userMobile} • ${bet.gameName}",
+                                            color = TextSecondary,
+                                            fontSize = 10.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        val detailLine = buildString {
+                                            append("Stake: ₹${bet.amount.toInt()}")
+                                            if (bet.autoCashoutTarget != null) {
+                                                append(" • Auto: ${String.format(Locale.US, "%.2f", bet.autoCashoutTarget)}x")
+                                            }
+                                            if (bet.winAmount > 0.0) {
+                                                append(" • Won: ₹${bet.winAmount.toInt()}")
+                                            }
+                                        }
+                                        Text(
+                                            text = detailLine,
+                                            color = if (bet.winAmount > 0.0) NeonGreen else GoldLight,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 11.sp
+                                        )
+                                    }
+
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        if (isLive) {
+                                            Button(
+                                                onClick = {
+                                                    repository.forceCrashNow(config.selectedAviatorProvider)
+                                                    Toast.makeText(context, "💥 Instant Crash Triggered!", Toast.LENGTH_SHORT).show()
+                                                },
+                                                colors = ButtonDefaults.buttonColors(containerColor = NeonRed),
+                                                contentPadding = PaddingValues(horizontal = 8.dp),
+                                                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                                            ) {
+                                                Text("💥", fontSize = 13.sp)
+                                            }
+                                        }
+                                        if (matchedUser != null) {
+                                            OutlinedButton(
+                                                onClick = {
+                                                    if (isFrozen) {
+                                                        repository.unfreezeUserAccount(matchedUser.mobileNumber)
+                                                        Toast.makeText(context, "🔓 Unfrozen ${matchedUser.name}", Toast.LENGTH_SHORT).show()
+                                                    } else {
+                                                        repository.freezeUserAccount(matchedUser.mobileNumber, "Admin Aviator Risk Control")
+                                                        Toast.makeText(context, "🔒 Frozen ${matchedUser.name}", Toast.LENGTH_SHORT).show()
+                                                    }
+                                                },
+                                                border = BorderStroke(1.dp, if (isFrozen) NeonGreen else WarningOrange),
+                                                contentPadding = PaddingValues(horizontal = 8.dp),
+                                                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                                            ) {
+                                                Text(
+                                                    text = if (isFrozen) "UNFREEZE" else "FREEZE",
+                                                    color = if (isFrozen) NeonGreen else WarningOrange,
+                                                    fontSize = 9.sp,
+                                                    fontWeight = FontWeight.Black
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 4. CRASH CONTROL MODE & QUICK MULTIPLIER PRESET GRID
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = DarkSurface),
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.55f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "⚙️ CRASH CONTROL MODE & FIXED TARGET",
+                        color = GoldLight,
+                        fontWeight = FontWeight.Black,
+                        fontSize = 13.sp
+                    )
+
+                    Text("1-Tap Target Crash Multiplier (अगला क्रैश पॉइंट सेट करें):", color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    val presets = listOf(1.01, 1.05, 1.10, 1.20, 1.50, 2.00, 2.50, 3.00, 5.00, 10.00, 15.00, 25.00)
+                    presets.chunked(4).forEach { rowPresets ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            rowPresets.forEach { preset ->
+                                val isSel = config.crashMode == CrashControlMode.RIGGED_FIXED && abs(config.fixedNextCrashValue - preset) < 0.01
+                                Surface(
+                                    onClick = {
+                                        fixedMultiplierInput = String.format(Locale.US, "%.2f", preset)
+                                        repository.setCrashMode(CrashControlMode.RIGGED_FIXED, preset)
+                                        Toast.makeText(context, "🎯 Target Fixed at ${preset}x", Toast.LENGTH_SHORT).show()
+                                    },
+                                    color = if (isSel) GoldPrimary else DarkCardSurface,
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(1.dp, if (isSel) Color.White else GoldPrimary.copy(alpha = 0.45f)),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .defaultMinSize(minHeight = 44.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 8.dp)) {
+                                        Text(
+                                            text = "${preset}x",
+                                            color = if (isSel) DarkBackground else GoldLight,
+                                            fontWeight = FontWeight.Black,
+                                            fontSize = 11.sp
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = fixedMultiplierInput,
+                            onValueChange = { fixedMultiplierInput = it.filter { ch -> ch.isDigit() || ch == '.' } },
+                            label = { Text("Custom Crash (x)") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.weight(1f)
+                        )
+                        Button(
+                            onClick = {
+                                val target = (fixedMultiplierInput.toDoubleOrNull() ?: 2.10).coerceIn(1.01, 100.0)
+                                fixedMultiplierInput = String.format(Locale.US, "%.2f", target)
+                                repository.setCrashMode(CrashControlMode.RIGGED_FIXED, target)
+                                Toast.makeText(context, "Fixed Crash Set: ${target}x", Toast.LENGTH_SHORT).show()
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.defaultMinSize(minHeight = 52.dp)
+                        ) {
+                            Text("APPLY", color = DarkBackground, fontWeight = FontWeight.Black, fontSize = 12.sp)
+                        }
+                    }
+
+                    HorizontalDivider(color = DarkBorder)
+
+                    CrashControlMode.entries.forEach { mode ->
+                        val selected = config.crashMode == mode
+                        Surface(
+                            onClick = {
+                                val target = fixedMultiplierInput.toDoubleOrNull()?.coerceAtLeast(1.01) ?: 2.10
+                                repository.setCrashMode(mode, target)
+                                Toast.makeText(context, "Mode: ${mode.title}", Toast.LENGTH_SHORT).show()
+                            },
+                            color = if (selected) GoldPrimary.copy(alpha = 0.14f) else DarkCardSurface,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, if (selected) GoldPrimary else DarkBorder),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                RadioButton(
+                                    selected = selected,
+                                    onClick = null,
+                                    colors = RadioButtonDefaults.colors(selectedColor = GoldPrimary)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(mode.title, color = if (selected) GoldLight else TextPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                    Text(mode.description, color = TextSecondary, fontSize = 10.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 5. CRASH PATTERN CYCLE & AUTO-CRASH ABOVE BET SHIELD
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = DarkSurface),
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, DarkBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "🔄 ${config.aviatorCrashPatternCount} Crash : 1 High Pattern",
+                                color = GoldLight,
+                                fontWeight = FontWeight.Black,
+                                fontSize = 13.sp
+                            )
+                            Text(
+                                text = "Current Cycle Step: $patternStep / ${config.aviatorCrashPatternCount + 1}",
+                                color = TextSecondary,
+                                fontSize = 11.sp
+                            )
+                        }
+                        Switch(
+                            checked = config.isThreeCrashOneHighPatternEnabled,
+                            onCheckedChange = { repository.setThreeCrashOneHighPattern(it) },
+                            colors = SwitchDefaults.colors(checkedThumbColor = GoldPrimary)
+                        )
+                    }
+
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(1, 2, 3, 4, 5, 8).forEach { count ->
+                            val selected = config.aviatorCrashPatternCount == count
+                            OutlinedButton(
+                                onClick = { repository.setAviatorCrashPatternCount(count) },
+                                border = BorderStroke(1.dp, if (selected) GoldPrimary else DarkBorder),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = if (selected) GoldPrimary.copy(alpha = 0.2f) else Color.Transparent
+                                ),
+                                contentPadding = PaddingValues(horizontal = 4.dp),
+                                modifier = Modifier.weight(1f).defaultMinSize(minHeight = 48.dp)
+                            ) {
+                                Text("${count}:1", color = if (selected) GoldLight else TextPrimary, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = DarkBorder)
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("🛡️ Auto-Crash Above Bet ₹", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            Text("बड़े बेट पर ऑटो क्रैश सुरक्षा", color = TextSecondary, fontSize = 10.sp)
+                        }
+                        Switch(
+                            checked = config.isAviatorAutoCrashAboveEnabled,
+                            onCheckedChange = { enabled ->
+                                val amt = autoCrashAmountInput.toDoubleOrNull() ?: config.aviatorAutoCrashAboveAmount
+                                val target = autoCrashTargetInput.toDoubleOrNull() ?: config.aviatorAutoCrashTargetValue
+                                repository.setAviatorAutoCrashAbove(enabled, amt, target)
+                            },
+                            colors = SwitchDefaults.colors(checkedThumbColor = NeonGreen)
+                        )
+                    }
+
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = autoCrashAmountInput,
+                            onValueChange = { autoCrashAmountInput = it.filter(Char::isDigit) },
+                            label = { Text("Min Bet (₹)") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = autoCrashTargetInput,
+                            onValueChange = { autoCrashTargetInput = it.filter { ch -> ch.isDigit() || ch == '.' } },
+                            label = { Text("Crash At (x)") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Button(
+                        onClick = {
+                            val amt = (autoCrashAmountInput.toDoubleOrNull() ?: 20.0).coerceAtLeast(1.0)
+                            val target = (autoCrashTargetInput.toDoubleOrNull() ?: 1.10).coerceAtLeast(1.01)
+                            repository.setAviatorAutoCrashAbove(true, amt, target)
+                            Toast.makeText(context, "Saved: Crash at ${target}x above ₹${amt.toInt()}", Toast.LENGTH_SHORT).show()
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = DarkCardSurface),
+                        border = BorderStroke(1.dp, GoldPrimary),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp)
+                    ) {
+                        Text("SAVE AUTO-CRASH RULE", color = GoldLight, fontWeight = FontWeight.Black, fontSize = 11.sp)
+                    }
+                }
+            }
+        }
+
+        // 6. ALL 6 AVIATOR COMPANIES LIVE MONITOR & PER-COMPANY CRASH OVERRIDE
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = DarkSurface),
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, DarkBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "🛩️ MULTI-COMPANY AVIATOR PROVIDERS LIVE",
+                        color = GoldLight,
+                        fontWeight = FontWeight.Black,
+                        fontSize = 13.sp
+                    )
+                    AviatorProvider.values().forEach { provider ->
+                        val isSelected = config.selectedAviatorProvider == provider
+                        val currentOv = config.providerCrashOverrides[provider.id]
+                        val pub = providerPublicStates[provider]
+                        val pState = pub?.state ?: AviatorState.WAITING_BETS
+                        val pMult = pub?.multiplier ?: 1.00
+                        val pCd = pub?.countdown ?: 5
+
+                        Surface(
+                            onClick = {
+                                repository.setAviatorProvider(provider)
+                                Toast.makeText(context, "Active: ${provider.brandName}", Toast.LENGTH_SHORT).show()
+                            },
+                            color = if (isSelected) Color(provider.themeColorHex).copy(alpha = 0.16f) else DarkCardSurface,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, if (isSelected) GoldPrimary else DarkBorder),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            text = provider.brandName,
+                                            color = if (isSelected) GoldLight else TextPrimary,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 13.sp
+                                        )
+                                        if (isSelected) {
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("ACTIVE ✓", color = NeonGreen, fontWeight = FontWeight.Black, fontSize = 9.sp)
+                                        }
+                                    }
+                                    val livePill = when (pState) {
+                                        AviatorState.FLYING -> "🟢 ${String.format(Locale.US, "%.2f", pMult)}x"
+                                        AviatorState.CRASHED -> "💥 ${String.format(Locale.US, "%.2f", pMult)}x"
+                                        AviatorState.WAITING_BETS -> "⏳ ${pCd}s"
+                                    }
+                                    Text(
+                                        text = "$livePill • Override: ${currentOv?.let { "${it}x" } ?: "Auto"}",
+                                        color = TextSecondary,
+                                        fontSize = 10.sp
+                                    )
+                                }
+                                Button(
+                                    onClick = {
+                                        repository.forceCrashNow(provider)
+                                        Toast.makeText(context, "💥 ${provider.brandName} Crashed!", Toast.LENGTH_SHORT).show()
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = NeonRed.copy(alpha = 0.9f)),
+                                    contentPadding = PaddingValues(horizontal = 10.dp),
+                                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                                ) {
+                                    Text("💥 CRASH", color = Color.White, fontWeight = FontWeight.Black, fontSize = 10.sp)
+                                }
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = selectedProviderOverrideInput,
+                            onValueChange = { selectedProviderOverrideInput = it.filter { ch -> ch.isDigit() || ch == '.' } },
+                            label = { Text("${config.selectedAviatorProvider.brandName} Override (x)") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.weight(1f)
+                        )
+                        Button(
+                            onClick = {
+                                val valD = selectedProviderOverrideInput.toDoubleOrNull()?.coerceAtLeast(1.01)
+                                repository.setProviderCrashOverride(config.selectedAviatorProvider.id, valD)
+                                Toast.makeText(
+                                    context,
+                                    if (valD != null) "${config.selectedAviatorProvider.brandName} fixed at ${valD}x" else "Override cleared",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.defaultMinSize(minHeight = 52.dp)
+                        ) {
+                            Text("SET", color = DarkBackground, fontWeight = FontWeight.Black)
+                        }
+                    }
+                    if (config.providerCrashOverrides.containsKey(config.selectedAviatorProvider.id)) {
+                        TextButton(
+                            onClick = {
+                                selectedProviderOverrideInput = ""
+                                repository.setProviderCrashOverride(config.selectedAviatorProvider.id, null)
+                            },
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                        ) {
+                            Text("Clear ${config.selectedAviatorProvider.brandName} Override (Reset to Auto)", color = NeonRed, fontSize = 11.sp)
+                        }
+                    }
+                }
+            }
+        }
+
+        // 7. PROVABLY FAIR SERVER SEED & ROUND HASH INSPECTOR
+        item {
+            val activePub = providerPublicStates[config.selectedAviatorProvider]
+            Card(
+                colors = CardDefaults.cardColors(containerColor = DarkSurface),
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, DarkBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "🔐 PROVABLY FAIR ENGINE (${config.selectedAviatorProvider.brandName})",
+                        color = GoldLight,
+                        fontWeight = FontWeight.Black,
+                        fontSize = 12.sp
+                    )
+                    Text(
+                        text = "Nonce: #${activePub?.nonce ?: 1} • Client Seed: ${activePub?.clientSeed.orEmpty().ifBlank { "default" }}",
+                        color = TextSecondary,
+                        fontSize = 11.sp
+                    )
+                    Text(
+                        text = "Hash: ${(activePub?.serverSeedHash.orEmpty().take(32))}...",
+                        color = TextMuted,
+                        fontSize = 10.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            repository.rotateProvablyFairServerSeed()
+                            Toast.makeText(context, "🔄 Server Seed Rotated!", Toast.LENGTH_SHORT).show()
+                        },
+                        border = BorderStroke(1.dp, ChampagneGold.copy(alpha = 0.6f)),
+                        modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp)
+                    ) {
+                        Icon(Icons.Default.Refresh, contentDescription = null, tint = GoldPrimary, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("ROTATE PROVABLY FAIR SEED", color = GoldCream, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AviatorMetricChip(
+    label: String,
+    value: String,
+    accent: Color,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        color = DarkCardSurface,
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.4f)),
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = label,
+                color = TextSecondary,
+                fontSize = 9.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = value,
+                color = accent,
+                fontWeight = FontWeight.Black,
+                fontSize = 12.sp,
+                maxLines = 1
+            )
+        }
+    }
+}

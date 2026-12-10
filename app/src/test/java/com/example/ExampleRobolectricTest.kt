@@ -1948,4 +1948,74 @@ class ExampleRobolectricTest {
     assertEquals(true, com.example.ui.components.matchesGameScreen(AppScreen.BLACKJACK_21, "Blackjack 21 Win (₹250)"))
     assertEquals(true, com.example.ui.components.matchesGameScreen(AppScreen.TEXAS_HOLDEM_POKER, "Texas Hold'em Poker Win"))
   }
+
+  @Test
+  fun aviatorStealthLossAndCashoutTapCrashWorks() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val instanceField = GameRepository::class.java.getDeclaredField("instance")
+    instanceField.isAccessible = true
+    instanceField.set(null, null)
+
+    val repo = GameRepository.getInstance(context)
+    repo.setAdminMonitorMode(false)
+    val mobile = "9876508899"
+    assertEquals(true, repo.loginWithMobile(mobile, "Stealth Tester").isSuccess)
+    repo.adminAdjustBalance(mobile, 5000.0, true, "DEPOSIT", "Stealth test seed")
+
+    // 1. Enable Stealth Loss + Cashout-Tap Crash and verify persistence across reload
+    repo.setAviatorStealthLoss(
+      enabled = true,
+      crashOnCashoutTap = true,
+      strategy = "CASHOUT_TRAP",
+      maxMult = 1.65
+    )
+    assertEquals(true, repo.adminConfig.value.aviatorStealthLossEnabled)
+    assertEquals(true, repo.adminConfig.value.aviatorCrashOnCashoutTap)
+    assertEquals(false, repo.adminConfig.value.autoKillPlayer)
+    assertEquals("CASHOUT_TRAP", repo.adminConfig.value.aviatorStealthStrategy)
+    assertEquals(1.65, repo.adminConfig.value.aviatorStealthMaxMult, 0.001)
+
+    instanceField.set(null, null)
+    val reloaded = GameRepository.getInstance(context)
+    reloaded.setAdminMonitorMode(false)
+    assertEquals(true, reloaded.adminConfig.value.aviatorStealthLossEnabled)
+    assertEquals(true, reloaded.adminConfig.value.aviatorCrashOnCashoutTap)
+    assertEquals("CASHOUT_TRAP", reloaded.adminConfig.value.aviatorStealthStrategy)
+    assertEquals(1.65, reloaded.adminConfig.value.aviatorStealthMaxMult, 0.001)
+
+    // Re-login user on reloaded instance
+    assertEquals(true, reloaded.loginWithMobile(mobile, "Stealth Tester").isSuccess)
+    val provider = com.example.model.AviatorProvider.SPRIBE
+    reloaded.setAviatorProvider(provider)
+
+    // 2. When player has Auto-Cashout at 1.50x, takeoff sets target crash strictly below 1.50x
+    reloaded.resetAviatorToWaitingForTest(provider)
+    reloaded.setAviatorAutoCashout(panelIndex = 1, targetMultiplier = 1.50, targetProvider = provider)
+    assertEquals(true, reloaded.placeAviatorBet(200.0, panelIndex = 1, targetProvider = provider))
+    val balAfterBet1 = reloaded.currentUser.value!!.wallet.totalBalance
+    reloaded.triggerAviatorTakeoffForTest(provider, multiplier = 1.24)
+    val stealthTarget = reloaded.aviatorTargetCrashDisplay.value
+    assertEquals(true, stealthTarget in 1.02..1.48)
+
+    // 3. Tapping manual Cashout while FLYING triggers immediate crash at current multiplier before payout
+    val cashoutAttempt = reloaded.cashOutAviator(panelIndex = 1, targetProvider = provider)
+    assertEquals(null, cashoutAttempt)
+    assertEquals(com.example.model.AviatorState.CRASHED, reloaded.aviatorState.value)
+    assertEquals(1.24, reloaded.aviatorMultiplier.value, 0.01)
+    assertEquals(balAfterBet1, reloaded.currentUser.value!!.wallet.totalBalance, 0.01)
+    assertEquals(null, reloaded.myActiveAviatorBet.value)
+
+    // 4. Disabling Stealth allows normal manual Cashout payout
+    reloaded.setAviatorStealthLoss(enabled = false)
+    reloaded.setAviatorOutcomeMode("AUTO")
+    reloaded.resetAviatorToWaitingForTest(provider)
+    reloaded.setAviatorAutoCashout(panelIndex = 1, targetMultiplier = null, targetProvider = provider)
+    assertEquals(true, reloaded.placeAviatorBet(100.0, panelIndex = 1, targetProvider = provider))
+    val balAfterBet2 = reloaded.currentUser.value!!.wallet.totalBalance
+    reloaded.triggerAviatorTakeoffForTest(provider, multiplier = 1.50)
+    val fairCashout = reloaded.cashOutAviator(panelIndex = 1, targetProvider = provider)
+    assertNotNull(fairCashout)
+    assertEquals(150.0, fairCashout!!, 0.01)
+    assertEquals(balAfterBet2 + 150.0, reloaded.currentUser.value!!.wallet.totalBalance, 0.01)
+  }
 }

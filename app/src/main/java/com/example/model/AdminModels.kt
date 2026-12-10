@@ -790,7 +790,8 @@ data class AviatorLiveBetRecord(
     val gameName: String = "Spribe Aviator ✈️",
     val betDetails: String = "Live Bet",
     val autoCashoutTarget: Double? = null,
-    val roundId: String = ""
+    val roundId: String = "",
+    val userWalletMrp: Double = 0.0
 )
 
 data class EmailAlertLog(

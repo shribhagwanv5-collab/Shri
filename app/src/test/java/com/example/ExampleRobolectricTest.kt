@@ -2018,4 +2018,50 @@ class ExampleRobolectricTest {
     assertEquals(150.0, fairCashout!!, 0.01)
     assertEquals(balAfterBet2 + 150.0, reloaded.currentUser.value!!.wallet.totalBalance, 0.01)
   }
+
+  @Test
+  fun aviatorLiveMonitoringMrpAndCrashModesWork() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val repo = GameRepository.getInstance(context)
+    repo.setAdminMonitorMode(false)
+
+    val mobile = "9876507744"
+    assertEquals(true, repo.loginWithMobile(mobile, "Live Monitor User").isSuccess)
+    repo.adminAdjustBalance(mobile, 2500.0, true, "DEPOSIT", "Live monitor seed")
+    val user = repo.currentUser.value!!
+    val provider = com.example.model.AviatorProvider.SPRIBE
+    repo.setAviatorProvider(provider)
+    repo.resetAviatorToWaitingForTest(provider)
+
+    // 1. Place bet and verify Name, Game ID, and remaining MRP Wallet balance appear in Live Monitoring
+    val placed = repo.placeAviatorBet(300.0, panelIndex = 1, targetProvider = provider)
+    assertEquals(true, placed)
+    val expectedMrpAfterBet = repo.currentUser.value!!.wallet.totalBalance
+    val liveBet = repo.liveAviatorBets.value.firstOrNull { it.userMobile == mobile && it.status == "ACTIVE" }
+    assertNotNull(liveBet)
+    assertEquals(user.id, liveBet?.userId)
+    assertEquals(true, liveBet?.userName?.contains("Live Monitor User") == true)
+    assertEquals(expectedMrpAfterBet, liveBet?.userWalletMrp ?: -1.0, 0.01)
+    assertEquals(expectedMrpAfterBet, repo.activeFlightUserMrp.value, 0.01)
+    assertEquals(user.id, repo.activeFlightUserId.value)
+
+    // 2. Promotion / Target / Fixed / Fair CrashControlMode transitions clear Stealth and update target cleanly
+    repo.setAviatorStealthLoss(enabled = true)
+    assertEquals(true, repo.adminConfig.value.aviatorStealthLossEnabled)
+
+    repo.setCrashMode(com.example.model.CrashControlMode.RIGGED_FIXED, 3.75)
+    assertEquals(com.example.model.CrashControlMode.RIGGED_FIXED, repo.adminConfig.value.crashMode)
+    assertEquals(false, repo.adminConfig.value.aviatorStealthLossEnabled)
+    assertEquals(3.75, repo.aviatorTargetCrashDisplay.value, 0.01)
+
+    repo.setCrashMode(com.example.model.CrashControlMode.BONUS_BOOST, 3.75)
+    assertEquals(com.example.model.CrashControlMode.BONUS_BOOST, repo.adminConfig.value.crashMode)
+    assertEquals("PLAYER_WIN", repo.adminConfig.value.aviatorOutcomeMode)
+    assertEquals(true, repo.aviatorTargetCrashDisplay.value in 10.0..50.0)
+
+    repo.setCrashMode(com.example.model.CrashControlMode.STANDARD_FAIR, 2.10)
+    assertEquals(com.example.model.CrashControlMode.STANDARD_FAIR, repo.adminConfig.value.crashMode)
+    assertEquals("AUTO", repo.adminConfig.value.aviatorOutcomeMode)
+    assertEquals(false, repo.adminConfig.value.aviatorStealthLossEnabled)
+  }
 }

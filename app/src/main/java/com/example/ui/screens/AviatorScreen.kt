@@ -162,9 +162,10 @@ fun AviatorScreen(
                             softWrap = false
                         )
                         Text(
-                            text = "${activeProvider.company} • ID: ${currentUser?.id ?: "SG-LIVE"}",
+                            text = "${currentUser?.name ?: "Player"} • ID: ${currentUser?.id ?: "SG-LIVE"}",
                             style = MaterialTheme.typography.labelSmall.copy(
-                                color = TextSecondary,
+                                color = GoldCream,
+                                fontWeight = FontWeight.SemiBold,
                                 fontSize = 9.sp
                             ),
                             maxLines = 1
@@ -202,19 +203,21 @@ fun AviatorScreen(
                     }
                 }
 
-                // Balance Chip
+                // Balance / Live MRP Chip
                 Surface(
                     color = DarkCardSurface,
                     shape = RoundedCornerShape(16.dp),
                     border = CardDefaults.outlinedCardBorder().copy(brush = Brush.horizontalGradient(listOf(DarkBorder, GoldPrimary.copy(alpha = 0.5f)))),
-                    modifier = Modifier.clickable { onNavigateToWallet() }
+                    modifier = Modifier
+                        .clickable { onNavigateToWallet() }
+                        .testTag("aviator_live_mrp_chip")
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                     ) {
                         Text(
-                            text = "₹${String.format("%.2f", walletBalance)}",
+                            text = "MRP ₹${String.format(Locale.US, "%.2f", walletBalance)}",
                             style = MaterialTheme.typography.labelLarge.copy(
                                 fontWeight = FontWeight.Black,
                                 color = TextGold

@@ -104,23 +104,35 @@ fun AviatorControlTab(
     val userByMobile = remember(users) { users.associateBy { it.mobileNumber } }
     val userById = remember(users) { users.associateBy { it.id } }
     val leadLiveBet = activeRealBets.firstOrNull()
-    val leadMatchedUser = remember(leadLiveBet, activeFlightUserMobile, activeFlightUserId, users) {
+    val recentFallbackBet = if (leadLiveBet == null && activeFlightUserId.isBlank()) realPlayerBets.firstOrNull() else null
+    val effectiveBet = leadLiveBet ?: recentFallbackBet
+    val leadMatchedUser = remember(effectiveBet, activeFlightUserMobile, activeFlightUserId, users) {
         when {
-            leadLiveBet != null -> userByMobile[leadLiveBet.userMobile] ?: userById[leadLiveBet.userId]
+            effectiveBet != null -> userByMobile[effectiveBet.userMobile] ?: userById[effectiveBet.userId]
             activeFlightUserMobile.isNotBlank() -> userByMobile[activeFlightUserMobile] ?: userById[activeFlightUserId]
             activeFlightUserId.isNotBlank() -> userById[activeFlightUserId]
             else -> null
         }
     }
-    val liveMonitorName = leadLiveBet?.userName?.substringBefore(" (Bet")?.ifBlank { "Player" }
+    val liveMonitorName = effectiveBet?.userName?.substringBefore(" (Bet")?.ifBlank { "Player" }
         ?: leadMatchedUser?.name?.ifBlank { activeFlightUserName }
         ?: activeFlightUserName.ifBlank { "Waiting Player" }
-    val liveMonitorGameId = leadMatchedUser?.id?.ifBlank { leadLiveBet?.userId ?: activeFlightUserId }
-        ?: leadLiveBet?.userId?.ifBlank { activeFlightUserId }
+    val liveMonitorGameId = leadMatchedUser?.id?.ifBlank { effectiveBet?.userId ?: activeFlightUserId }
+        ?: effectiveBet?.userId?.ifBlank { activeFlightUserId }
         ?: activeFlightUserId.ifBlank { "—" }
     val liveMonitorMrp = leadMatchedUser?.wallet?.totalBalance
-        ?: leadLiveBet?.userWalletMrp?.takeIf { it > 0.0 }
+        ?: effectiveBet?.userWalletMrp?.takeIf { it > 0.0 }
         ?: activeFlightUserMrp
+    var quickSubMode by remember(config.crashMode) {
+        mutableStateOf(
+            when (config.crashMode) {
+                CrashControlMode.BONUS_BOOST -> "PROMOTION"
+                CrashControlMode.STANDARD_FAIR -> "FAIR"
+                CrashControlMode.RIGGED_FIXED -> "FIXED"
+                else -> "TARGET"
+            }
+        )
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -293,49 +305,128 @@ fun AviatorControlTab(
                         )
                     }
 
-                    // Live Monitoring Strip: Name • Game ID • MRP • Crash Live
+                    // ONE Unified Live Page Banner: Player Name • Game ID • Live MRP • Crash Live
                     Surface(
                         color = DarkCardSurface,
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.45f)),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.2.dp, GoldPrimary.copy(alpha = 0.65f)),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("admin_aviator_live_monitor_strip")
                     ) {
-                        Row(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 10.dp, vertical = 8.dp),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            AviatorMetricChip(
-                                label = "Player Name",
-                                value = liveMonitorName,
-                                accent = GoldCream,
-                                modifier = Modifier.weight(1.1f)
-                            )
-                            AviatorMetricChip(
-                                label = "Game ID",
-                                value = liveMonitorGameId,
-                                accent = ChampagneGold,
-                                modifier = Modifier.weight(1f)
-                            )
-                            AviatorMetricChip(
-                                label = "MRP (₹)",
-                                value = "₹${String.format(Locale.US, "%.0f", liveMonitorMrp)}",
-                                accent = GoldPrimary,
-                                modifier = Modifier.weight(0.9f)
-                            )
-                            AviatorMetricChip(
-                                label = "Crash Live",
-                                value = if (state == AviatorState.WAITING_BETS) {
-                                    "T:${String.format(Locale.US, "%.2f", targetCrashDisplay)}x"
-                                } else {
-                                    "${String.format(Locale.US, "%.2f", currentMultiplier)}x"
-                                },
-                                accent = if (state == AviatorState.CRASHED) NeonRed else if (state == AviatorState.FLYING) NeonGreen else GoldLight,
-                                modifier = Modifier.weight(0.9f)
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "PLAYER NAME",
+                                        color = TextSecondary,
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = liveMonitorName,
+                                        color = GoldCream,
+                                        fontWeight = FontWeight.Black,
+                                        fontSize = 14.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Text(
+                                        text = "GAME ID",
+                                        color = TextSecondary,
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = liveMonitorGameId,
+                                        color = ChampagneGold,
+                                        fontWeight = FontWeight.Black,
+                                        fontSize = 13.sp,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                            HorizontalDivider(color = DarkBorder.copy(alpha = 0.7f))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "LIVE MRP WALLET",
+                                        color = TextSecondary,
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = "₹${String.format(Locale.US, "%.2f", liveMonitorMrp)}" +
+                                            if (activePoolAmount > 0.0) " • Bet ₹${activePoolAmount.toInt()}" else "",
+                                        color = GoldPrimary,
+                                        fontWeight = FontWeight.Black,
+                                        fontSize = 14.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Text(
+                                        text = "CRASH LIVE",
+                                        color = TextSecondary,
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = if (state == AviatorState.WAITING_BETS) {
+                                            "⏳ ${countdown}s • T:${String.format(Locale.US, "%.2f", targetCrashDisplay)}x"
+                                        } else {
+                                            "${if (state == AviatorState.CRASHED) "💥" else "🟢"} ${String.format(Locale.US, "%.2f", currentMultiplier)}x (T:${String.format(Locale.US, "%.2f", targetCrashDisplay)}x)"
+                                        },
+                                        color = if (state == AviatorState.CRASHED) NeonRed else if (state == AviatorState.FLYING) NeonGreen else GoldLight,
+                                        fontWeight = FontWeight.Black,
+                                        fontSize = 12.sp,
+                                        maxLines = 1
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Button(
+                                    onClick = {
+                                        repository.forceCrashNow(config.selectedAviatorProvider)
+                                        Toast.makeText(
+                                            context,
+                                            "💥 ${config.selectedAviatorProvider.brandName} CRASHED!",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = NeonRed),
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp),
+                                    modifier = Modifier
+                                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                        .testTag("admin_live_banner_crash_btn")
+                                ) {
+                                    Text(
+                                        text = "💥 CRASH",
+                                        color = Color.White,
+                                        fontWeight = FontWeight.Black,
+                                        fontSize = 10.sp,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
                         }
                     }
 
@@ -371,25 +462,22 @@ fun AviatorControlTab(
             }
         }
 
-        // 2. INSTANT FORCE CRASH, YES / NO / FAIR & AUTO-KILL CONSOLE
+        // 2. CLASSIC CRASH PANEL: CRASH NOW + PROMOTION • TARGET • FIXED • FAIR + PRESETS
         item {
             Card(
                 colors = CardDefaults.cardColors(containerColor = DarkSurface),
                 shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.2.dp, NeonRed.copy(alpha = 0.6f)),
-                modifier = Modifier.fillMaxWidth()
+                border = BorderStroke(1.2.dp, GoldPrimary.copy(alpha = 0.7f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("admin_crash_mode_card")
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "⚡ INSTANT FORCE CRASH & OUTCOME CONTROL",
+                        text = "⚡ AVIATOR CRASH CONTROL • PROMOTION / TARGET / FIXED / FAIR",
                         color = GoldLight,
                         fontWeight = FontWeight.Black,
                         fontSize = 13.sp
-                    )
-                    Text(
-                        text = "खिलाड़ी जीतेगा कि हारेगा? तुरंत फैसला बदलें या अभी प्लेन क्रैश करें:",
-                        color = TextSecondary,
-                        fontSize = 11.sp
                     )
 
                     // Big Emergency Force Crash & Next High Row
@@ -439,6 +527,190 @@ fun AviatorControlTab(
                             )
                         }
                     }
+
+                    // Classic 4-Button Mode Bar: Promotion • Target • Fixed • Fair
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        val isPromo = config.crashMode == CrashControlMode.BONUS_BOOST && !config.aviatorStealthLossEnabled
+                        val isTarget = config.crashMode == CrashControlMode.RIGGED_FIXED && !config.aviatorStealthLossEnabled && quickSubMode == "TARGET"
+                        val isFixed = config.crashMode == CrashControlMode.RIGGED_FIXED && !config.aviatorStealthLossEnabled && quickSubMode != "TARGET"
+                        val isFair = config.crashMode == CrashControlMode.STANDARD_FAIR && !config.aviatorStealthLossEnabled
+
+                        Button(
+                            onClick = {
+                                quickSubMode = "PROMOTION"
+                                val target = fixedMultiplierInput.toDoubleOrNull()?.coerceIn(1.01, 100.0) ?: config.fixedNextCrashValue
+                                repository.setCrashMode(CrashControlMode.BONUS_BOOST, target)
+                                Toast.makeText(context, "🚀 Promotion Mode ON (10x-50x)", Toast.LENGTH_SHORT).show()
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (isPromo) Color(0xFF7B1FA2) else DarkCardSurface
+                            ),
+                            border = BorderStroke(1.2.dp, if (isPromo) GoldPrimary else DarkBorder),
+                            contentPadding = PaddingValues(horizontal = 4.dp),
+                            modifier = Modifier
+                                .weight(1.15f)
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("admin_mode_promotion_btn")
+                        ) {
+                            Text(
+                                text = "Promotion",
+                                color = if (isPromo) Color.White else GoldLight,
+                                fontWeight = FontWeight.Black,
+                                fontSize = 10.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        Button(
+                            onClick = {
+                                quickSubMode = "TARGET"
+                                val target = (fixedMultiplierInput.toDoubleOrNull() ?: 2.10).coerceIn(1.01, 100.0)
+                                fixedMultiplierInput = String.format(Locale.US, "%.2f", target)
+                                repository.setCrashMode(CrashControlMode.RIGGED_FIXED, target)
+                                Toast.makeText(context, "🎯 Target Crash: ${target}x", Toast.LENGTH_SHORT).show()
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (isTarget) GoldPrimary else DarkCardSurface
+                            ),
+                            border = BorderStroke(1.2.dp, if (isTarget) Color.White else GoldPrimary.copy(alpha = 0.5f)),
+                            contentPadding = PaddingValues(horizontal = 4.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("admin_mode_target_btn")
+                        ) {
+                            Text(
+                                text = "Target",
+                                color = if (isTarget) DarkBackground else GoldLight,
+                                fontWeight = FontWeight.Black,
+                                fontSize = 10.sp,
+                                maxLines = 1
+                            )
+                        }
+
+                        Button(
+                            onClick = {
+                                quickSubMode = "FIXED"
+                                val target = (fixedMultiplierInput.toDoubleOrNull() ?: config.fixedNextCrashValue).coerceIn(1.01, 100.0)
+                                fixedMultiplierInput = String.format(Locale.US, "%.2f", target)
+                                repository.setCrashMode(CrashControlMode.RIGGED_FIXED, target)
+                                Toast.makeText(context, "🔒 Fixed Crash: ${target}x", Toast.LENGTH_SHORT).show()
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (isFixed) WarningOrange else DarkCardSurface
+                            ),
+                            border = BorderStroke(1.2.dp, if (isFixed) Color.White else WarningOrange.copy(alpha = 0.5f)),
+                            contentPadding = PaddingValues(horizontal = 4.dp),
+                            modifier = Modifier
+                                .weight(0.95f)
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("admin_mode_fixed_btn")
+                        ) {
+                            Text(
+                                text = "Fixed",
+                                color = if (isFixed) DarkBackground else WarningOrange,
+                                fontWeight = FontWeight.Black,
+                                fontSize = 10.sp,
+                                maxLines = 1
+                            )
+                        }
+
+                        Button(
+                            onClick = {
+                                quickSubMode = "FAIR"
+                                repository.setCrashMode(CrashControlMode.STANDARD_FAIR, 2.10)
+                                Toast.makeText(context, "⚖️ Fair Random Mode (96% RTP)", Toast.LENGTH_SHORT).show()
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (isFair) RoyalBlue else DarkCardSurface
+                            ),
+                            border = BorderStroke(1.2.dp, if (isFair) Color.White else RoyalBlue.copy(alpha = 0.6f)),
+                            contentPadding = PaddingValues(horizontal = 4.dp),
+                            modifier = Modifier
+                                .weight(0.9f)
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("admin_mode_fair_btn")
+                        ) {
+                            Text(
+                                text = "Fair",
+                                color = Color.White,
+                                fontWeight = FontWeight.Black,
+                                fontSize = 10.sp,
+                                maxLines = 1
+                            )
+                        }
+                    }
+
+                    Text("1-Tap Target Crash Multiplier (अगला क्रैश पॉइंट सेट करें):", color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    val presets = listOf(1.01, 1.05, 1.10, 1.20, 1.50, 2.00, 2.50, 3.00, 5.00, 10.00, 15.00, 25.00)
+                    presets.chunked(4).forEach { rowPresets ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            rowPresets.forEach { preset ->
+                                val isSel = config.crashMode == CrashControlMode.RIGGED_FIXED && abs(config.fixedNextCrashValue - preset) < 0.01
+                                Surface(
+                                    onClick = {
+                                        quickSubMode = "TARGET"
+                                        fixedMultiplierInput = String.format(Locale.US, "%.2f", preset)
+                                        repository.setCrashMode(CrashControlMode.RIGGED_FIXED, preset)
+                                        Toast.makeText(context, "🎯 Target Fixed at ${preset}x", Toast.LENGTH_SHORT).show()
+                                    },
+                                    color = if (isSel) GoldPrimary else DarkCardSurface,
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(1.dp, if (isSel) Color.White else GoldPrimary.copy(alpha = 0.45f)),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .defaultMinSize(minHeight = 44.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 8.dp)) {
+                                        Text(
+                                            text = "${preset}x",
+                                            color = if (isSel) DarkBackground else GoldLight,
+                                            fontWeight = FontWeight.Black,
+                                            fontSize = 11.sp
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = fixedMultiplierInput,
+                            onValueChange = { fixedMultiplierInput = it.filter { ch -> ch.isDigit() || ch == '.' } },
+                            label = { Text("Custom Fixed Crash (x)") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.weight(1f)
+                        )
+                        Button(
+                            onClick = {
+                                quickSubMode = "FIXED"
+                                val target = (fixedMultiplierInput.toDoubleOrNull() ?: 2.10).coerceIn(1.01, 100.0)
+                                fixedMultiplierInput = String.format(Locale.US, "%.2f", target)
+                                repository.setCrashMode(CrashControlMode.RIGGED_FIXED, target)
+                                Toast.makeText(context, "Fixed Crash Set: ${target}x", Toast.LENGTH_SHORT).show()
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.defaultMinSize(minHeight = 52.dp)
+                        ) {
+                            Text("APPLY", color = DarkBackground, fontWeight = FontWeight.Black, fontSize = 12.sp)
+                        }
+                    }
+
+                    HorizontalDivider(color = DarkBorder)
 
                     // YES / NO / FAIR Outcome Toggle
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -541,193 +813,6 @@ fun AviatorControlTab(
                                 },
                                 colors = SwitchDefaults.colors(checkedThumbColor = NeonRed)
                             )
-                        }
-                    }
-                }
-            }
-        }
-
-        // 2B. STEALTH LOSE & CASHOUT-TRAP MODE (पता न चले • Cashout से पहले या Tap पर Crash)
-        item {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = DarkSurface),
-                shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(
-                    1.4.dp,
-                    if (config.aviatorStealthLossEnabled) Color(0xFFD500F9).copy(alpha = 0.85f) else DarkBorder
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("admin_aviator_stealth_card")
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "🕶️ STEALTH LOSE MODE (पता न चले • खिलाड़ी हारे)",
-                                color = if (config.aviatorStealthLossEnabled) Color(0xFFE040FB) else GoldLight,
-                                fontWeight = FontWeight.Black,
-                                fontSize = 13.sp
-                            )
-                            Text(
-                                text = "बिना बेट के 2x-12x तक असली जैसा उड़ेगा; बेट लगते ही अलग-अलग पॉइंट पर या Cashout से ठीक पहले क्रैश होगा",
-                                color = TextSecondary,
-                                fontSize = 10.sp
-                            )
-                        }
-                        Switch(
-                            checked = config.aviatorStealthLossEnabled,
-                            onCheckedChange = { enabled ->
-                                repository.setAviatorStealthLoss(enabled = enabled)
-                                Toast.makeText(
-                                    context,
-                                    if (enabled) "🕶️ Stealth Lose Mode ON (Player ko pata nahi chalega)" else "Stealth Lose Mode OFF",
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                            },
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = Color(0xFFE040FB),
-                                checkedTrackColor = Color(0xFF4A148C)
-                            ),
-                            modifier = Modifier.testTag("admin_aviator_stealth_switch")
-                        )
-                    }
-
-                    // Cashout Tap / Auto-Cashout Snipe Sub-Option
-                    Surface(
-                        color = DarkCardSurface,
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(
-                            1.dp,
-                            if (config.aviatorStealthLossEnabled && config.aviatorCrashOnCashoutTap) NeonRed.copy(alpha = 0.7f) else DarkBorder
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "💥 Cashout Tap / Pre-Cashout Crash",
-                                    color = if (config.aviatorStealthLossEnabled && config.aviatorCrashOnCashoutTap) NeonRed else TextPrimary,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 12.sp
-                                )
-                                Text(
-                                    text = "खिलाड़ी जैसे ही Cashout करने चलेगा (Manual या Auto), पैसा मिलने से पहले ही प्लेन क्रैश हो जाएगा",
-                                    color = TextSecondary,
-                                    fontSize = 10.sp
-                                )
-                            }
-                            Switch(
-                                checked = config.aviatorCrashOnCashoutTap,
-                                onCheckedChange = { tapCrash ->
-                                    repository.setAviatorStealthLoss(
-                                        enabled = true,
-                                        crashOnCashoutTap = tapCrash
-                                    )
-                                    Toast.makeText(
-                                        context,
-                                        if (tapCrash) "💥 Cashout Tap Crash ON" else "Pre-Auto Crash Only",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-                                },
-                                colors = SwitchDefaults.colors(checkedThumbColor = NeonRed),
-                                modifier = Modifier.testTag("admin_aviator_cashout_trap_switch")
-                            )
-                        }
-                    }
-
-                    // Strategy Style Selector
-                    Text(
-                        text = "Stealth Strategy (असली जैसा दिखाने का तरीका):",
-                        color = TextSecondary,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    val strategies = listOf(
-                        "SMART_BAIT" to "Smart Bait",
-                        "CASHOUT_TRAP" to "Cashout Trap",
-                        "SILENT_MICRO" to "Micro Varied"
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        strategies.forEach { (key, label) ->
-                            val isSel = config.aviatorStealthStrategy == key
-                            OutlinedButton(
-                                onClick = {
-                                    repository.setAviatorStealthLoss(
-                                        enabled = true,
-                                        strategy = key
-                                    )
-                                    Toast.makeText(context, "Stealth: $label Activated", Toast.LENGTH_SHORT).show()
-                                },
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (isSel && config.aviatorStealthLossEnabled) Color(0xFFE040FB) else DarkBorder
-                                ),
-                                colors = ButtonDefaults.outlinedButtonColors(
-                                    containerColor = if (isSel && config.aviatorStealthLossEnabled) Color(0xFF4A148C).copy(alpha = 0.5f) else DarkCardSurface
-                                ),
-                                contentPadding = PaddingValues(horizontal = 6.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .defaultMinSize(minHeight = 48.dp)
-                                    .testTag("admin_stealth_strategy_$key")
-                            ) {
-                                Text(
-                                    text = label,
-                                    color = if (isSel && config.aviatorStealthLossEnabled) GoldLight else TextPrimary,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 11.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
-
-                    // Max Stealth Multiplier Ceiling Presets
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Max Cap:", color = TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                        listOf(1.25, 1.40, 1.55, 1.75).forEach { cap ->
-                            val isCapSel = abs(config.aviatorStealthMaxMult - cap) < 0.02
-                            Surface(
-                                onClick = {
-                                    repository.setAviatorStealthLoss(
-                                        enabled = true,
-                                        maxMult = cap
-                                    )
-                                    Toast.makeText(context, "Stealth Max Cap: ${cap}x", Toast.LENGTH_SHORT).show()
-                                },
-                                color = if (isCapSel && config.aviatorStealthLossEnabled) GoldPrimary else DarkCardSurface,
-                                shape = RoundedCornerShape(8.dp),
-                                border = BorderStroke(1.dp, if (isCapSel && config.aviatorStealthLossEnabled) Color.White else DarkBorder),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .defaultMinSize(minHeight = 48.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Text(
-                                        text = "${String.format(Locale.US, "%.2f", cap)}x",
-                                        color = if (isCapSel && config.aviatorStealthLossEnabled) DarkBackground else GoldLight,
-                                        fontWeight = FontWeight.Black,
-                                        fontSize = 11.sp
-                                    )
-                                }
-                            }
                         }
                     }
                 }
@@ -958,200 +1043,208 @@ fun AviatorControlTab(
             }
         }
 
-        // 4. CRASH CONTROL MODE: PROMOTION • TARGET • FIXED • FAIR
+        // 4. STEALTH LOSE & CASHOUT-TRAP MODE (पता न चले • Cashout से पहले या Tap पर Crash)
         item {
             Card(
                 colors = CardDefaults.cardColors(containerColor = DarkSurface),
                 shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.55f)),
+                border = BorderStroke(
+                    1.4.dp,
+                    if (config.aviatorStealthLossEnabled) Color(0xFFD500F9).copy(alpha = 0.85f) else DarkBorder
+                ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .testTag("admin_crash_mode_card")
+                    .testTag("admin_aviator_stealth_card")
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "⚙️ CRASH CONTROL MODE • PROMOTION / TARGET / FIXED / FAIR",
-                        color = GoldLight,
-                        fontWeight = FontWeight.Black,
-                        fontSize = 13.sp
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "🕶️ STEALTH LOSE MODE (पता न चले • खिलाड़ी हारे)",
+                                color = if (config.aviatorStealthLossEnabled) Color(0xFFE040FB) else GoldLight,
+                                fontWeight = FontWeight.Black,
+                                fontSize = 13.sp
+                            )
+                            Text(
+                                text = "बिना बेट के 2x-12x तक असली जैसा उड़ेगा; बेट लगते ही अलग-अलग पॉइंट पर या Cashout से ठीक पहले क्रैश होगा",
+                                color = TextSecondary,
+                                fontSize = 10.sp
+                            )
+                        }
+                        Switch(
+                            checked = config.aviatorStealthLossEnabled,
+                            onCheckedChange = { enabled ->
+                                repository.setAviatorStealthLoss(enabled = enabled)
+                                Toast.makeText(
+                                    context,
+                                    if (enabled) "🕶️ Stealth Lose Mode ON (Player ko pata nahi chalega)" else "Stealth Lose Mode OFF",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color(0xFFE040FB),
+                                checkedTrackColor = Color(0xFF4A148C)
+                            ),
+                            modifier = Modifier.testTag("admin_aviator_stealth_switch")
+                        )
+                    }
 
-                    // Classic 4-Button Quick Mode Bar: Promotion • Target • Fixed • Fair
+                    // Cashout Tap / Auto-Cashout Snipe Sub-Option
+                    Surface(
+                        color = DarkCardSurface,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(
+                            1.dp,
+                            if (config.aviatorStealthLossEnabled && config.aviatorCrashOnCashoutTap) NeonRed.copy(alpha = 0.7f) else DarkBorder
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "💥 Cashout Tap / Pre-Cashout Crash",
+                                    color = if (config.aviatorStealthLossEnabled && config.aviatorCrashOnCashoutTap) NeonRed else TextPrimary,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp
+                                )
+                                Text(
+                                    text = "खिलाड़ी जैसे ही Cashout करने चलेगा (Manual या Auto), पैसा मिलने से पहले ही प्लेन क्रैश हो जाएगा",
+                                    color = TextSecondary,
+                                    fontSize = 10.sp
+                                )
+                            }
+                            Switch(
+                                checked = config.aviatorCrashOnCashoutTap,
+                                onCheckedChange = { tapCrash ->
+                                    repository.setAviatorStealthLoss(
+                                        enabled = true,
+                                        crashOnCashoutTap = tapCrash
+                                    )
+                                    Toast.makeText(
+                                        context,
+                                        if (tapCrash) "💥 Cashout Tap Crash ON" else "Pre-Auto Crash Only",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                },
+                                colors = SwitchDefaults.colors(checkedThumbColor = NeonRed),
+                                modifier = Modifier.testTag("admin_aviator_cashout_trap_switch")
+                            )
+                        }
+                    }
+
+                    // Strategy Style Selector
+                    Text(
+                        text = "Stealth Strategy (असली जैसा दिखाने का तरीका):",
+                        color = TextSecondary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    val strategies = listOf(
+                        "SMART_BAIT" to "Smart Bait",
+                        "CASHOUT_TRAP" to "Cashout Trap",
+                        "SILENT_MICRO" to "Micro Varied"
+                    )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        val isPromo = config.crashMode == CrashControlMode.BONUS_BOOST && !config.aviatorStealthLossEnabled
-                        val isRigged = config.crashMode == CrashControlMode.RIGGED_FIXED && !config.aviatorStealthLossEnabled
-                        val isFair = config.crashMode == CrashControlMode.STANDARD_FAIR && !config.aviatorStealthLossEnabled
-
-                        Button(
-                            onClick = {
-                                val target = fixedMultiplierInput.toDoubleOrNull()?.coerceIn(1.01, 100.0) ?: config.fixedNextCrashValue
-                                repository.setCrashMode(CrashControlMode.BONUS_BOOST, target)
-                                Toast.makeText(context, "🚀 Promotion Mode ON (10x-50x)", Toast.LENGTH_SHORT).show()
-                            },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (isPromo) Color(0xFF7B1FA2) else DarkCardSurface
-                            ),
-                            border = BorderStroke(1.2.dp, if (isPromo) GoldPrimary else DarkBorder),
-                            contentPadding = PaddingValues(horizontal = 4.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .defaultMinSize(minHeight = 48.dp)
-                                .testTag("admin_mode_promotion_btn")
-                        ) {
-                            Text(
-                                text = "🚀 Promo",
-                                color = if (isPromo) Color.White else GoldLight,
-                                fontWeight = FontWeight.Black,
-                                fontSize = 11.sp,
-                                maxLines = 1
-                            )
-                        }
-
-                        Button(
-                            onClick = {
-                                val target = (fixedMultiplierInput.toDoubleOrNull() ?: 2.10).coerceIn(1.01, 100.0)
-                                fixedMultiplierInput = String.format(Locale.US, "%.2f", target)
-                                repository.setCrashMode(CrashControlMode.RIGGED_FIXED, target)
-                                Toast.makeText(context, "🎯 Target Crash: ${target}x", Toast.LENGTH_SHORT).show()
-                            },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (isRigged) GoldPrimary else DarkCardSurface
-                            ),
-                            border = BorderStroke(1.2.dp, if (isRigged) Color.White else GoldPrimary.copy(alpha = 0.5f)),
-                            contentPadding = PaddingValues(horizontal = 4.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .defaultMinSize(minHeight = 48.dp)
-                                .testTag("admin_mode_target_btn")
-                        ) {
-                            Text(
-                                text = "🎯 Target",
-                                color = if (isRigged) DarkBackground else GoldLight,
-                                fontWeight = FontWeight.Black,
-                                fontSize = 11.sp,
-                                maxLines = 1
-                            )
-                        }
-
-                        Button(
-                            onClick = {
-                                val target = (fixedMultiplierInput.toDoubleOrNull() ?: config.fixedNextCrashValue).coerceIn(1.01, 100.0)
-                                fixedMultiplierInput = String.format(Locale.US, "%.2f", target)
-                                repository.setCrashMode(CrashControlMode.RIGGED_FIXED, target)
-                                Toast.makeText(context, "🔒 Fixed Crash: ${target}x", Toast.LENGTH_SHORT).show()
-                            },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (isRigged) WarningOrange else DarkCardSurface
-                            ),
-                            border = BorderStroke(1.2.dp, if (isRigged) Color.White else WarningOrange.copy(alpha = 0.5f)),
-                            contentPadding = PaddingValues(horizontal = 4.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .defaultMinSize(minHeight = 48.dp)
-                                .testTag("admin_mode_fixed_btn")
-                        ) {
-                            Text(
-                                text = "🔒 Fixed",
-                                color = if (isRigged) DarkBackground else WarningOrange,
-                                fontWeight = FontWeight.Black,
-                                fontSize = 11.sp,
-                                maxLines = 1
-                            )
-                        }
-
-                        Button(
-                            onClick = {
-                                repository.setCrashMode(CrashControlMode.STANDARD_FAIR, 2.10)
-                                Toast.makeText(context, "⚖️ Fair Random Mode (96% RTP)", Toast.LENGTH_SHORT).show()
-                            },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (isFair) RoyalBlue else DarkCardSurface
-                            ),
-                            border = BorderStroke(1.2.dp, if (isFair) Color.White else RoyalBlue.copy(alpha = 0.6f)),
-                            contentPadding = PaddingValues(horizontal = 4.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .defaultMinSize(minHeight = 48.dp)
-                                .testTag("admin_mode_fair_btn")
-                        ) {
-                            Text(
-                                text = "⚖️ Fair",
-                                color = Color.White,
-                                fontWeight = FontWeight.Black,
-                                fontSize = 11.sp,
-                                maxLines = 1
-                            )
-                        }
-                    }
-
-                    Text("1-Tap Target Crash Multiplier (अगला क्रैश पॉइंट सेट करें):", color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                    val presets = listOf(1.01, 1.05, 1.10, 1.20, 1.50, 2.00, 2.50, 3.00, 5.00, 10.00, 15.00, 25.00)
-                    presets.chunked(4).forEach { rowPresets ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            rowPresets.forEach { preset ->
-                                val isSel = config.crashMode == CrashControlMode.RIGGED_FIXED && abs(config.fixedNextCrashValue - preset) < 0.01
-                                Surface(
-                                    onClick = {
-                                        fixedMultiplierInput = String.format(Locale.US, "%.2f", preset)
-                                        repository.setCrashMode(CrashControlMode.RIGGED_FIXED, preset)
-                                        Toast.makeText(context, "🎯 Target Fixed at ${preset}x", Toast.LENGTH_SHORT).show()
-                                    },
-                                    color = if (isSel) GoldPrimary else DarkCardSurface,
-                                    shape = RoundedCornerShape(10.dp),
-                                    border = BorderStroke(1.dp, if (isSel) Color.White else GoldPrimary.copy(alpha = 0.45f)),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .defaultMinSize(minHeight = 44.dp)
-                                ) {
-                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 8.dp)) {
-                                        Text(
-                                            text = "${preset}x",
-                                            color = if (isSel) DarkBackground else GoldLight,
-                                            fontWeight = FontWeight.Black,
-                                            fontSize = 11.sp
-                                        )
-                                    }
-                                }
+                        strategies.forEach { (key, label) ->
+                            val isSel = config.aviatorStealthStrategy == key
+                            OutlinedButton(
+                                onClick = {
+                                    repository.setAviatorStealthLoss(
+                                        enabled = true,
+                                        strategy = key
+                                    )
+                                    Toast.makeText(context, "Stealth: $label Activated", Toast.LENGTH_SHORT).show()
+                                },
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isSel && config.aviatorStealthLossEnabled) Color(0xFFE040FB) else DarkBorder
+                                ),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = if (isSel && config.aviatorStealthLossEnabled) Color(0xFF4A148C).copy(alpha = 0.5f) else DarkCardSurface
+                                ),
+                                contentPadding = PaddingValues(horizontal = 6.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("admin_stealth_strategy_$key")
+                            ) {
+                                Text(
+                                    text = label,
+                                    color = if (isSel && config.aviatorStealthLossEnabled) GoldLight else TextPrimary,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
                     }
 
+                    // Max Stealth Multiplier Ceiling Presets
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        OutlinedTextField(
-                            value = fixedMultiplierInput,
-                            onValueChange = { fixedMultiplierInput = it.filter { ch -> ch.isDigit() || ch == '.' } },
-                            label = { Text("Custom Crash (x)") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            modifier = Modifier.weight(1f)
-                        )
-                        Button(
-                            onClick = {
-                                val target = (fixedMultiplierInput.toDoubleOrNull() ?: 2.10).coerceIn(1.01, 100.0)
-                                fixedMultiplierInput = String.format(Locale.US, "%.2f", target)
-                                repository.setCrashMode(CrashControlMode.RIGGED_FIXED, target)
-                                Toast.makeText(context, "Fixed Crash Set: ${target}x", Toast.LENGTH_SHORT).show()
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary),
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.defaultMinSize(minHeight = 52.dp)
-                        ) {
-                            Text("APPLY", color = DarkBackground, fontWeight = FontWeight.Black, fontSize = 12.sp)
+                        Text("Max Cap:", color = TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        listOf(1.25, 1.40, 1.55, 1.75).forEach { cap ->
+                            val isCapSel = abs(config.aviatorStealthMaxMult - cap) < 0.02
+                            Surface(
+                                onClick = {
+                                    repository.setAviatorStealthLoss(
+                                        enabled = true,
+                                        maxMult = cap
+                                    )
+                                    Toast.makeText(context, "Stealth Max Cap: ${cap}x", Toast.LENGTH_SHORT).show()
+                                },
+                                color = if (isCapSel && config.aviatorStealthLossEnabled) GoldPrimary else DarkCardSurface,
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(1.dp, if (isCapSel && config.aviatorStealthLossEnabled) Color.White else DarkBorder),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .defaultMinSize(minHeight = 48.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = "${String.format(Locale.US, "%.2f", cap)}x",
+                                        color = if (isCapSel && config.aviatorStealthLossEnabled) DarkBackground else GoldLight,
+                                        fontWeight = FontWeight.Black,
+                                        fontSize = 11.sp
+                                    )
+                                }
+                            }
                         }
                     }
+                }
+            }
+        }
 
-                    HorizontalDivider(color = DarkBorder)
-
+        // 5. FULL CRASH CONTROL MODES LIST
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = DarkSurface),
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, DarkBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "🎛️ ALL CRASH CONTROL MODES",
+                        color = GoldLight,
+                        fontWeight = FontWeight.Black,
+                        fontSize = 13.sp
+                    )
                     CrashControlMode.entries.forEach { mode ->
                         val selected = config.crashMode == mode
                         Surface(

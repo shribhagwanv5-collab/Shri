@@ -5423,7 +5423,9 @@ class GameRepository private constructor(private val context: Context) {
         ).minOrNull()
 
         val explicitProvOverride = cfg.providerCrashOverrides[provider.id]
-        if (explicitProvOverride != null) {
+        if (rt.forceCrashTriggered) {
+            rt.targetCrash = 1.01
+        } else if (explicitProvOverride != null) {
             rt.targetCrash = round2(explicitProvOverride.coerceIn(1.00, 1000.0))
         } else if (cfg.aviatorOutcomeMode == "PLAYER_WIN" || cfg.crashMode == CrashControlMode.BONUS_BOOST) {
             rt.targetCrash = round2(Random.nextDouble(10.0, 50.0))

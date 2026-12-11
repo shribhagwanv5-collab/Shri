@@ -32,6 +32,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.AppScreen
@@ -85,6 +86,7 @@ fun AviatorScreen(
     val providerHistories by repository.providerCrashHistories.collectAsState()
     val crashHistory = providerHistories[activeProvider].orEmpty()
     val simulatedBets = pubState.simulatedBets
+    val liveAviatorBets by repository.liveAviatorBets.collectAsState()
     val onlinePlayers = pubState.onlinePlayers
     val currentUser by repository.currentUser.collectAsState()
     val multiplierFlow = remember(activeProvider) { repository.aviatorMultiplierFlowFor(activeProvider) }
@@ -375,14 +377,42 @@ fun AviatorScreen(
         val totalRoundPool = remember(simulatedBets, myBet1, myBet2) {
             simulatedBets.sumOf { it.betAmount } + (myBet1 ?: 0.0) + (myBet2 ?: 0.0)
         }
+        val totalRoundWin = remember(simulatedBets, wonAmount1, wonAmount2) {
+            simulatedBets.filter { it.cashedOut }.sumOf { it.betAmount * (it.cashOutMultiplier ?: 1.0) } +
+                (wonAmount1 ?: 0.0) + (wonAmount2 ?: 0.0)
+        }
         val latestCashout = remember(simulatedBets) {
             simulatedBets.lastOrNull { it.cashedOut }
         }
-        val displayList = remember(simulatedBets, betsTab) {
-            if (betsTab == 1) {
-                simulatedBets.filter { it.betAmount >= 1000.0 }.ifEmpty { simulatedBets.take(10) }
-            } else {
+        val topWinnerEntries = remember(simulatedBets, liveAviatorBets, wonAmount1, wonAmount2, cashoutMult1, cashoutMult2, myBet1, myBet2) {
+            data class TopWinItem(val name: String, val bet: Double, val mult: Double, val win: Double, val isMe: Boolean = false)
+            val list = mutableListOf<TopWinItem>()
+            if (wonAmount1 != null && wonAmount1 > 0.0) {
+                val m = cashoutMult1 ?: 1.0
+                list.add(TopWinItem(currentUser?.name ?: "You (Bet 1)", myBet1 ?: (wonAmount1 / m.coerceAtLeast(1.0)), m, wonAmount1, isMe = true))
+            }
+            if (wonAmount2 != null && wonAmount2 > 0.0) {
+                val m = cashoutMult2 ?: 1.0
+                list.add(TopWinItem(currentUser?.name ?: "You (Bet 2)", myBet2 ?: (wonAmount2 / m.coerceAtLeast(1.0)), m, wonAmount2, isMe = true))
+            }
+            liveAviatorBets
+                .filter { it.isRealPlayer && (it.status == "CASHED_OUT" || it.status == "WON") && it.winAmount > 0.0 }
+                .forEach { rb ->
+                    list.add(TopWinItem(rb.userName.substringBefore(" (Bet"), rb.amount, rb.cashedOutMultiplier ?: 1.0, rb.winAmount))
+                }
+            simulatedBets
+                .filter { it.cashedOut }
+                .forEach { sb ->
+                    val m = sb.cashOutMultiplier ?: 1.0
+                    list.add(TopWinItem(sb.username, sb.betAmount, m, sb.betAmount * m))
+                }
+            if (list.isEmpty()) {
                 simulatedBets
+                    .sortedByDescending { it.betAmount }
+                    .take(12)
+                    .map { sb -> TopWinItem(sb.username, sb.betAmount, sb.cashOutMultiplier ?: 0.0, 0.0) }
+            } else {
+                list.sortedByDescending { it.win }.take(15)
             }
         }
 
@@ -688,120 +718,326 @@ fun AviatorScreen(
                             }
                         }
 
-                        Spacer(modifier = Modifier.height(12.dp))
+                        Spacer(modifier = Modifier.height(10.dp))
 
+                        // 3-Segment Tab Bar: Players | Rounds | Top (matching screenshot)
+                        val myBetsCount = (if (myBet1 != null || queuedBet1 != null) 1 else 0) + (if (myBet2 != null || queuedBet2 != null) 1 else 0)
+                        val tabTitles = listOf("Players", "Rounds", "Top")
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
+                                .clip(RoundedCornerShape(12.dp))
                                 .background(DarkBackground)
-                                .padding(2.dp)
+                                .padding(3.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Surface(
-                                color = if (betsTab == 0) providerThemeColor.copy(alpha = 0.25f) else Color.Transparent,
-                                shape = RoundedCornerShape(6.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clickable { betsTab = 0 }
-                            ) {
-                                val myBetsCount = (if (myBet1 != null || queuedBet1 != null) 1 else 0) + (if (myBet2 != null || queuedBet2 != null) 1 else 0)
-                                Text(
-                                    text = "All Bets (${simulatedBets.size + myBetsCount})",
-                                    color = if (betsTab == 0) providerThemeColor else TextSecondary,
-                                    fontWeight = if (betsTab == 0) FontWeight.Black else FontWeight.Normal,
-                                    fontSize = 11.sp,
-                                    textAlign = TextAlign.Center,
-                                    modifier = Modifier.padding(vertical = 6.dp)
-                                )
-                            }
-
-                            Surface(
-                                color = if (betsTab == 1) providerThemeColor.copy(alpha = 0.25f) else Color.Transparent,
-                                shape = RoundedCornerShape(6.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clickable { betsTab = 1 }
-                            ) {
-                                Text(
-                                    text = "High Rollers 🏆",
-                                    color = if (betsTab == 1) providerThemeColor else TextSecondary,
-                                    fontWeight = if (betsTab == 1) FontWeight.Black else FontWeight.Normal,
-                                    fontSize = 11.sp,
-                                    textAlign = TextAlign.Center,
-                                    modifier = Modifier.padding(vertical = 6.dp)
-                                )
+                            tabTitles.forEachIndexed { idx, title ->
+                                val isTabSelected = betsTab == idx
+                                val tabTag = when (idx) {
+                                    0 -> "aviator_tab_players"
+                                    1 -> "aviator_tab_rounds"
+                                    else -> "aviator_tab_top"
+                                }
+                                Surface(
+                                    color = if (isTabSelected) providerThemeColor.copy(alpha = 0.25f) else Color.Transparent,
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = if (isTabSelected) BorderStroke(1.dp, providerThemeColor.copy(alpha = 0.7f)) else null,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable { betsTab = idx }
+                                        .testTag(tabTag)
+                                ) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier.fillMaxSize().padding(vertical = 8.dp, horizontal = 6.dp)
+                                    ) {
+                                        Text(
+                                            text = title,
+                                            color = if (isTabSelected) providerThemeColor else TextSecondary,
+                                            fontWeight = if (isTabSelected) FontWeight.Black else FontWeight.SemiBold,
+                                            fontSize = 12.sp,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
                             }
                         }
 
                         Spacer(modifier = Modifier.height(10.dp))
 
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 4.dp, vertical = 4.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                        // Summary Strip: Total Bets & Players | Total Win (just like screenshot)
+                        Surface(
+                            color = DarkCardSurface,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, DarkBorder),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text("USER GAME ID", style = MaterialTheme.typography.labelSmall.copy(color = TextMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold), modifier = Modifier.weight(1.3f))
-                            Text("BET", style = MaterialTheme.typography.labelSmall.copy(color = TextMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold), modifier = Modifier.weight(0.8f), textAlign = TextAlign.End)
-                            Text("MULTIPLIER", style = MaterialTheme.typography.labelSmall.copy(color = TextMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold), modifier = Modifier.weight(1.1f), textAlign = TextAlign.End)
-                            Text("PAYOUT", style = MaterialTheme.typography.labelSmall.copy(color = TextMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold), modifier = Modifier.weight(1.1f), textAlign = TextAlign.End)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column {
+                                    Text(
+                                        text = "${simulatedBets.size + myBetsCount} Bets",
+                                        color = GoldCream,
+                                        fontWeight = FontWeight.Black,
+                                        fontSize = 13.sp
+                                    )
+                                    Text(
+                                        text = "$onlinePlayers Players • Pool ₹${totalRoundPool.toInt()}",
+                                        color = TextSecondary,
+                                        fontSize = 10.sp
+                                    )
+                                }
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Text(
+                                        text = "₹${String.format(Locale.US, "%.2f", totalRoundWin)}",
+                                        color = if (totalRoundWin > 0.0) NeonGreen else GoldLight,
+                                        fontWeight = FontWeight.Black,
+                                        fontSize = 13.sp
+                                    )
+                                    Text(
+                                        text = "Total win",
+                                        color = TextSecondary,
+                                        fontSize = 10.sp
+                                    )
+                                }
+                            }
                         }
 
-                        HorizontalDivider(color = DarkBorder.copy(alpha = 0.5f), thickness = 0.5.dp)
-                        Spacer(modifier = Modifier.height(4.dp))
+                        Spacer(modifier = Modifier.height(10.dp))
 
-                        if (myBet1 != null || wonAmount1 != null) {
-                            val displayStake1 = myBet1 ?: (if (cashoutMult1 != null && wonAmount1 != null && cashoutMult1!! > 0.0) wonAmount1!! / cashoutMult1!! else betAmount1)
-                            ActiveUserBetRow(
-                                label = "You (Bet 1)",
-                                betAmount = displayStake1,
-                                wonAmount = wonAmount1,
-                                cashoutMult = cashoutMult1,
-                                state = state,
-                                multiplierFlow = multiplierFlow,
-                                tagColor = providerThemeColor
-                            )
-                        } else if (queuedBet1 != null) {
-                            ActiveUserBetRow(
-                                label = "You (Bet 1 • Next)",
-                                betAmount = queuedBet1!!,
-                                wonAmount = null,
-                                cashoutMult = null,
-                                state = state,
-                                multiplierFlow = multiplierFlow,
-                                tagColor = Color(0xFF40C4FF),
-                                isQueued = true
-                            )
-                        }
+                        when (betsTab) {
+                            // TAB 0: PLAYERS (Live Bets, Multiplier X & Win)
+                            0 -> {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 4.dp, vertical = 4.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text("Player", style = MaterialTheme.typography.labelSmall.copy(color = TextMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold), modifier = Modifier.weight(1.3f))
+                                    Text("Bet", style = MaterialTheme.typography.labelSmall.copy(color = TextMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold), modifier = Modifier.weight(0.8f), textAlign = TextAlign.End)
+                                    Text("X", style = MaterialTheme.typography.labelSmall.copy(color = TextMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold), modifier = Modifier.weight(1.1f), textAlign = TextAlign.End)
+                                    Text("Win", style = MaterialTheme.typography.labelSmall.copy(color = TextMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold), modifier = Modifier.weight(1.1f), textAlign = TextAlign.End)
+                                }
 
-                        if (myBet2 != null || wonAmount2 != null) {
-                            val displayStake2 = myBet2 ?: (if (cashoutMult2 != null && wonAmount2 != null && cashoutMult2!! > 0.0) wonAmount2!! / cashoutMult2!! else betAmount2)
-                            ActiveUserBetRow(
-                                label = "You (Bet 2)",
-                                betAmount = displayStake2,
-                                wonAmount = wonAmount2,
-                                cashoutMult = cashoutMult2,
-                                state = state,
-                                multiplierFlow = multiplierFlow,
-                                tagColor = providerAccentColor
-                            )
-                        } else if (queuedBet2 != null) {
-                            ActiveUserBetRow(
-                                label = "You (Bet 2 • Next)",
-                                betAmount = queuedBet2!!,
-                                wonAmount = null,
-                                cashoutMult = null,
-                                state = state,
-                                multiplierFlow = multiplierFlow,
-                                tagColor = Color(0xFF40C4FF),
-                                isQueued = true
-                            )
-                        }
+                                HorizontalDivider(color = DarkBorder.copy(alpha = 0.5f), thickness = 0.5.dp)
+                                Spacer(modifier = Modifier.height(4.dp))
 
-                        displayList.forEach { bet ->
-                            key(bet.username) {
-                                LiveBetRow(bet = bet, state = state)
+                                if (myBet1 != null || wonAmount1 != null) {
+                                    val displayStake1 = myBet1 ?: (if (cashoutMult1 != null && wonAmount1 != null && cashoutMult1!! > 0.0) wonAmount1!! / cashoutMult1!! else betAmount1)
+                                    ActiveUserBetRow(
+                                        label = "You (Bet 1)",
+                                        betAmount = displayStake1,
+                                        wonAmount = wonAmount1,
+                                        cashoutMult = cashoutMult1,
+                                        state = state,
+                                        multiplierFlow = multiplierFlow,
+                                        tagColor = providerThemeColor
+                                    )
+                                } else if (queuedBet1 != null) {
+                                    ActiveUserBetRow(
+                                        label = "You (Bet 1 • Next)",
+                                        betAmount = queuedBet1!!,
+                                        wonAmount = null,
+                                        cashoutMult = null,
+                                        state = state,
+                                        multiplierFlow = multiplierFlow,
+                                        tagColor = Color(0xFF40C4FF),
+                                        isQueued = true
+                                    )
+                                }
+
+                                if (myBet2 != null || wonAmount2 != null) {
+                                    val displayStake2 = myBet2 ?: (if (cashoutMult2 != null && wonAmount2 != null && cashoutMult2!! > 0.0) wonAmount2!! / cashoutMult2!! else betAmount2)
+                                    ActiveUserBetRow(
+                                        label = "You (Bet 2)",
+                                        betAmount = displayStake2,
+                                        wonAmount = wonAmount2,
+                                        cashoutMult = cashoutMult2,
+                                        state = state,
+                                        multiplierFlow = multiplierFlow,
+                                        tagColor = providerAccentColor
+                                    )
+                                } else if (queuedBet2 != null) {
+                                    ActiveUserBetRow(
+                                        label = "You (Bet 2 • Next)",
+                                        betAmount = queuedBet2!!,
+                                        wonAmount = null,
+                                        cashoutMult = null,
+                                        state = state,
+                                        multiplierFlow = multiplierFlow,
+                                        tagColor = Color(0xFF40C4FF),
+                                        isQueued = true
+                                    )
+                                }
+
+                                simulatedBets.forEach { bet ->
+                                    key(bet.username) {
+                                        LiveBetRow(bet = bet, state = state)
+                                    }
+                                }
+                            }
+
+                            // TAB 1: ROUNDS (Recent Crash Rounds & Provably Fair Details)
+                            1 -> {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 4.dp, vertical = 4.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text("Round", style = MaterialTheme.typography.labelSmall.copy(color = TextMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold), modifier = Modifier.weight(1.1f))
+                                    Text("Crash X", style = MaterialTheme.typography.labelSmall.copy(color = TextMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold), modifier = Modifier.weight(1.0f), textAlign = TextAlign.Center)
+                                    Text("Status", style = MaterialTheme.typography.labelSmall.copy(color = TextMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold), modifier = Modifier.weight(1.1f), textAlign = TextAlign.End)
+                                }
+                                HorizontalDivider(color = DarkBorder.copy(alpha = 0.5f), thickness = 0.5.dp)
+                                Spacer(modifier = Modifier.height(4.dp))
+                                if (crashHistory.isEmpty()) {
+                                    Text(
+                                        text = "Rounds history loading...",
+                                        color = TextSecondary,
+                                        fontSize = 11.sp,
+                                        modifier = Modifier.padding(vertical = 12.dp)
+                                    )
+                                } else {
+                                    crashHistory.take(15).forEachIndexed { rIdx, roundItem ->
+                                        val isMega = roundItem.multiplier >= 10.0
+                                        val isHigh = roundItem.multiplier >= 2.0
+                                        val badgeColor = when {
+                                            isMega -> RoyalViolet
+                                            isHigh -> NeonGreen
+                                            else -> NeonRed
+                                        }
+                                        val badgeLabel = when {
+                                            isMega -> "MEGA 10x+"
+                                            isHigh -> "HIGH 2x+"
+                                            else -> "LOW <2x"
+                                        }
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable { selectedHistoryItem = roundItem }
+                                                .padding(horizontal = 4.dp, vertical = 6.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = if (roundItem.nonce > 0L) "Round #${roundItem.nonce}" else "Round #${crashHistory.size - rIdx}",
+                                                color = GoldCream,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 11.sp,
+                                                modifier = Modifier.weight(1.1f)
+                                            )
+                                            Box(modifier = Modifier.weight(1.0f), contentAlignment = Alignment.Center) {
+                                                HistoryPill(item = roundItem, onClick = { selectedHistoryItem = roundItem })
+                                            }
+                                            Text(
+                                                text = "$badgeLabel ↗",
+                                                color = badgeColor,
+                                                fontWeight = FontWeight.Black,
+                                                fontSize = 10.sp,
+                                                textAlign = TextAlign.End,
+                                                modifier = Modifier.weight(1.1f)
+                                            )
+                                        }
+                                        HorizontalDivider(color = DarkBorder.copy(alpha = 0.25f), thickness = 0.5.dp)
+                                    }
+                                }
+                            }
+
+                            // TAB 2: TOP (Highest Payouts & Multipliers Leaderboard)
+                            else -> {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 4.dp, vertical = 4.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text("# Player", style = MaterialTheme.typography.labelSmall.copy(color = TextMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold), modifier = Modifier.weight(1.4f))
+                                    Text("Bet", style = MaterialTheme.typography.labelSmall.copy(color = TextMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold), modifier = Modifier.weight(0.8f), textAlign = TextAlign.End)
+                                    Text("X", style = MaterialTheme.typography.labelSmall.copy(color = TextMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold), modifier = Modifier.weight(0.8f), textAlign = TextAlign.End)
+                                    Text("Top Win", style = MaterialTheme.typography.labelSmall.copy(color = TextMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold), modifier = Modifier.weight(1.1f), textAlign = TextAlign.End)
+                                }
+                                HorizontalDivider(color = DarkBorder.copy(alpha = 0.5f), thickness = 0.5.dp)
+                                Spacer(modifier = Modifier.height(4.dp))
+                                if (topWinnerEntries.isEmpty()) {
+                                    Text(
+                                        text = "Top winners will appear as players cash out!",
+                                        color = TextSecondary,
+                                        fontSize = 11.sp,
+                                        modifier = Modifier.padding(vertical = 12.dp)
+                                    )
+                                } else {
+                                    topWinnerEntries.forEachIndexed { rankIdx, entry ->
+                                        val rankColor = when (rankIdx) {
+                                            0 -> GoldPrimary
+                                            1 -> Color(0xFFE2E8F0)
+                                            2 -> Color(0xFFCD7F32)
+                                            else -> TextSecondary
+                                        }
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .background(if (entry.isMe) providerThemeColor.copy(alpha = 0.14f) else Color.Transparent, RoundedCornerShape(6.dp))
+                                                .padding(horizontal = 4.dp, vertical = 5.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Row(modifier = Modifier.weight(1.4f), verticalAlignment = Alignment.CenterVertically) {
+                                                Text(
+                                                    text = "#${rankIdx + 1}",
+                                                    color = rankColor,
+                                                    fontWeight = FontWeight.Black,
+                                                    fontSize = 10.sp
+                                                )
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text(
+                                                    text = entry.name,
+                                                    color = if (entry.isMe) GoldLight else TextPrimary,
+                                                    fontWeight = if (rankIdx < 3 || entry.isMe) FontWeight.Bold else FontWeight.Medium,
+                                                    fontSize = 11.sp,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            Text(
+                                                text = "₹${entry.bet.toInt()}",
+                                                color = TextSecondary,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 11.sp,
+                                                textAlign = TextAlign.End,
+                                                modifier = Modifier.weight(0.8f)
+                                            )
+                                            Text(
+                                                text = if (entry.mult > 0.0) "${String.format(Locale.US, "%.2f", entry.mult)}x" else "--",
+                                                color = if (entry.mult >= 2.0) NeonGreen else GoldLight,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 10.sp,
+                                                textAlign = TextAlign.End,
+                                                modifier = Modifier.weight(0.8f)
+                                            )
+                                            Text(
+                                                text = if (entry.win > 0.0) "₹${String.format(Locale.US, "%.0f", entry.win)}" else "--",
+                                                color = if (entry.win > 0.0) NeonGreen else TextMuted,
+                                                fontWeight = FontWeight.Black,
+                                                fontSize = 11.sp,
+                                                textAlign = TextAlign.End,
+                                                modifier = Modifier.weight(1.1f)
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }

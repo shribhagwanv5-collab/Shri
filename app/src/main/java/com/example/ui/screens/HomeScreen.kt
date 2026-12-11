@@ -1,14 +1,17 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -47,6 +50,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import com.example.R
 import coil.compose.AsyncImage
 import com.example.util.ImageUtils
+import com.example.ui.components.GameArtworkTile
 import com.example.ui.components.GameLogoBadge
 import com.example.ui.components.GameLogoType
 import com.example.AppScreen
@@ -89,6 +93,7 @@ data class FeaturedGameItem(
     val aviatorProvider: AviatorProvider? = null
 )
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun HomeScreen(
     user: User?,
@@ -114,6 +119,7 @@ fun HomeScreen(
     var showSafeVaultDialog by remember { mutableStateOf(false) }
     var showPromoDialog by remember { mutableStateOf(false) }
     var showProvablyFairDialog by remember { mutableStateOf(false) }
+    var showSearchBar by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf("ALL") }
 
@@ -124,78 +130,79 @@ fun HomeScreen(
 
     val allFeaturedGames = remember(adminConfig) {
         listOf(
-            FeaturedGameItem(AppScreen.AVIATOR, "CRASH", "Spribe Aviator (Official)", "Classic Red Airplane • Instant Cashout • Live Radar", "HOT 🔥", NeonRed, Icons.Default.FlightTakeoff, listOf(Color(0xFF880E4F), Color(0xFFC2185B)), "game_aviator_card", GameLogoType.SPRIBE_AVIATOR, "1,480 Players Live", adminConfig.isAviatorEnabled, AviatorProvider.SPRIBE),
-            FeaturedGameItem(AppScreen.AVIATOR_JETX, "CRASH", "Turbo JetX (SmartSoft)", "Supersonic Jet Fighter • Galaxy Boost Multiplier", "JETX ⚡", Color(0xFFFFB300), Icons.Default.FlightTakeoff, listOf(Color(0xFF795548), Color(0xFFFF8F00)), "game_aviator_jetx_card", GameLogoType.TURBO_JETX, "1,120 Players Live", adminConfig.isAviatorEnabled, AviatorProvider.TURBO_JETX),
-            FeaturedGameItem(AppScreen.AVIATOR_SPACEMAN, "CRASH", "Pragmatic Spaceman", "Astronaut Spacewalk • Celestial Planets Multiplier", "SPACE 🚀", Color(0xFF7C4DFF), Icons.Default.FlightTakeoff, listOf(Color(0xFF311B92), Color(0xFF651FFF)), "game_aviator_spaceman_card", GameLogoType.PRAGMATIC_SPACEMAN, "960 Players Live", adminConfig.isAviatorEnabled, AviatorProvider.PRAGMATIC_SPACEMAN),
-            FeaturedGameItem(AppScreen.AVIATOR_BALLOON_X, "CRASH", "SmartSoft Balloon X", "High-Altitude Hot-Air Balloon • Rapid Multiplier", "FLY 🎈", Color(0xFF00B0FF), Icons.Default.FlightTakeoff, listOf(Color(0xFF01579B), Color(0xFF0091EA)), "game_aviator_balloonx_card", GameLogoType.SMARTSOFT_BALLOON, "840 Players Live", adminConfig.isAviatorEnabled, AviatorProvider.SMARTSOFT_BALLOON),
-            FeaturedGameItem(AppScreen.AVIATOR_BET_CRASH, "CRASH", "1xBet / Bet365 Crash", "High-Octane Rocket • Hyper-Speed Cashout Tables", "ROCKET 💎", NeonGreen, Icons.Default.FlightTakeoff, listOf(Color(0xFF004D40), Color(0xFF00C853)), "game_aviator_betcrash_card", GameLogoType.SPRIBE_AVIATOR, "1,290 Players Live", adminConfig.isAviatorEnabled, AviatorProvider.BET_CRASH),
-            FeaturedGameItem(AppScreen.AVIATOR_EAGLE, "CRASH", "Eagle Aviator (SkyKing)", "Soaring Golden Eagle • Live Aviator Curve • Instant Cashout", "EAGLE 🦅", Color(0xFFFF9100), Icons.Default.FlightTakeoff, listOf(Color(0xFF4A1803), Color(0xFFFF9100)), "game_aviator_eagle_card", GameLogoType.EAGLE_AVIATOR, "1,195 Players Live", adminConfig.isAviatorEnabled, AviatorProvider.EAGLE_CRASH),
-            FeaturedGameItem(AppScreen.COLOR_PARITY, "CASINO", "Color Prediction (Parity)", "Red • Green • Violet • 30-Second Fast Rounds", "2X / 9X", NeonGreen, Icons.Default.ColorLens, listOf(Color(0xFF004D40), Color(0xFF00796B)), "game_color_card", GameLogoType.COLOR_PARITY, "620 Players Live", adminConfig.isColorParityEnabled),
-            FeaturedGameItem(AppScreen.SPIN, "CASINO", "51CLUB Lucky Spin", "Mega Multiplier Wheel • Up to 10x Instant Jackpot", "10X WIN", GoldPrimary, Icons.Default.Casino, listOf(Color(0xFF3E2723), Color(0xFF5D4037)), "game_spin_card", GameLogoType.GANESH_SPIN, "340 Players Live", adminConfig.isSpinEnabled),
-            FeaturedGameItem(AppScreen.TEEN_PATTI, "CASINO", "Teen Patti Royal", "Classic 3-Card Indian Poker • Chaal & Blind", "HOT 🔥", NeonRed, Icons.Default.Style, listOf(Color(0xFF311B92), Color(0xFF512DA8)), "game_teen_patti_card", GameLogoType.TEEN_PATTI, "890 Players Live", adminConfig.isTeenPattiEnabled),
-            FeaturedGameItem(AppScreen.BLACKJACK_21, "CASINO", "Blackjack 21 Royal", "Single & 3-Seat Multiplayer • Hit, Stand & Double 3:2", "21 ROYAL 🃏", EmeraldAccent, Icons.Default.Style, listOf(Color(0xFF064E2B), Color(0xFF00897B)), "game_blackjack_card", GameLogoType.BLACKJACK_21, "1,260 Players Live", adminConfig.isBlackjackEnabled),
-            FeaturedGameItem(AppScreen.TEXAS_HOLDEM_POKER, "CASINO", "Texas Hold'em Poker", "Cash Tables & VIP Sit & Go Tournaments • 7-Card Showdown", "VIP POKER ♠️", GoldPrimary, Icons.Default.Casino, listOf(Color(0xFF1A237E), Color(0xFF4A148C)), "game_texas_poker_card", GameLogoType.TEXAS_HOLDEM_POKER, "1,540 Players Live", adminConfig.isTexasPokerEnabled),
-            FeaturedGameItem(AppScreen.DRAGON_TIGER, "CASINO", "Dragon vs Tiger", "Fast 15-Sec Live Casino Table • 1:1 Payout", "FAST ⚡", GoldPrimary, Icons.Default.Bolt, listOf(Color(0xFF880E4F), Color(0xFFAD1457)), "game_dragon_tiger_card", GameLogoType.DRAGON_TIGER, "710 Players Live", adminConfig.isDragonTigerEnabled),
-            FeaturedGameItem(AppScreen.CAR_RACING, "SKILL", "Speed Car Racing", "Supercar Speed Track • Ferrari 40x Jackpot", "40X MAX", NeonGreen, Icons.Default.DirectionsCar, listOf(Color(0xFFBF360C), Color(0xFFE64A19)), "game_car_racing_card", GameLogoType.CAR_RACING, "430 Players Live", adminConfig.isCarRacingEnabled),
-            FeaturedGameItem(AppScreen.CRICKET_BETTING, "CRASH", "Live Cricket Match Betting", "IND vs PAK Asia Cup • Ball-by-Ball Live Odds", "LIVE 🔴", RoyalBlue, Icons.Default.SportsCricket, listOf(Color(0xFF004D40), Color(0xFF00897B)), "game_cricket_card", GameLogoType.CRICKET_BETTING, "560 Players Live", adminConfig.isCricketBettingEnabled),
-            FeaturedGameItem(AppScreen.FANTASY, "CRASH", "Fantasy Pro & eSports AI", "AI Team Predictor • Live Points • 2nd Inn • BGMI/Valo/FF", "AI + ₹10L", RoyalBlue, Icons.Default.EmojiEvents, listOf(Color(0xFF0D47A1), Color(0xFF1976D2)), "game_fantasy_card", GameLogoType.FANTASY_CRICKET, "2,450 Contestants", adminConfig.isFantasyEnabled),
-            FeaturedGameItem(AppScreen.BIG_SMALL, "CASINO", "Big vs Small (Wingo 30s)", "बड़ा (5-9) या छोटा (0-4) • 2.0x Double & 9.0x Number Win", "WINGO 🔥", NeonGreen, Icons.Default.Casino, listOf(Color(0xFF004D40), Color(0xFF00796B)), "game_big_small_card", GameLogoType.BIG_SMALL_WINGO, "940 Players Live", adminConfig.isBigSmallEnabled),
-            FeaturedGameItem(AppScreen.LUDO, "SKILL", "Ludo Real Money (लूडो 1v1)", "Live 1v1 Authentic Matches • Safe Stars • Win ₹36 to ₹920", "POPULAR 🎲", Color(0xFFFF9100), Icons.Default.Casino, listOf(Color(0xFFE65100), Color(0xFFFF9100)), "game_ludo_card", GameLogoType.LUDO, "1,840 Players Live", adminConfig.isLudoEnabled),
-            FeaturedGameItem(AppScreen.FRUITS_SLOT, "CASINO", "Lucky Fruits Slot", "Vegas 3-Reel Classic • 100x Triple 7 Jackpot", "100X JACKPOT 🍉", Color(0xFFFF3D00), Icons.Default.Casino, listOf(Color(0xFFB71C1C), Color(0xFFFF3D00)), "game_fruits_slot_card", GameLogoType.FRUITS_SLOT, "620 Players Live", adminConfig.isFruitsEnabled),
-            FeaturedGameItem(AppScreen.EAGLE_GAME, "CRASH", "Golden Eagle Soar", "Soaring Eagle Multiplier • Cashout before dive", "50X SOAR 🦅", Color(0xFFFFD700), Icons.Default.Bolt, listOf(Color(0xFF78350F), Color(0xFFD97706)), "game_golden_eagle_card", GameLogoType.EAGLE_GAME, "890 Players Live", adminConfig.isEagleEnabled),
-            FeaturedGameItem(AppScreen.CHICKEN_ROAD, "CRASH", "Chicken Road (Chicken Roll)", "Cross 5 Lanes of Traffic • 10x Max Cashout", "10X CROSS 🐔", Color(0xFFFF9100), Icons.Default.DirectionsCar, listOf(Color(0xFFE65100), Color(0xFFFF9100)), "game_chicken_road_card", GameLogoType.CHICKEN_ROAD, "740 Players Live", adminConfig.isChickenRoadEnabled),
-            FeaturedGameItem(AppScreen.MINES_GAME, "CRASH", "Mines Pro (5x5 Grid)", "Find Diamonds • Avoid Hidden Bombs • Cashout Anytime", "DIAMOND 💎", Color(0xFF00E5FF), Icons.Default.Casino, listOf(Color(0xFF004D40), Color(0xFF00B0FF)), "game_mines_card", GameLogoType.MINES_GAME, "1,120 Players Live", adminConfig.isMinesEnabled),
-            FeaturedGameItem(AppScreen.BALLOON_GAME, "CRASH", "SmartSoft Balloon Game", "Pump the Balloon Multiplier • Cashout Before POP!", "PUMP 🎈", Color(0xFFFFEB3B), Icons.Default.Bolt, listOf(Color(0xFFF57F17), Color(0xFFFFD54F)), "game_balloon_card", GameLogoType.BALLOON_GAME, "980 Players Live", adminConfig.isBalloonEnabled),
-            FeaturedGameItem(AppScreen.FORTUNE_CATCH, "SKILL", "Fortune Catch Claw", "Arcade Mechanical Claw • Grab Golden Chest 10x", "ARCADE 🦾", Color(0xFFFFD700), Icons.Default.Casino, listOf(Color(0xFF4A148C), Color(0xFFAB47BC)), "game_fortune_catch_card", GameLogoType.FORTUNE_CATCH, "530 Players Live", adminConfig.isFortuneCatchEnabled),
+            // Top SMART visual tiles (matching reference screenshot 3-column grid)
+            FeaturedGameItem(AppScreen.AVIATOR_JETX, "CRASH", "Turbo JetX", "Supersonic Jet Fighter • Galaxy Boost Multiplier", "JETX ⚡", Color(0xFFFFB300), Icons.Default.FlightTakeoff, listOf(Color(0xFF795548), Color(0xFFFF8F00)), "game_aviator_jetx_card", GameLogoType.TURBO_JETX, "1,120 Players Live", adminConfig.isAviatorEnabled, AviatorProvider.TURBO_JETX),
+            FeaturedGameItem(AppScreen.CHICKEN_ROAD, "CRASH", "Chicken Road", "Cross 5 Lanes of Traffic • 10x Max Cashout", "10X CROSS 🐔", Color(0xFFFF9100), Icons.Default.DirectionsCar, listOf(Color(0xFFE65100), Color(0xFFFF9100)), "game_chicken_road_card", GameLogoType.CHICKEN_ROAD, "740 Players Live", adminConfig.isChickenRoadEnabled),
+            FeaturedGameItem(AppScreen.BALLOON_GAME, "CRASH", "Balloon", "Pump the Balloon Multiplier • Cashout Before POP!", "PUMP 🎈", Color(0xFFFFEB3B), Icons.Default.Bolt, listOf(Color(0xFFF57F17), Color(0xFFFFD54F)), "game_balloon_card", GameLogoType.BALLOON_GAME, "980 Players Live", adminConfig.isBalloonEnabled),
+            FeaturedGameItem(AppScreen.HOT_CRICKET, "CRASH", "CricketX", "Fiery Cricket Ball Multiplier • Auto Cashout & Auto Bet", "100X HOT 🏏", Color(0xFFFF5722), Icons.Default.SportsCricket, listOf(Color(0xFFB71C1C), Color(0xFFFF5722)), "game_hot_cricket_card", GameLogoType.HOT_CRICKET, "1,520 Players Live", adminConfig.isHotCricketEnabled),
+            FeaturedGameItem(AppScreen.PLINKO_91, "ARCADE", "PlinkoX", "8-Row Glowing Peg Pyramid • Up to 29x Risk", "29X 🔵", Color(0xFF00E5FF), Icons.Default.Casino, listOf(Color(0xFF0D47A1), Color(0xFF00B0FF)), "game_plinko_91_card", GameLogoType.PLINKO_91, "1,940 Players Live", adminConfig.isPlinko91Enabled),
+            FeaturedGameItem(AppScreen.MULTI_HOT_5, "CASINO", "Multi Hot 5", "5-Reel Blazing Vegas Slot • Flaming 7s & 150x Paylines", "HOT 🔥", Color(0xFFFF3D00), Icons.Default.Casino, listOf(Color(0xFFBF360C), Color(0xFFFF5722)), "game_multi_hot_5_card", GameLogoType.MULTI_HOT_5, "690 Players Live", adminConfig.isMultiHot5Enabled),
+            FeaturedGameItem(AppScreen.AVIATOR, "CRASH", "Spribe Aviator", "Classic Red Airplane • Instant Cashout • Live Radar", "HOT 🔥", NeonRed, Icons.Default.FlightTakeoff, listOf(Color(0xFF880E4F), Color(0xFFC2185B)), "game_aviator_card", GameLogoType.SPRIBE_AVIATOR, "1,480 Players Live", adminConfig.isAviatorEnabled, AviatorProvider.SPRIBE),
+            FeaturedGameItem(AppScreen.DAMAN_TOWER, "DAMAN", "TowerX", "8 Crystal Floors • Easy/Medium/Hard • Up to 50x", "50X 🏰", GoldPrimary, Icons.Default.Apartment, listOf(Color(0xFF311B92), Color(0xFF512DA8)), "game_daman_tower_card", GameLogoType.DAMAN_TOWER, "1,610 Players Live", adminConfig.isDamanTowerEnabled),
+            FeaturedGameItem(AppScreen.DAMAN_GOAL, "DAMAN", "FootballX", "5-Zone Penalty Kick vs Keeper • Up to 9.5x", "9.5X ⚽", Color(0xFF00B0FF), Icons.Default.SportsSoccer, listOf(Color(0xFF01579B), Color(0xFF0288D1)), "game_daman_goal_card", GameLogoType.DAMAN_GOAL, "1,290 Players Live", adminConfig.isDamanGoalEnabled),
+            FeaturedGameItem(AppScreen.FORTUNE_CATCH, "SKILL", "Fortune Catch", "Arcade Mechanical Claw • Grab Golden Chest 10x", "ARCADE 🦾", Color(0xFFFFD700), Icons.Default.Casino, listOf(Color(0xFF4A148C), Color(0xFFAB47BC)), "game_fortune_catch_card", GameLogoType.FORTUNE_CATCH, "530 Players Live", adminConfig.isFortuneCatchEnabled),
+            FeaturedGameItem(AppScreen.CARX, "CRASH", "CarX", "SmartSoft Supercar Crash • Dual Range Bets up to 25000x", "25000X 🏁", Color(0xFFFF6D00), Icons.Default.DirectionsCar, listOf(Color(0xFFBF360C), Color(0xFFFF9100)), "game_carx_card", GameLogoType.CARX, "1,180 Players Live", adminConfig.isCarXEnabled),
+            FeaturedGameItem(AppScreen.ROLLX_SMARTSOFT, "CASINO", "RollX", "Custom Win Probability Slider • 1.1x to 20.0x Instant Spin", "SLIDER 🟢", Color(0xFF00E676), Icons.Default.Casino, listOf(Color(0xFF1B5E20), Color(0xFF00C853)), "game_rollx_smart_card", GameLogoType.ROLLX_SMARTSOFT, "710 Players Live", adminConfig.isRollxSmartEnabled),
+            FeaturedGameItem(AppScreen.MINE_ISLAND, "CRASH", "Mine Island", "Hop Across Tropical Islands • 20x Golden Volcano", "20X VOLCANO 🏝️", Color(0xFF00E676), Icons.Default.Casino, listOf(Color(0xFF1B5E20), Color(0xFF00C853)), "game_mine_island_card", GameLogoType.MINE_ISLAND, "770 Players Live", adminConfig.isMineIslandEnabled),
+            FeaturedGameItem(AppScreen.TRAINX, "CRASH", "TrainX Crash", "Desert Locomotive Multiplier • Buy Bonus ₹100 Option", "BONUS 🚂", Color(0xFFFF9800), Icons.Default.Bolt, listOf(Color(0xFFE65100), Color(0xFFFFB300)), "game_trainx_card", GameLogoType.TRAINX, "920 Players Live", adminConfig.isTrainXEnabled),
             FeaturedGameItem(AppScreen.ROLLX_SPIN, "CASINO", "Rolex Spin & Win", "Luxury Rolex Wheel • 1.5X • 1.8X • 2.0X • 2.5X • 0.5X • 8X", "8X VIP 👑", Color(0xFFFFD700), Icons.Default.Casino, listOf(Color(0xFF212121), Color(0xFF757575)), "game_rollx_spin_card", GameLogoType.ROLLX_SPIN, "810 Players Live", adminConfig.isRollxSpinEnabled),
-            FeaturedGameItem(AppScreen.MULTI_HOT_5, "CASINO", "Multi Hot 5 Slot", "5-Reel Blazing Vegas Slot • Flaming 7s & 150x Paylines", "HOT 🔥", Color(0xFFFF3D00), Icons.Default.Casino, listOf(Color(0xFFBF360C), Color(0xFFFF5722)), "game_multi_hot_5_card", GameLogoType.MULTI_HOT_5, "690 Players Live", adminConfig.isMultiHot5Enabled),
-            FeaturedGameItem(AppScreen.MINE_ISLAND, "CRASH", "Mine Island Adventure", "Hop Across Tropical Islands • 20x Golden Volcano", "20X VOLCANO 🏝️", Color(0xFF00E676), Icons.Default.Casino, listOf(Color(0xFF1B5E20), Color(0xFF00C853)), "game_mine_island_card", GameLogoType.MINE_ISLAND, "770 Players Live", adminConfig.isMineIslandEnabled),
-            FeaturedGameItem(AppScreen.LIVE_CASINO, "CASINO", "Live Casino Suite 🔴", "Lightning Roulette • Speed Baccarat • Hindi Andar Bahar • Blackjack", "500X LIVE DEALER", Color(0xFFE91E63), Icons.Default.Casino, listOf(Color(0xFF880E4F), Color(0xFFE91E63)), "game_live_casino_card", GameLogoType.LIVE_CASINO, "3,140 Players Live", adminConfig.isLiveCasinoEnabled),
-            FeaturedGameItem(AppScreen.HOT_CRICKET, "CRASH", "Hot Cricket Crash (Pascal)", "Fiery Cricket Ball Multiplier • Auto Cashout & Auto Bet", "100X HOT 🏏", Color(0xFFFF5722), Icons.Default.SportsCricket, listOf(Color(0xFFB71C1C), Color(0xFFFF5722)), "game_hot_cricket_card", GameLogoType.HOT_CRICKET, "1,520 Players Live", adminConfig.isHotCricketEnabled),
-            FeaturedGameItem(AppScreen.TRAINX, "CRASH", "TrainX Canyon Crash", "Desert Locomotive Multiplier • Buy Bonus ₹100 Option", "BONUS 🚂", Color(0xFFFF9800), Icons.Default.Bolt, listOf(Color(0xFFE65100), Color(0xFFFFB300)), "game_trainx_card", GameLogoType.TRAINX, "920 Players Live", adminConfig.isTrainXEnabled),
-            FeaturedGameItem(AppScreen.TORNADO_ROULETTE, "CASINO", "Tornado Roulette ⚡", "0-36 European Wheel • Lightning 50x-500x Tornado Cards", "500X ⚡", GoldPrimary, Icons.Default.Casino, listOf(Color(0xFF1A237E), Color(0xFF00838F)), "game_tornado_roulette_card", GameLogoType.TORNADO_ROULETTE, "1,310 Players Live", adminConfig.isTornadoRouletteEnabled),
-            FeaturedGameItem(AppScreen.CARX, "CRASH", "CarX Canyon Nitro", "SmartSoft Supercar Crash • Dual Range Bets up to 25000x", "25000X 🏁", Color(0xFFFF6D00), Icons.Default.DirectionsCar, listOf(Color(0xFFBF360C), Color(0xFFFF9100)), "game_carx_card", GameLogoType.CARX, "1,180 Players Live", adminConfig.isCarXEnabled),
-            FeaturedGameItem(AppScreen.BICHO, "CASINO", "Bicho Jungle Lottery", "25 Animals (01-00) • Simple/Double/Triple/Penta & Numbers", "60X 🦁", Color(0xFFFFB300), Icons.Default.Casino, listOf(Color(0xFF1B5E20), Color(0xFF558B2F)), "game_bicho_card", GameLogoType.BICHO, "860 Players Live", adminConfig.isBichoEnabled),
-            FeaturedGameItem(AppScreen.ROLLX_SMARTSOFT, "CASINO", "Rollx Wheel Pro (SmartSoft)", "Custom Win Probability Slider • 1.1x to 20.0x Instant Spin", "SLIDER 🟢", Color(0xFF00E676), Icons.Default.Casino, listOf(Color(0xFF1B5E20), Color(0xFF00C853)), "game_rollx_smart_card", GameLogoType.ROLLX_SMARTSOFT, "710 Players Live", adminConfig.isRollxSmartEnabled),
-            FeaturedGameItem(AppScreen.TRIPLE_CHANCE, "CASINO", "Triple Chance (000-999)", "3-Ring Concentric Wheel • Odd/Even • Low/High • 9x Blocks", "9X 🎯", Color(0xFFE040FB), Icons.Default.Casino, listOf(Color(0xFF4A148C), Color(0xFF7B1FA2)), "game_triple_chance_card", GameLogoType.TRIPLE_CHANCE, "640 Players Live", adminConfig.isTripleChanceEnabled),
-            FeaturedGameItem(AppScreen.MINI_ROULETTE, "CASINO", "Mini Roulette (12 Pockets)", "Fast 1-12 Casino Felt • Red/Black • Odd/Even • 11.4x Payout", "11.4X 🎡", Color(0xFF4CAF50), Icons.Default.Casino, listOf(Color(0xFF1B5E20), Color(0xFF2E7D32)), "game_mini_roulette_card", GameLogoType.MINI_ROULETTE, "590 Players Live", adminConfig.isMiniRouletteEnabled),
-            FeaturedGameItem(AppScreen.FISH_PRAWN_CRAB, "CASINO", "Fish Prawn Crab 2", "6 Classic Symbols & 3 Dice Cup Roll • Up to 3:1 Triple Win", "3:1 DICE 🦀", Color(0xFFFF5252), Icons.Default.Casino, listOf(Color(0xFF7B1FA2), Color(0xFFC62828)), "game_fish_prawn_crab_card", GameLogoType.FISH_PRAWN_CRAB, "780 Players Live", adminConfig.isFishPrawnCrabEnabled),
-            FeaturedGameItem(AppScreen.POKER_ROULETTE, "CASINO", "Poker Roulette (J-Q-K)", "Concentric Card & Suit Wheel • 10x Exact • Roadmap Stats", "10X ♠️", Color(0xFFAB47BC), Icons.Default.Style, listOf(Color(0xFF004D40), Color(0xFF6A1B9A)), "game_poker_roulette_card", GameLogoType.POKER_ROULETTE, "680 Players Live", adminConfig.isPokerRouletteEnabled),
-            FeaturedGameItem(AppScreen.ROYAL_RUMMY, "CASINO", "Royal 13-Card Rummy", "Indian Points Rummy • Pure Sequence, Jokers & 2.8x Pot", "2.8X 🃏", Color(0xFF00E676), Icons.Default.Style, listOf(Color(0xFF064E2B), Color(0xFF00C853)), "game_royal_rummy_card", GameLogoType.ROYAL_RUMMY, "2,410 Players Live", adminConfig.isRoyalRummyEnabled),
-            FeaturedGameItem(AppScreen.POOL_CHAMPS, "SKILL", "Pool Champs 8-Ball", "Aim & Sink Colored Balls • Real Physics • Up to 6x Payout", "6X 🎱", Color(0xFF00B0FF), Icons.Default.SportsBaseball, listOf(Color(0xFF01579B), Color(0xFF00838F)), "game_pool_champs_card", GameLogoType.POOL_CHAMPS, "1,230 Players Live", adminConfig.isPoolChampsEnabled),
-            FeaturedGameItem(AppScreen.SNAKES_NUMBERS, "SKILL", "Snakes & Ladders Numbers", "1-100 Board Race vs AI • Climb Ladders & Win 2.5x", "2.5X 🐍", Color(0xFF76FF03), Icons.Default.Casino, listOf(Color(0xFF1B5E20), Color(0xFF558B2F)), "game_snakes_numbers_card", GameLogoType.SNAKES_NUMBERS, "960 Players Live", adminConfig.isSnakesNumbersEnabled),
-            FeaturedGameItem(AppScreen.BINGO_SKILL, "SKILL", "Bingo Skill Blitz", "5x5 Live Caller Card • Daub Numbers & Claim up to 8x", "8X 🔵", Color(0xFFE040FB), Icons.Default.GridOn, listOf(Color(0xFF4A148C), Color(0xFF8E24AA)), "game_bingo_skill_card", GameLogoType.BINGO_SKILL, "880 Players Live", adminConfig.isBingoSkillEnabled),
-            FeaturedGameItem(AppScreen.CARROM, "SKILL", "Carrom Royal Striker", "1v1 Wooden Carrom Board • Pocket Coins & Red Queen 2.5x", "2.5X 🎯", Color(0xFFFFB300), Icons.Default.Adjust, listOf(Color(0xFF4E342E), Color(0xFF8D6E63)), "game_carrom_card", GameLogoType.CARROM, "1,410 Players Live", adminConfig.isCarromEnabled),
-            FeaturedGameItem(AppScreen.FRUIT_DART, "SKILL", "Fruit Dart Master", "Spinning Fruit Wheel • 5 Darts • Cashout & Dodge Bombs", "ARCADE 🎯", Color(0xFFFF3D00), Icons.Default.TrackChanges, listOf(Color(0xFF1B5E20), Color(0xFFD84315)), "game_fruit_dart_card", GameLogoType.FRUIT_DART, "740 Players Live", adminConfig.isFruitDartEnabled),
-            FeaturedGameItem(AppScreen.SPEED_CHESS, "SKILL", "Speed Chess Blitz", "8x8 Live Chess vs AI • Capture Pieces & Checkmate 5x", "5X ♟️", Color(0xFFAEEA00), Icons.Default.EmojiEvents, listOf(Color(0xFF263238), Color(0xFF33691E)), "game_speed_chess_card", GameLogoType.SPEED_CHESS, "1,110 Players Live", adminConfig.isSpeedChessEnabled),
-            FeaturedGameItem(AppScreen.FRUIT_CHOP, "SKILL", "Fruit Chop Slicer", "Swipe to Slice Flying Fruits • Combo Multipliers up to 8x", "8X 🍍", Color(0xFFFFC400), Icons.Default.Bolt, listOf(Color(0xFF3E2723), Color(0xFFFF6F00)), "game_fruit_chop_card", GameLogoType.FRUIT_CHOP, "990 Players Live", adminConfig.isFruitChopEnabled),
-            FeaturedGameItem(AppScreen.BLOCK_PUZZLE, "SKILL", "Block Puzzle Jewel", "8x8 Jewel Grid • Clear Full Rows & Columns for 12x", "12X 🧱", Color(0xFF00E5FF), Icons.Default.GridView, listOf(Color(0xFF0D47A1), Color(0xFF00838F)), "game_block_puzzle_card", GameLogoType.BLOCK_PUZZLE, "830 Players Live", adminConfig.isBlockPuzzleEnabled),
-            FeaturedGameItem(AppScreen.SURFER_SHARK, "SKILL", "Surfer Shark Ocean", "3-Lane Ocean Runner • Collect Gold Pearls & Dodge Mines", "8X 🦈", Color(0xFF18FFFF), Icons.Default.Waves, listOf(Color(0xFF006064), Color(0xFF0277BD)), "game_surfer_shark_card", GameLogoType.SURFER_SHARK, "1,020 Players Live", adminConfig.isSurferSharkEnabled),
-            FeaturedGameItem(AppScreen.DRAGONGEMS_CLASH, "CASINO", "DragonGems Clash", "4-Reel Imperial Slots + Win Multiplier Reel & Extra Bet", "15X SLOTS", GoldPrimary, Icons.Default.AutoAwesome, listOf(Color(0xFF6A1B9A), Color(0xFFC62828)), "game_dragongems_card", GameLogoType.DRAGONGEMS_CLASH, "1,650 Players Live", adminConfig.isDragonGemsEnabled),
-            FeaturedGameItem(AppScreen.VORTEX, "CRASH", "Vortex Elemental Wheel", "3-Ring Fire, Earth & Water Concentric Wheel • Instant Cashout", "20.5X 🔥", Color(0xFFFF6D00), Icons.Default.Cyclone, listOf(Color(0xFF880E4F), Color(0xFF4A148C)), "game_vortex_card", GameLogoType.VORTEX, "1,380 Players Live", adminConfig.isVortexEnabled),
-            FeaturedGameItem(AppScreen.K3_LOTTERY, "CASINO", "K3 Dice Lottery", "3-Dice Sum (3–18) • Big/Small • Odd/Even • Any Triple 28x", "28X K3 🎲", Color(0xFFFF5252), Icons.Default.Casino, listOf(Color(0xFFD84315), Color(0xFFFF8F00)), "game_k3_lottery_card", GameLogoType.K3_LOTTERY, "2,120 Players Live", adminConfig.isK3Enabled),
-            FeaturedGameItem(AppScreen.FIVE_D_LOTTERY, "CASINO", "5D Number Lottery (1:30)", "1:30 Min Draw • Big/Small, Green/Red/Violet & Number 9x", "5D 1:30 🔥", Color(0xFF00E676), Icons.Default.FormatListNumbered, listOf(Color(0xFF00695C), Color(0xFF00C853)), "game_5d_lottery_card", GameLogoType.FIVE_D_LOTTERY, "1,740 Players Live", adminConfig.is5DEnabled),
-            FeaturedGameItem(AppScreen.TRX_WIN, "CASINO", "TRX WinGo Hash", "Tron Blockchain Hash Verifiable Draw • Red/Green/Violet & 0–9", "TRON ⚡", Color(0xFFE040FB), Icons.Default.CurrencyBitcoin, listOf(Color(0xFF4A148C), Color(0xFF7B1FA2)), "game_trx_win_card", GameLogoType.TRX_WIN, "1,930 Players Live", adminConfig.isTrxWinEnabled),
-            FeaturedGameItem(AppScreen.MOTO_RACING, "SKILL", "Moto Racing Lottery", "30s Superbike Finish Order (#1–#10) • Odd/Even & Podium 8x", "MOTO 🏍️", Color(0xFFFF6E40), Icons.Default.TwoWheeler, listOf(Color(0xFFBF360C), Color(0xFFE64A19)), "game_moto_racing_card", GameLogoType.MOTO_RACING, "1,290 Players Live", adminConfig.isMotoRacingEnabled),
-            FeaturedGameItem(AppScreen.LIMBO_91, "CRASH", "Limbo 91 (Target 100x)", "91 Club Original • Set Target Multiplier 1.1x–50x • Instant Roll", "100X 🚀", NeonGreen, Icons.Default.Bolt, listOf(Color(0xFF004D40), Color(0xFF00C853)), "game_limbo_91_card", GameLogoType.LIMBO_91, "2,180 Players Live", adminConfig.isLimbo91Enabled),
-            FeaturedGameItem(AppScreen.PLINKO_91, "ARCADE", "Plinko 91 Pro", "91 Club Original • 8-Row Glowing Peg Pyramid • Up to 29x Risk", "29X 🔵", Color(0xFF00E5FF), Icons.Default.Casino, listOf(Color(0xFF0D47A1), Color(0xFF00B0FF)), "game_plinko_91_card", GameLogoType.PLINKO_91, "1,940 Players Live", adminConfig.isPlinko91Enabled),
-            FeaturedGameItem(AppScreen.DICE_91, "CASINO", "Dice 91 Precision", "91 Club Original • Roll Over / Under Slider • Custom Win Odds", "19.7X 🎲", GoldPrimary, Icons.Default.Casino, listOf(Color(0xFF4A148C), Color(0xFF880E4F)), "game_dice_91_card", GameLogoType.DICE_91, "1,670 Players Live", adminConfig.isDice91Enabled),
-            FeaturedGameItem(AppScreen.DAMAN_HILO, "DAMAN", "Daman Hi-Lo Card", "Daman Original • Predict Higher / Lower Cards • Cashout Anytime 24x", "24X 🃏", Color(0xFF00E676), Icons.Default.Style, listOf(Color(0xFF064E2B), Color(0xFF00C853)), "game_daman_hilo_card", GameLogoType.DAMAN_HILO, "1,480 Players Live", adminConfig.isDamanHiLoEnabled),
-            FeaturedGameItem(AppScreen.DAMAN_GOAL, "DAMAN", "Daman Goal Shootout", "Daman Original • 5-Zone Penalty Kick vs Keeper • Up to 9.5x", "9.5X ⚽", Color(0xFF00B0FF), Icons.Default.SportsSoccer, listOf(Color(0xFF01579B), Color(0xFF0288D1)), "game_daman_goal_card", GameLogoType.DAMAN_GOAL, "1,290 Players Live", adminConfig.isDamanGoalEnabled),
-            FeaturedGameItem(AppScreen.DAMAN_TOWER, "DAMAN", "Daman Tower Climb", "Daman Original • 8 Crystal Floors • Easy/Medium/Hard • Up to 50x", "50X 🏰", GoldPrimary, Icons.Default.Apartment, listOf(Color(0xFF311B92), Color(0xFF512DA8)), "game_daman_tower_card", GameLogoType.DAMAN_TOWER, "1,610 Players Live", adminConfig.isDamanTowerEnabled),
-            FeaturedGameItem(AppScreen.DAMAN_MEGA_FISHING, "DAMAN", "Mega Fishing (JILI)", "Daman Fishing Arcade • Lock & Fire Harpoon Net • Dragon Boss 50x", "50X 🐠", Color(0xFF18FFFF), Icons.Default.Waves, listOf(Color(0xFF004D40), Color(0xFF00838F)), "game_daman_fishing_card", GameLogoType.DAMAN_MEGA_FISHING, "2,340 Players Live", adminConfig.isDamanFishingEnabled),
-            FeaturedGameItem(AppScreen.DAMAN_KENO, "DAMAN", "Daman Keno 10-Ball", "Daman Lottery • Pick 1–8 Numbers (1–40) • 10-Ball Draw up to 50x", "50X 🎱", Color(0xFFE040FB), Icons.Default.GridOn, listOf(Color(0xFF4A148C), Color(0xFF7B1FA2)), "game_daman_keno_card", GameLogoType.DAMAN_KENO, "1,150 Players Live", adminConfig.isDamanKenoEnabled),
-            FeaturedGameItem(AppScreen.DAMAN_7UP_DOWN, "DAMAN", "7 Up Down (Lucky 7)", "Daman Casino • 2–6 Down (2x) • Lucky 7 (5x) • 8–12 Up (2x)", "5X 🎲", Color(0xFFFF5252), Icons.Default.Casino, listOf(Color(0xFF880E4F), Color(0xFFC62828)), "game_daman_7updown_card", GameLogoType.DAMAN_7UP_DOWN, "1,820 Players Live", adminConfig.isDaman7UpDownEnabled),
-            FeaturedGameItem(AppScreen.DAMAN_JHANDI_MUNDA, "DAMAN", "Jhandi Munda (Langur Burja)", "Daman Traditional • 6 Dice Symbols • 2–6 Matches Pay 2x–6x", "6X 👑", Color(0xFFFF9100), Icons.Default.EmojiEvents, listOf(Color(0xFF4E342E), Color(0xFFE65100)), "game_daman_jhandi_card", GameLogoType.DAMAN_JHANDI_MUNDA, "1,940 Players Live", adminConfig.isDamanJhandiMundaEnabled),
-            FeaturedGameItem(AppScreen.DAMAN_COIN_FLIP, "DAMAN", "Daman Coin Flip Streak", "Daman Original • Heads or Tails • 5x Win Streak up to 30x", "30X 🪙", GoldPrimary, Icons.Default.MonetizationOn, listOf(Color(0xFF3E2723), Color(0xFFF57F17)), "game_daman_coinflip_card", GameLogoType.DAMAN_COIN_FLIP, "1,370 Players Live", adminConfig.isDamanCoinFlipEnabled),
-            FeaturedGameItem(AppScreen.WINFIX_EXCHANGE_CRICKET, "WINFIX", "Winfix Cricket Exchange", "Winfix.one Exchange • Back / Lay Match & Session Fancy Markets", "BACK/LAY 🏏", Color(0xFF00E5FF), Icons.Default.SportsCricket, listOf(Color(0xFF062A44), Color(0xFF00838F)), "game_winfix_exchange_card", GameLogoType.WINFIX_EXCHANGE_CRICKET, "3,420 Players Live", adminConfig.isWinfixExchangeEnabled),
+            FeaturedGameItem(AppScreen.AVIATOR_SPACEMAN, "CRASH", "Pragmatic Spaceman", "Astronaut Spacewalk • Celestial Planets Multiplier", "SPACE 🚀", Color(0xFF7C4DFF), Icons.Default.FlightTakeoff, listOf(Color(0xFF311B92), Color(0xFF651FFF)), "game_aviator_spaceman_card", GameLogoType.PRAGMATIC_SPACEMAN, "960 Players Live", adminConfig.isAviatorEnabled, AviatorProvider.PRAGMATIC_SPACEMAN),
+            FeaturedGameItem(AppScreen.AVIATOR_EAGLE, "CRASH", "Eagle Aviator", "Soaring Golden Eagle • Live Aviator Curve • Instant Cashout", "EAGLE 🦅", Color(0xFFFF9100), Icons.Default.FlightTakeoff, listOf(Color(0xFF4A1803), Color(0xFFFF9100)), "game_aviator_eagle_card", GameLogoType.EAGLE_AVIATOR, "1,195 Players Live", adminConfig.isAviatorEnabled, AviatorProvider.EAGLE_CRASH),
+            FeaturedGameItem(AppScreen.LIMBO_91, "CRASH", "Limbo 91", "91 Club Original • Set Target Multiplier 1.1x–50x • Instant Roll", "100X 🚀", NeonGreen, Icons.Default.Bolt, listOf(Color(0xFF004D40), Color(0xFF00C853)), "game_limbo_91_card", GameLogoType.LIMBO_91, "2,180 Players Live", adminConfig.isLimbo91Enabled),
+            FeaturedGameItem(AppScreen.DICE_91, "CASINO", "Dice 91", "91 Club Original • Roll Over / Under Slider • Custom Win Odds", "19.7X 🎲", GoldPrimary, Icons.Default.Casino, listOf(Color(0xFF4A148C), Color(0xFF880E4F)), "game_dice_91_card", GameLogoType.DICE_91, "1,670 Players Live", adminConfig.isDice91Enabled),
+            FeaturedGameItem(AppScreen.MINES_GAME, "CRASH", "Mines Pro", "Find Diamonds • Avoid Hidden Bombs • Cashout Anytime", "DIAMOND 💎", Color(0xFF00E5FF), Icons.Default.Casino, listOf(Color(0xFF004D40), Color(0xFF00B0FF)), "game_mines_card", GameLogoType.MINES_GAME, "1,120 Players Live", adminConfig.isMinesEnabled),
+            FeaturedGameItem(AppScreen.FRUITS_SLOT, "CASINO", "Lucky Fruits Slot", "Vegas 3-Reel Classic • 100x Triple 7 Jackpot", "100X JACKPOT 🍉", Color(0xFFFF3D00), Icons.Default.Casino, listOf(Color(0xFFB71C1C), Color(0xFFFF3D00)), "game_fruits_slot_card", GameLogoType.FRUITS_SLOT, "620 Players Live", adminConfig.isFruitsEnabled),
+            FeaturedGameItem(AppScreen.TORNADO_ROULETTE, "CASINO", "Tornado Roulette", "0-36 European Wheel • Lightning 50x-500x Tornado Cards", "500X ⚡", GoldPrimary, Icons.Default.Casino, listOf(Color(0xFF1A237E), Color(0xFF00838F)), "game_tornado_roulette_card", GameLogoType.TORNADO_ROULETTE, "1,310 Players Live", adminConfig.isTornadoRouletteEnabled),
+            FeaturedGameItem(AppScreen.LIVE_CASINO, "CASINO", "Live Casino Suite", "Lightning Roulette • Speed Baccarat • Hindi Andar Bahar • Blackjack", "500X LIVE DEALER", Color(0xFFE91E63), Icons.Default.Casino, listOf(Color(0xFF880E4F), Color(0xFFE91E63)), "game_live_casino_card", GameLogoType.LIVE_CASINO, "3,140 Players Live", adminConfig.isLiveCasinoEnabled),
+            FeaturedGameItem(AppScreen.TEEN_PATTI, "CASINO", "Teen Patti Royal", "Classic 3-Card Indian Poker • Chaal & Blind", "HOT 🔥", NeonRed, Icons.Default.Style, listOf(Color(0xFF311B92), Color(0xFF512DA8)), "game_teen_patti_card", GameLogoType.TEEN_PATTI, "890 Players Live", adminConfig.isTeenPattiEnabled),
+            FeaturedGameItem(AppScreen.DRAGON_TIGER, "CASINO", "Dragon vs Tiger", "Fast 15-Sec Live Casino Table • 1:1 Payout", "FAST ⚡", GoldPrimary, Icons.Default.Bolt, listOf(Color(0xFF880E4F), Color(0xFFAD1457)), "game_dragon_tiger_card", GameLogoType.DRAGON_TIGER, "710 Players Live", adminConfig.isDragonTigerEnabled),
+            FeaturedGameItem(AppScreen.DAMAN_MEGA_FISHING, "DAMAN", "Mega Fishing", "Daman Fishing Arcade • Lock & Fire Harpoon Net • Dragon Boss 50x", "50X 🐠", Color(0xFF18FFFF), Icons.Default.Waves, listOf(Color(0xFF004D40), Color(0xFF00838F)), "game_daman_fishing_card", GameLogoType.DAMAN_MEGA_FISHING, "2,340 Players Live", adminConfig.isDamanFishingEnabled),
+            FeaturedGameItem(AppScreen.DAMAN_HILO, "DAMAN", "Daman Hi-Lo", "Daman Original • Predict Higher / Lower Cards • Cashout Anytime 24x", "24X 🃏", Color(0xFF00E676), Icons.Default.Style, listOf(Color(0xFF064E2B), Color(0xFF00C853)), "game_daman_hilo_card", GameLogoType.DAMAN_HILO, "1,480 Players Live", adminConfig.isDamanHiLoEnabled),
+            FeaturedGameItem(AppScreen.DAMAN_JHANDI_MUNDA, "DAMAN", "Jhandi Munda", "Daman Traditional • 6 Dice Symbols • 2–6 Matches Pay 2x–6x", "6X 👑", Color(0xFFFF9100), Icons.Default.EmojiEvents, listOf(Color(0xFF4E342E), Color(0xFFE65100)), "game_daman_jhandi_card", GameLogoType.DAMAN_JHANDI_MUNDA, "1,940 Players Live", adminConfig.isDamanJhandiMundaEnabled),
+            FeaturedGameItem(AppScreen.COLOR_PARITY, "CASINO", "Color Prediction", "Red • Green • Violet • 30-Second Fast Rounds", "2X / 9X", NeonGreen, Icons.Default.ColorLens, listOf(Color(0xFF004D40), Color(0xFF00796B)), "game_color_card", GameLogoType.COLOR_PARITY, "620 Players Live", adminConfig.isColorParityEnabled),
+            FeaturedGameItem(AppScreen.BIG_SMALL, "CASINO", "Big vs Small", "बड़ा (5-9) या छोटा (0-4) • 2.0x Double & 9.0x Number Win", "WINGO 🔥", NeonGreen, Icons.Default.Casino, listOf(Color(0xFF004D40), Color(0xFF00796B)), "game_big_small_card", GameLogoType.BIG_SMALL_WINGO, "940 Players Live", adminConfig.isBigSmallEnabled),
+            FeaturedGameItem(AppScreen.SPIN, "CASINO", "51CLUB Lucky Spin", "Mega Multiplier Wheel • Up to 10x Instant Jackpot", "10X WIN", GoldPrimary, Icons.Default.Casino, listOf(Color(0xFF3E2723), Color(0xFF5D4037)), "game_spin_card", GameLogoType.GANESH_SPIN, "340 Players Live", adminConfig.isSpinEnabled),
+            FeaturedGameItem(AppScreen.ROYAL_RUMMY, "CASINO", "Royal Rummy", "Indian Points Rummy • Pure Sequence, Jokers & 2.8x Pot", "2.8X 🃏", Color(0xFF00E676), Icons.Default.Style, listOf(Color(0xFF064E2B), Color(0xFF00C853)), "game_royal_rummy_card", GameLogoType.ROYAL_RUMMY, "2,410 Players Live", adminConfig.isRoyalRummyEnabled),
+            FeaturedGameItem(AppScreen.LUDO, "SKILL", "Ludo Real Money", "Live 1v1 Authentic Matches • Safe Stars • Win ₹36 to ₹920", "POPULAR 🎲", Color(0xFFFF9100), Icons.Default.Casino, listOf(Color(0xFFE65100), Color(0xFFFF9100)), "game_ludo_card", GameLogoType.LUDO, "1,840 Players Live", adminConfig.isLudoEnabled),
+            FeaturedGameItem(AppScreen.CAR_RACING, "SKILL", "Speed Car Racing", "Supercar Speed Track • Ferrari 40x Jackpot", "40X MAX", NeonGreen, Icons.Default.DirectionsCar, listOf(Color(0xFFBF360C), Color(0xFFE64A19)), "game_car_racing_card", GameLogoType.CAR_RACING, "430 Players Live", adminConfig.isCarRacingEnabled),
+            FeaturedGameItem(AppScreen.EAGLE_GAME, "CRASH", "Golden Eagle Soar", "Soaring Eagle Multiplier • Cashout before dive", "50X SOAR 🦅", Color(0xFFFFD700), Icons.Default.Bolt, listOf(Color(0xFF78350F), Color(0xFFD97706)), "game_golden_eagle_card", GameLogoType.EAGLE_GAME, "890 Players Live", adminConfig.isEagleEnabled),
+            FeaturedGameItem(AppScreen.AVIATOR_BALLOON_X, "CRASH", "Balloon X Crash", "High-Altitude Hot-Air Balloon • Rapid Multiplier", "FLY 🎈", Color(0xFF00B0FF), Icons.Default.FlightTakeoff, listOf(Color(0xFF01579B), Color(0xFF0091EA)), "game_aviator_balloonx_card", GameLogoType.SMARTSOFT_BALLOON, "840 Players Live", adminConfig.isAviatorEnabled, AviatorProvider.SMARTSOFT_BALLOON),
+            FeaturedGameItem(AppScreen.AVIATOR_BET_CRASH, "CRASH", "1xBet Crash", "High-Octane Rocket • Hyper-Speed Cashout Tables", "ROCKET 💎", NeonGreen, Icons.Default.FlightTakeoff, listOf(Color(0xFF004D40), Color(0xFF00C853)), "game_aviator_betcrash_card", GameLogoType.SPRIBE_AVIATOR, "1,290 Players Live", adminConfig.isAviatorEnabled, AviatorProvider.BET_CRASH),
+            FeaturedGameItem(AppScreen.CRICKET_BETTING, "CRASH", "Live Cricket Betting", "IND vs PAK Asia Cup • Ball-by-Ball Live Odds", "LIVE 🔴", RoyalBlue, Icons.Default.SportsCricket, listOf(Color(0xFF004D40), Color(0xFF00897B)), "game_cricket_card", GameLogoType.CRICKET_BETTING, "560 Players Live", adminConfig.isCricketBettingEnabled),
+            FeaturedGameItem(AppScreen.FANTASY, "CRASH", "Fantasy Pro AI", "AI Team Predictor • Live Points • 2nd Inn • BGMI/Valo/FF", "AI + ₹10L", RoyalBlue, Icons.Default.EmojiEvents, listOf(Color(0xFF0D47A1), Color(0xFF1976D2)), "game_fantasy_card", GameLogoType.FANTASY_CRICKET, "2,450 Contestants", adminConfig.isFantasyEnabled),
+            FeaturedGameItem(AppScreen.BICHO, "CASINO", "Bicho Lottery", "25 Animals (01-00) • Simple/Double/Triple/Penta & Numbers", "60X 🦁", Color(0xFFFFB300), Icons.Default.Casino, listOf(Color(0xFF1B5E20), Color(0xFF558B2F)), "game_bicho_card", GameLogoType.BICHO, "860 Players Live", adminConfig.isBichoEnabled),
+            FeaturedGameItem(AppScreen.TRIPLE_CHANCE, "CASINO", "Triple Chance", "3-Ring Concentric Wheel • Odd/Even • Low/High • 9x Blocks", "9X 🎯", Color(0xFFE040FB), Icons.Default.Casino, listOf(Color(0xFF4A148C), Color(0xFF7B1FA2)), "game_triple_chance_card", GameLogoType.TRIPLE_CHANCE, "640 Players Live", adminConfig.isTripleChanceEnabled),
+            FeaturedGameItem(AppScreen.MINI_ROULETTE, "CASINO", "Mini Roulette", "Fast 1-12 Casino Felt • Red/Black • Odd/Even • 11.4x Payout", "11.4X 🎡", Color(0xFF4CAF50), Icons.Default.Casino, listOf(Color(0xFF1B5E20), Color(0xFF2E7D32)), "game_mini_roulette_card", GameLogoType.MINI_ROULETTE, "590 Players Live", adminConfig.isMiniRouletteEnabled),
+            FeaturedGameItem(AppScreen.FISH_PRAWN_CRAB, "CASINO", "Fish Prawn Crab", "6 Classic Symbols & 3 Dice Cup Roll • Up to 3:1 Triple Win", "3:1 DICE 🦀", Color(0xFFFF5252), Icons.Default.Casino, listOf(Color(0xFF7B1FA2), Color(0xFFC62828)), "game_fish_prawn_crab_card", GameLogoType.FISH_PRAWN_CRAB, "780 Players Live", adminConfig.isFishPrawnCrabEnabled),
+            FeaturedGameItem(AppScreen.POKER_ROULETTE, "CASINO", "Poker Roulette", "Concentric Card & Suit Wheel • 10x Exact • Roadmap Stats", "10X ♠️", Color(0xFFAB47BC), Icons.Default.Style, listOf(Color(0xFF004D40), Color(0xFF6A1B9A)), "game_poker_roulette_card", GameLogoType.POKER_ROULETTE, "680 Players Live", adminConfig.isPokerRouletteEnabled),
+            FeaturedGameItem(AppScreen.POOL_CHAMPS, "SKILL", "Pool Champs", "Aim & Sink Colored Balls • Real Physics • Up to 6x Payout", "6X 🎱", Color(0xFF00B0FF), Icons.Default.SportsBaseball, listOf(Color(0xFF01579B), Color(0xFF00838F)), "game_pool_champs_card", GameLogoType.POOL_CHAMPS, "1,230 Players Live", adminConfig.isPoolChampsEnabled),
+            FeaturedGameItem(AppScreen.SNAKES_NUMBERS, "SKILL", "Snakes & Ladders", "1-100 Board Race vs AI • Climb Ladders & Win 2.5x", "2.5X 🐍", Color(0xFF76FF03), Icons.Default.Casino, listOf(Color(0xFF1B5E20), Color(0xFF558B2F)), "game_snakes_numbers_card", GameLogoType.SNAKES_NUMBERS, "960 Players Live", adminConfig.isSnakesNumbersEnabled),
+            FeaturedGameItem(AppScreen.BINGO_SKILL, "SKILL", "Bingo Blitz", "5x5 Live Caller Card • Daub Numbers & Claim up to 8x", "8X 🔵", Color(0xFFE040FB), Icons.Default.GridOn, listOf(Color(0xFF4A148C), Color(0xFF8E24AA)), "game_bingo_skill_card", GameLogoType.BINGO_SKILL, "880 Players Live", adminConfig.isBingoSkillEnabled),
+            FeaturedGameItem(AppScreen.CARROM, "SKILL", "Carrom Royal", "1v1 Wooden Carrom Board • Pocket Coins & Red Queen 2.5x", "2.5X 🎯", Color(0xFFFFB300), Icons.Default.Adjust, listOf(Color(0xFF4E342E), Color(0xFF8D6E63)), "game_carrom_card", GameLogoType.CARROM, "1,410 Players Live", adminConfig.isCarromEnabled),
+            FeaturedGameItem(AppScreen.FRUIT_DART, "SKILL", "Fruit Dart", "Spinning Fruit Wheel • 5 Darts • Cashout & Dodge Bombs", "ARCADE 🎯", Color(0xFFFF3D00), Icons.Default.TrackChanges, listOf(Color(0xFF1B5E20), Color(0xFFD84315)), "game_fruit_dart_card", GameLogoType.FRUIT_DART, "740 Players Live", adminConfig.isFruitDartEnabled),
+            FeaturedGameItem(AppScreen.SPEED_CHESS, "SKILL", "Speed Chess", "8x8 Live Chess vs AI • Capture Pieces & Checkmate 5x", "5X ♟️", Color(0xFFAEEA00), Icons.Default.EmojiEvents, listOf(Color(0xFF263238), Color(0xFF33691E)), "game_speed_chess_card", GameLogoType.SPEED_CHESS, "1,110 Players Live", adminConfig.isSpeedChessEnabled),
+            FeaturedGameItem(AppScreen.FRUIT_CHOP, "SKILL", "Fruit Chop", "Swipe to Slice Flying Fruits • Combo Multipliers up to 8x", "8X 🍍", Color(0xFFFFC400), Icons.Default.Bolt, listOf(Color(0xFF3E2723), Color(0xFFFF6F00)), "game_fruit_chop_card", GameLogoType.FRUIT_CHOP, "990 Players Live", adminConfig.isFruitChopEnabled),
+            FeaturedGameItem(AppScreen.BLOCK_PUZZLE, "SKILL", "Block Puzzle", "8x8 Jewel Grid • Clear Full Rows & Columns for 12x", "12X 🧱", Color(0xFF00E5FF), Icons.Default.GridView, listOf(Color(0xFF0D47A1), Color(0xFF00838F)), "game_block_puzzle_card", GameLogoType.BLOCK_PUZZLE, "830 Players Live", adminConfig.isBlockPuzzleEnabled),
+            FeaturedGameItem(AppScreen.SURFER_SHARK, "SKILL", "Surfer Shark", "3-Lane Ocean Runner • Collect Gold Pearls & Dodge Mines", "8X 🦈", Color(0xFF18FFFF), Icons.Default.Waves, listOf(Color(0xFF006064), Color(0xFF0277BD)), "game_surfer_shark_card", GameLogoType.SURFER_SHARK, "1,020 Players Live", adminConfig.isSurferSharkEnabled),
+            FeaturedGameItem(AppScreen.BLACKJACK_21, "CASINO", "Blackjack 21", "Single & 3-Seat Multiplayer • Hit, Stand & Double 3:2", "21 ROYAL 🃏", EmeraldAccent, Icons.Default.Style, listOf(Color(0xFF064E2B), Color(0xFF00897B)), "game_blackjack_card", GameLogoType.BLACKJACK_21, "1,260 Players Live", adminConfig.isBlackjackEnabled),
+            FeaturedGameItem(AppScreen.TEXAS_HOLDEM_POKER, "CASINO", "Texas Hold'em", "Cash Tables & VIP Sit & Go Tournaments • 7-Card Showdown", "VIP POKER ♠️", GoldPrimary, Icons.Default.Casino, listOf(Color(0xFF1A237E), Color(0xFF4A148C)), "game_texas_poker_card", GameLogoType.TEXAS_HOLDEM_POKER, "1,540 Players Live", adminConfig.isTexasPokerEnabled),
+            FeaturedGameItem(AppScreen.DRAGONGEMS_CLASH, "CASINO", "DragonGems", "4-Reel Imperial Slots + Win Multiplier Reel & Extra Bet", "15X SLOTS", GoldPrimary, Icons.Default.AutoAwesome, listOf(Color(0xFF6A1B9A), Color(0xFFC62828)), "game_dragongems_card", GameLogoType.DRAGONGEMS_CLASH, "1,650 Players Live", adminConfig.isDragonGemsEnabled),
+            FeaturedGameItem(AppScreen.VORTEX, "CRASH", "Vortex Wheel", "3-Ring Fire, Earth & Water Concentric Wheel • Instant Cashout", "20.5X 🔥", Color(0xFFFF6D00), Icons.Default.Cyclone, listOf(Color(0xFF880E4F), Color(0xFF4A148C)), "game_vortex_card", GameLogoType.VORTEX, "1,380 Players Live", adminConfig.isVortexEnabled),
+            FeaturedGameItem(AppScreen.K3_LOTTERY, "CASINO", "K3 Dice", "3-Dice Sum (3–18) • Big/Small • Odd/Even • Any Triple 28x", "28X K3 🎲", Color(0xFFFF5252), Icons.Default.Casino, listOf(Color(0xFFD84315), Color(0xFFFF8F00)), "game_k3_lottery_card", GameLogoType.K3_LOTTERY, "2,120 Players Live", adminConfig.isK3Enabled),
+            FeaturedGameItem(AppScreen.FIVE_D_LOTTERY, "CASINO", "5D Lottery", "1:30 Min Draw • Big/Small, Green/Red/Violet & Number 9x", "5D 1:30 🔥", Color(0xFF00E676), Icons.Default.FormatListNumbered, listOf(Color(0xFF00695C), Color(0xFF00C853)), "game_5d_lottery_card", GameLogoType.FIVE_D_LOTTERY, "1,740 Players Live", adminConfig.is5DEnabled),
+            FeaturedGameItem(AppScreen.TRX_WIN, "CASINO", "TRX WinGo", "Tron Blockchain Hash Verifiable Draw • Red/Green/Violet & 0–9", "TRON ⚡", Color(0xFFE040FB), Icons.Default.CurrencyBitcoin, listOf(Color(0xFF4A148C), Color(0xFF7B1FA2)), "game_trx_win_card", GameLogoType.TRX_WIN, "1,930 Players Live", adminConfig.isTrxWinEnabled),
+            FeaturedGameItem(AppScreen.MOTO_RACING, "SKILL", "Moto Racing", "30s Superbike Finish Order (#1–#10) • Odd/Even & Podium 8x", "MOTO 🏍️", Color(0xFFFF6E40), Icons.Default.TwoWheeler, listOf(Color(0xFFBF360C), Color(0xFFE64A19)), "game_moto_racing_card", GameLogoType.MOTO_RACING, "1,290 Players Live", adminConfig.isMotoRacingEnabled),
+            FeaturedGameItem(AppScreen.DAMAN_KENO, "DAMAN", "Daman Keno", "Daman Lottery • Pick 1–8 Numbers (1–40) • 10-Ball Draw up to 50x", "50X 🎱", Color(0xFFE040FB), Icons.Default.GridOn, listOf(Color(0xFF4A148C), Color(0xFF7B1FA2)), "game_daman_keno_card", GameLogoType.DAMAN_KENO, "1,150 Players Live", adminConfig.isDamanKenoEnabled),
+            FeaturedGameItem(AppScreen.DAMAN_7UP_DOWN, "DAMAN", "7 Up Down", "Daman Casino • 2–6 Down (2x) • Lucky 7 (5x) • 8–12 Up (2x)", "5X 🎲", Color(0xFFFF5252), Icons.Default.Casino, listOf(Color(0xFF880E4F), Color(0xFFC62828)), "game_daman_7updown_card", GameLogoType.DAMAN_7UP_DOWN, "1,820 Players Live", adminConfig.isDaman7UpDownEnabled),
+            FeaturedGameItem(AppScreen.DAMAN_COIN_FLIP, "DAMAN", "Coin Flip", "Daman Original • Heads or Tails • 5x Win Streak up to 30x", "30X 🪙", GoldPrimary, Icons.Default.MonetizationOn, listOf(Color(0xFF3E2723), Color(0xFFF57F17)), "game_daman_coinflip_card", GameLogoType.DAMAN_COIN_FLIP, "1,370 Players Live", adminConfig.isDamanCoinFlipEnabled),
+            FeaturedGameItem(AppScreen.WINFIX_EXCHANGE_CRICKET, "WINFIX", "Cricket Exchange", "Winfix.one Exchange • Back / Lay Match & Session Fancy Markets", "BACK/LAY 🏏", Color(0xFF00E5FF), Icons.Default.SportsCricket, listOf(Color(0xFF062A44), Color(0xFF00838F)), "game_winfix_exchange_card", GameLogoType.WINFIX_EXCHANGE_CRICKET, "3,420 Players Live", adminConfig.isWinfixExchangeEnabled),
             FeaturedGameItem(AppScreen.WINFIX_AAA, "WINFIX", "Amar Akbar Anthony", "Winfix.one Live Casino • Amar (A-6) • Akbar (7-10) • Anthony (J-K)", "3.95X 🎬", Color(0xFFE040FB), Icons.Default.Style, listOf(Color(0xFF4A148C), Color(0xFF880E4F)), "game_winfix_aaa_card", GameLogoType.WINFIX_AAA, "2,150 Players Live", adminConfig.isWinfixAaaEnabled),
-            FeaturedGameItem(AppScreen.WINFIX_32_CARDS, "WINFIX", "32 Cards Casino", "Winfix.one Classic • Player 8, 9, 10 & 11 Fast Table Odds", "10.5X 🃏", Color(0xFFFFD54F), Icons.Default.Style, listOf(Color(0xFF1B5E20), Color(0xFF004D40)), "game_winfix_32cards_card", GameLogoType.WINFIX_32_CARDS, "1,860 Players Live", adminConfig.isWinfix32CardsEnabled),
+            FeaturedGameItem(AppScreen.WINFIX_32_CARDS, "WINFIX", "32 Cards", "Winfix.one Classic • Player 8, 9, 10 & 11 Fast Table Odds", "10.5X 🃏", Color(0xFFFFD54F), Icons.Default.Style, listOf(Color(0xFF1B5E20), Color(0xFF004D40)), "game_winfix_32cards_card", GameLogoType.WINFIX_32_CARDS, "1,860 Players Live", adminConfig.isWinfix32CardsEnabled),
             FeaturedGameItem(AppScreen.WINFIX_TP_2020, "WINFIX", "Teen Patti 20-20", "Winfix.one Live • Player A vs Player B + Pair Plus Bonus 6x", "TP 20-20 ♠️", Color(0xFF00E676), Icons.Default.Casino, listOf(Color(0xFF004D40), Color(0xFF00796B)), "game_winfix_tp2020_card", GameLogoType.WINFIX_TP_2020, "2,640 Players Live", adminConfig.isWinfixTp2020Enabled),
-            FeaturedGameItem(AppScreen.WINFIX_ANDAR_BAHAR, "WINFIX", "Andar Bahar Express", "Winfix.one Live • Joker Card Reveal • Andar (1.9x) vs Bahar (2.0x)", "LIVE AB 🔴", Color(0xFFFF5252), Icons.Default.Style, listOf(Color(0xFF7F0000), Color(0xFFC62828)), "game_winfix_ab_card", GameLogoType.WINFIX_ANDAR_BAHAR, "2,310 Players Live", adminConfig.isWinfixAndarBaharEnabled),
-            FeaturedGameItem(AppScreen.WINFIX_LUCKY7, "WINFIX", "Winfix Lucky 7 Card", "Winfix.one Fast • Low (A-6), Lucky 7 (11x) or High (8-K) + Red/Black", "11X 7️⃣", GoldPrimary, Icons.Default.Casino, listOf(Color(0xFF3E2723), Color(0xFFBF360C)), "game_winfix_lucky7_card", GameLogoType.WINFIX_LUCKY7, "1,970 Players Live", adminConfig.isWinfixLucky7Enabled),
-            FeaturedGameItem(AppScreen.WINFIX_WORLI_MATKA, "WINFIX", "Instant Worli Matka", "Winfix.one Matka • Single Digit 0-9 (9.5x) & Odd/Even Markets", "9.5X 🔮", Color(0xFFFF9100), Icons.Default.AutoAwesome, listOf(Color(0xFF311B92), Color(0xFF6A1B9A)), "game_winfix_matka_card", GameLogoType.WINFIX_WORLI_MATKA, "2,080 Players Live", adminConfig.isWinfixWorliMatkaEnabled),
-            FeaturedGameItem(AppScreen.WINFIX_BACCARAT, "WINFIX", "Winfix Baccarat Pro", "Winfix.one VIP Table • Player, Banker, Tie (8x) & Pair Side Bets", "8X VIP 👑", Color(0xFF00B0FF), Icons.Default.Casino, listOf(Color(0xFF0D47A1), Color(0xFF006064)), "game_winfix_baccarat_card", GameLogoType.WINFIX_BACCARAT, "1,790 Players Live", adminConfig.isWinfixBaccaratEnabled)
+            FeaturedGameItem(AppScreen.WINFIX_ANDAR_BAHAR, "WINFIX", "Andar Bahar", "Winfix.one Live • Joker Card Reveal • Andar (1.9x) vs Bahar (2.0x)", "LIVE AB 🔴", Color(0xFFFF5252), Icons.Default.Style, listOf(Color(0xFF7F0000), Color(0xFFC62828)), "game_winfix_ab_card", GameLogoType.WINFIX_ANDAR_BAHAR, "2,310 Players Live", adminConfig.isWinfixAndarBaharEnabled),
+            FeaturedGameItem(AppScreen.WINFIX_LUCKY7, "WINFIX", "Lucky 7 Card", "Winfix.one Fast • Low (A-6), Lucky 7 (11x) or High (8-K) + Red/Black", "11X 7️⃣", GoldPrimary, Icons.Default.Casino, listOf(Color(0xFF3E2723), Color(0xFFBF360C)), "game_winfix_lucky7_card", GameLogoType.WINFIX_LUCKY7, "1,970 Players Live", adminConfig.isWinfixLucky7Enabled),
+            FeaturedGameItem(AppScreen.WINFIX_WORLI_MATKA, "WINFIX", "Worli Matka", "Winfix.one Matka • Single Digit 0-9 (9.5x) & Odd/Even Markets", "9.5X 🔮", Color(0xFFFF9100), Icons.Default.AutoAwesome, listOf(Color(0xFF311B92), Color(0xFF6A1B9A)), "game_winfix_matka_card", GameLogoType.WINFIX_WORLI_MATKA, "2,080 Players Live", adminConfig.isWinfixWorliMatkaEnabled),
+            FeaturedGameItem(AppScreen.WINFIX_BACCARAT, "WINFIX", "Baccarat Pro", "Winfix.one VIP Table • Player, Banker, Tie (8x) & Pair Side Bets", "8X VIP 👑", Color(0xFF00B0FF), Icons.Default.Casino, listOf(Color(0xFF0D47A1), Color(0xFF006064)), "game_winfix_baccarat_card", GameLogoType.WINFIX_BACCARAT, "1,790 Players Live", adminConfig.isWinfixBaccaratEnabled)
         )
     }
 
@@ -220,977 +227,313 @@ fun HomeScreen(
         }
     }
 
+    val chunkedGames = remember(filteredGames) { filteredGames.chunked(3) }
+
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-        contentPadding = PaddingValues(vertical = 16.dp)
+            .background(Color(0xFF10131A))
+            .padding(horizontal = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        contentPadding = PaddingValues(top = 6.dp, bottom = 16.dp)
     ) {
         // Maintenance Mode Alert Banner (Admin Controlled)
         if (adminConfig.maintenanceMode) {
             item {
                 Surface(
                     color = NeonRed.copy(alpha = 0.16f),
-                    shape = RoundedCornerShape(14.dp),
-                    border = CardDefaults.outlinedCardBorder().copy(brush = Brush.horizontalGradient(listOf(NeonRed, NeonRed))),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, NeonRed),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
-                        modifier = Modifier.padding(14.dp),
+                        modifier = Modifier.padding(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
                             imageVector = Icons.Default.Build,
                             contentDescription = "Maintenance",
                             tint = NeonRed,
-                            modifier = Modifier.size(24.dp)
-                        )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Column {
-                            Text(
-                                text = "⚠️ SERVER & GAMES UNDER MAINTENANCE",
-                                color = NeonRed,
-                                fontWeight = FontWeight.Black,
-                                fontSize = 12.sp
-                            )
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                text = adminConfig.maintenanceMessage.ifBlank { "All games are temporarily paused for scheduled maintenance." },
-                                color = TextPrimary,
-                                fontSize = 11.sp
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // System Broadcast ticker if enabled
-        if (adminConfig.broadcast.isEnabled) {
-            item {
-                Surface(
-                    color = DarkSurface,
-                    shape = RoundedCornerShape(12.dp),
-                    border = CardDefaults.outlinedCardBorder().copy(brush = Brush.horizontalGradient(listOf(GoldPrimary, DarkBorder))),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Campaign,
-                            contentDescription = "Announcement",
-                            tint = GoldPrimary,
                             modifier = Modifier.size(20.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = adminConfig.broadcast.message,
-                            style = MaterialTheme.typography.bodySmall.copy(
-                                color = TextGold,
-                                fontWeight = FontWeight.Medium
-                            ),
-                            maxLines = 2
-                        )
+                        Column {
+                            Text(
+                                text = "SERVER & GAMES UNDER MAINTENANCE",
+                                color = NeonRed,
+                                fontWeight = FontWeight.Black,
+                                fontSize = 11.sp
+                            )
+                            Text(
+                                text = adminConfig.maintenanceMessage.ifBlank { "All games are temporarily paused for scheduled maintenance." },
+                                color = TextPrimary,
+                                fontSize = 10.sp
+                            )
+                        }
                     }
                 }
             }
         }
 
-        // 6-Banner Auto-Rotating Carousel (सभी 6 बैनर एडमिन पैनल से लाइव अपडेट होते हैं)
-        item {
-            AutoRotating6BannersCarousel(
-                adminConfig = adminConfig,
-                onNavigate = onNavigate
-            )
-        }
-
-        // VIP Wallet Vault Card
-        item(key = "wallet_card", contentType = "wallet") {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = DarkSurface),
-                shape = RoundedCornerShape(18.dp),
-                border = BorderStroke(1.2.dp, LuxuryBrushes.goldBezelHorizontal),
-                elevation = CardDefaults.cardElevation(defaultElevation = 6.dp),
+        // Top Crimson Ticker + Deposit & Withdraw Strip (Matches Screenshot Header)
+        item(key = "top_ticker_deposit_withdraw_bar") {
+            val tickerMessage = if (adminConfig.broadcast.isEnabled && adminConfig.broadcast.message.isNotBlank()) {
+                adminConfig.broadcast.message
+            } else {
+                "BEST ONLINE GAMING • INSTANT WITHDRAW"
+            }
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .testTag("home_wallet_card")
+                    .height(48.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Column(
+                Surface(
+                    color = Color(0xFFA71D2A),
+                    shape = RoundedCornerShape(6.dp),
                     modifier = Modifier
-                        .background(LuxuryBrushes.velvetWalletGradient)
-                        .padding(14.dp)
+                        .weight(1f)
+                        .fillMaxHeight()
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Surface(
-                                color = ChampagneGold.copy(alpha = 0.14f),
-                                shape = RoundedCornerShape(99.dp),
-                                border = BorderStroke(0.8.dp, ChampagneGold.copy(alpha = 0.55f))
-                            ) {
-                                Text(
-                                    text = "✦ GAME ID: ${user?.id ?: "SG-7821"}",
-                                    color = GoldCream,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontSize = 9.5.sp,
-                                    letterSpacing = 0.5.sp,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.5.dp)
-                                )
-                            }
-                            Spacer(modifier = Modifier.height(5.dp))
-                            Text(
-                                text = strings.totalWalletBalance,
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    color = TextSecondary,
-                                    fontSize = 9.sp,
-                                    letterSpacing = 0.9.sp
-                                ),
-                                maxLines = 1
-                            )
-                            Text(
-                                text = "₹${String.format("%.2f", user?.wallet?.totalBalance ?: 0.0)}",
-                                style = MaterialTheme.typography.titleLarge.copy(
-                                    fontFamily = PlayfairDisplayFontFamily,
-                                    fontWeight = FontWeight.Black,
-                                    color = GoldCream,
-                                    fontSize = 23.sp
-                                ),
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-
-                        // Deposit & Withdraw Action Buttons
-                        Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                            Button(
-                                onClick = { onNavigate(AppScreen.WALLET_DEPOSIT) },
-                                colors = ButtonDefaults.buttonColors(containerColor = NeonGreen),
-                                shape = RoundedCornerShape(10.dp),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                modifier = Modifier
-                                    .height(40.dp)
-                                    .testTag("home_deposit_btn")
-                            ) {
-                                Icon(Icons.Default.Add, contentDescription = null, tint = DarkBackground, modifier = Modifier.size(14.dp))
-                                Spacer(modifier = Modifier.width(3.dp))
-                                Text(strings.deposit, color = DarkBackground, fontWeight = FontWeight.Black, fontSize = 12.sp, maxLines = 1, softWrap = false)
-                            }
-
-                            OutlinedButton(
-                                onClick = { onNavigate(AppScreen.WALLET_WITHDRAW) },
-                                shape = RoundedCornerShape(10.dp),
-                                border = BorderStroke(1.dp, ChampagneGold.copy(alpha = 0.85f)),
-                                contentPadding = PaddingValues(horizontal = 11.dp, vertical = 6.dp),
-                                modifier = Modifier
-                                    .height(40.dp)
-                                    .testTag("home_withdraw_btn")
-                            ) {
-                                Text(strings.withdraw, color = GoldCream, fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1, softWrap = false)
-                            }
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(8.dp))
-                    HorizontalDivider(color = DarkBorder)
-                    Spacer(modifier = Modifier.height(6.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = "${strings.deposit}: ₹${String.format("%.2f", user?.wallet?.depositBalance ?: 0.0)}",
-                            style = MaterialTheme.typography.bodySmall.copy(color = TextSecondary, fontSize = 11.sp)
+                            text = tickerMessage,
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
                         )
-                        Text(
-                            text = "${strings.winnings}: ₹${String.format("%.2f", user?.wallet?.winningsBalance ?: 0.0)}",
-                            style = MaterialTheme.typography.bodySmall.copy(color = NeonGreen, fontSize = 11.sp)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Icon(
+                            imageVector = Icons.Default.Campaign,
+                            contentDescription = "Announcement",
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp)
                         )
-                        Text(
-                            text = "${strings.bonus}: ₹${String.format("%.2f", user?.wallet?.bonusBalance ?: 0.0)}",
-                            style = MaterialTheme.typography.bodySmall.copy(color = GoldLight, fontSize = 11.sp)
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    // Dedicated All Game Betting History & Statement Shortcut Row
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Surface(
-                            color = DarkCardSurface,
-                            shape = RoundedCornerShape(8.dp),
-                            border = CardDefaults.outlinedCardBorder().copy(
-                                brush = Brush.horizontalGradient(listOf(RoyalBlue.copy(alpha = 0.7f), DarkBorder))
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .clickable { onNavigate(AppScreen.ALL_GAME_HISTORY) }
-                                .testTag("home_all_game_history_btn")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center
-                            ) {
-                                Icon(Icons.Default.History, contentDescription = null, tint = Color(0xFF42A5F5), modifier = Modifier.size(14.dp))
-                                Spacer(modifier = Modifier.width(5.dp))
-                                Text(
-                                    text = strings.allGameHistory,
-                                    color = TextPrimary,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 11.sp,
-                                    maxLines = 1
-                                )
-                            }
-                        }
-
-                        Surface(
-                            color = DarkCardSurface,
-                            shape = RoundedCornerShape(8.dp),
-                            border = CardDefaults.outlinedCardBorder().copy(
-                                brush = Brush.horizontalGradient(listOf(GoldPrimary.copy(alpha = 0.7f), DarkBorder))
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .clickable { onNavigate(AppScreen.WALLET_HISTORY) }
-                                .testTag("home_statement_btn")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center
-                            ) {
-                                Icon(Icons.Default.PictureAsPdf, contentDescription = null, tint = GoldLight, modifier = Modifier.size(14.dp))
-                                Spacer(modifier = Modifier.width(5.dp))
-                                Text(
-                                    text = strings.pdfCsvStatement,
-                                    color = GoldLight,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 11.sp,
-                                    maxLines = 1
-                                )
-                            }
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(6.dp))
-
-                    // Extra First Deposit Bonus Popup & VIP 1-10 Quick Access Row
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Surface(
-                            color = WarningOrange.copy(alpha = 0.14f),
-                            shape = RoundedCornerShape(8.dp),
-                            border = BorderStroke(1.dp, WarningOrange.copy(alpha = 0.65f)),
-                            modifier = Modifier
-                                .weight(1f)
-                                .clickable { onOpenFirstDepositPopup() }
-                                .testTag("home_first_deposit_bonus_btn")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center
-                            ) {
-                                Icon(Icons.Default.CardGiftcard, contentDescription = null, tint = WarningOrange, modifier = Modifier.size(14.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = strings.firstBonus,
-                                    color = WarningOrange,
-                                    fontWeight = FontWeight.Black,
-                                    fontSize = 10.5.sp,
-                                    maxLines = 1
-                                )
-                            }
-                        }
-
-                        Surface(
-                            color = Color(0xFFFB5855).copy(alpha = 0.16f),
-                            shape = RoundedCornerShape(8.dp),
-                            border = BorderStroke(1.dp, Color(0xFFFB5855).copy(alpha = 0.7f)),
-                            modifier = Modifier
-                                .weight(1f)
-                                .clickable { onNavigate(AppScreen.TOP_UP_COUPONS) }
-                                .testTag("home_topup_coupons_btn")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center
-                            ) {
-                                Icon(Icons.Default.ConfirmationNumber, contentDescription = null, tint = Color(0xFFFF7A77), modifier = Modifier.size(14.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = strings.coupons,
-                                    color = Color(0xFFFF9A97),
-                                    fontWeight = FontWeight.Black,
-                                    fontSize = 10.5.sp,
-                                    maxLines = 1
-                                )
-                            }
-                        }
-
-                        Surface(
-                            color = GoldPrimary.copy(alpha = 0.14f),
-                            shape = RoundedCornerShape(8.dp),
-                            border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.65f)),
-                            modifier = Modifier
-                                .weight(1f)
-                                .clickable { onNavigate(AppScreen.VIP_LEVEL) }
-                                .testTag("home_vip_1_10_btn")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center
-                            ) {
-                                Icon(Icons.Default.WorkspacePremium, contentDescription = null, tint = GoldLight, modifier = Modifier.size(14.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = "VIP 1–10",
-                                    color = GoldLight,
-                                    fontWeight = FontWeight.Black,
-                                    fontSize = 10.5.sp,
-                                    maxLines = 1
-                                )
-                            }
-                        }
                     }
                 }
-            }
-        }
 
-
-
-        // Quick Advance Action Row: 7-Day Check-In, Safe Vault, Gift Code
-        if (repository != null) {
-            item {
-                val canClaimCheckIn = repository.canClaimDailyCheckIn(user)
-                val nextCheckInDay = repository.getNextDailyCheckInDay(user)
-                val safeBalance = user?.safeVaultBalance ?: 0.0
-                val activePromosCount = remember(adminConfig.promoCodes, user?.mobileNumber) {
-                    val mob = user?.mobileNumber.orEmpty()
-                    adminConfig.promoCodes.count {
-                        it.isEnabled && it.usedCount < it.maxUses && !repository.hasUserRedeemedPromo(mob, it.code)
-                    }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                Button(
+                    onClick = { onNavigate(AppScreen.WALLET_DEPOSIT) },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF339E47)),
+                    shape = RoundedCornerShape(6.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .testTag("home_deposit_btn")
                 ) {
-                    // 7-Day Check-In Pill
-                    Surface(
-                        color = if (canClaimCheckIn) NeonGreen.copy(alpha = 0.14f) else DarkSurface,
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(
-                            1.dp,
-                            if (canClaimCheckIn) NeonGreen.copy(alpha = 0.7f) else DarkBorder
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 54.dp)
-                            .clickable {
-                                if (hapticsEnabled) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                showDailyCheckInDialog = true
-                            }
-                            .testTag("home_daily_checkin_pill")
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    Icons.Default.CalendarMonth,
-                                    contentDescription = "7-Day Check-In",
-                                    tint = if (canClaimCheckIn) NeonGreen else GoldPrimary,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = "Day $nextCheckInDay/7",
-                                    color = if (canClaimCheckIn) NeonGreen else TextPrimary,
-                                    fontWeight = FontWeight.Black,
-                                    fontSize = 11.sp,
-                                    maxLines = 1
-                                )
-                            }
-                            Spacer(modifier = Modifier.height(2.dp))
-                            val dailyRewardAmt = repository.getDailyCheckInRewardForDay(nextCheckInDay).toInt()
-                            Surface(
-                                color = if (canClaimCheckIn) NeonGreen else DarkCardSurface,
-                                shape = RoundedCornerShape(4.dp)
-                            ) {
-                                Text(
-                                    text = if (canClaimCheckIn) "CLAIM ₹$dailyRewardAmt" else "STREAK ✅",
-                                    color = if (canClaimCheckIn) DarkBackground else TextSecondary,
-                                    fontWeight = FontWeight.Black,
-                                    fontSize = 8.sp,
-                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                                )
-                            }
-                        }
-                    }
+                    Text(
+                        text = strings.deposit,
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
 
-                    // Safe Vault Pill
-                    Surface(
-                        color = DarkSurface,
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.5f)),
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 54.dp)
-                            .clickable {
-                                if (hapticsEnabled) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                showSafeVaultDialog = true
-                            }
-                            .testTag("home_safe_vault_pill")
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    Icons.Default.LockClock,
-                                    contentDescription = "Safe Vault",
-                                    tint = Color(0xFFFFB300),
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = "Safe Vault",
-                                    color = TextPrimary,
-                                    fontWeight = FontWeight.Black,
-                                    fontSize = 11.sp,
-                                    maxLines = 1
-                                )
-                            }
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                text = "₹${String.format("%.0f", safeBalance)} (0.1%)",
-                                color = GoldLight,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 10.sp,
-                                maxLines = 1
-                            )
-                        }
-                    }
-
-                    // Gift Code Pill
-                    Surface(
-                        color = DarkSurface,
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, WarningOrange.copy(alpha = 0.6f)),
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 54.dp)
-                            .clickable {
-                                if (hapticsEnabled) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                showPromoDialog = true
-                            }
-                            .testTag("home_gift_code_pill")
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    Icons.Default.CardGiftcard,
-                                    contentDescription = "Gift Code",
-                                    tint = WarningOrange,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = "Gift Code",
-                                    color = TextPrimary,
-                                    fontWeight = FontWeight.Black,
-                                    fontSize = 11.sp,
-                                    maxLines = 1
-                                )
-                            }
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                text = if (activePromosCount > 0) "$activePromosCount Active 🎁" else "Redeem Now",
-                                color = if (activePromosCount > 0) WarningOrange else TextSecondary,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 10.sp,
-                                maxLines = 1
-                            )
-                        }
-                    }
+                Button(
+                    onClick = { onNavigate(AppScreen.WALLET_WITHDRAW) },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD9383A)),
+                    shape = RoundedCornerShape(6.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .testTag("home_withdraw_btn")
+                ) {
+                    Text(
+                        text = strings.withdraw,
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        softWrap = false
+                    )
                 }
             }
         }
 
-        // Community Online Users & 24h Payout Bar + Provably Fair Shield
-        item {
-            Surface(
-                color = DarkSurface,
-                shape = RoundedCornerShape(12.dp),
-                border = CardDefaults.outlinedCardBorder().copy(brush = Brush.horizontalGradient(listOf(DarkBorder, GoldPrimary.copy(alpha = 0.4f)))),
-                modifier = Modifier.fillMaxWidth()
+        // Compact Wallet Balance & Category Header Strip ("SMART" + filters + search toggle)
+        item(key = "smart_header_and_filters") {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color(0xFF171B24))
+                        .border(0.75.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(8.dp))
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                        .testTag("home_wallet_card"),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .size(9.dp)
-                                .clip(CircleShape)
-                                .background(NeonGreen)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("3,480+ Live", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 11.sp)
-                    }
-                    if (repository != null) {
-                        Surface(
-                            color = EmeraldAccent.copy(alpha = 0.16f),
-                            shape = RoundedCornerShape(8.dp),
-                            border = BorderStroke(1.dp, EmeraldAccent.copy(alpha = 0.6f)),
-                            modifier = Modifier
-                                .clickable { showProvablyFairDialog = true }
-                                .testTag("home_provably_fair_pill")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(Icons.Default.VerifiedUser, contentDescription = "Provably Fair SHA-256", tint = EmeraldAccent, modifier = Modifier.size(13.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("SHA-256 Fair", color = EmeraldAccent, fontWeight = FontWeight.Black, fontSize = 10.sp)
-                            }
-                        }
-                    }
-                    Text("💰 ₹24.8L Won", color = GoldLight, fontWeight = FontWeight.Black, fontSize = 11.sp)
-                }
-            }
-        }
-
-        // =============================================================================
-        // 🏏 REAL-TIME LIVE CRICKET SCORES (ESPN LIVE API)
-        // =============================================================================
-        item {
-            LiveCricketScoreHomeSection(
-                onOpenFantasy = { onNavigate(AppScreen.FANTASY) },
-                onOpenCricketBetting = { onNavigate(AppScreen.CRICKET_BETTING) }
-            )
-        }
-
-        // =============================================================================
-        // 🔥 LIVE REAL-MONEY GAMES HERO SECTION (लाइव गेम्स - तुरंत खेलें)
-        // =============================================================================
-        item(key = "live_hero_section", contentType = "live_hero") {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                        Box(
-                            modifier = Modifier
-                                .size(9.dp)
-                                .clip(CircleShape)
-                                .background(NeonRed)
+                        Text(
+                            text = "SMART",
+                            color = Color(0xFFF5A623),
+                            fontWeight = FontWeight.Black,
+                            fontSize = 15.sp,
+                            letterSpacing = 0.5.sp
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = strings.liveRoyalLounge,
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontFamily = PlayfairDisplayFontFamily,
-                                fontWeight = FontWeight.Black,
-                                color = GoldCream,
-                                letterSpacing = 0.4.sp,
-                                fontSize = 15.sp
-                            ),
-                            maxLines = 1
-                        )
-                    }
-
-                    Surface(
-                        color = EmeraldAccent.copy(alpha = 0.16f),
-                        shape = RoundedCornerShape(99.dp),
-                        border = BorderStroke(0.75.dp, EmeraldAccent.copy(alpha = 0.45f))
-                    ) {
-                        Text(
-                            text = "35 LIVE",
-                            color = NeonGreen,
-                            fontWeight = FontWeight.Black,
-                            fontSize = 9.5.sp,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                        )
-                    }
-                }
-                Spacer(modifier = Modifier.height(10.dp))
-
-                    val liveGamesList = remember(adminConfig) {
-                        listOf(
-                            LiveGameHeroData("Blackjack 21 Royal", "ब्लैकजैक 21", "3:2 ROYAL 🃏", EmeraldAccent, "1.3k Live", AppScreen.BLACKJACK_21, GameLogoType.BLACKJACK_21, adminConfig.isBlackjackEnabled),
-                            LiveGameHeroData("Texas Hold'em Poker", "टेक्सास पोकर", "VIP ♠️", GoldPrimary, "1.5k Live", AppScreen.TEXAS_HOLDEM_POKER, GameLogoType.TEXAS_HOLDEM_POKER, adminConfig.isTexasPokerEnabled),
-                            LiveGameHeroData("Spribe Aviator", "स्प्राइब एविएटर", "HOT 🔥", NeonRed, "1.4k Live", AppScreen.AVIATOR, GameLogoType.SPRIBE_AVIATOR, adminConfig.isAviatorEnabled, AviatorProvider.SPRIBE),
-                        LiveGameHeroData("Turbo JetX", "टर्बो जेटएक्स", "JETX ⚡", Color(0xFFFFB300), "1.1k Live", AppScreen.AVIATOR_JETX, GameLogoType.TURBO_JETX, adminConfig.isAviatorEnabled, AviatorProvider.TURBO_JETX),
-                        LiveGameHeroData("Pragmatic Spaceman", "स्पेसमैन", "SPACE 🚀", Color(0xFF7C4DFF), "960 Live", AppScreen.AVIATOR_SPACEMAN, GameLogoType.PRAGMATIC_SPACEMAN, adminConfig.isAviatorEnabled, AviatorProvider.PRAGMATIC_SPACEMAN),
-                        LiveGameHeroData("Balloon X Crash", "बैलून एक्स", "FLY 🎈", Color(0xFF00B0FF), "840 Live", AppScreen.AVIATOR_BALLOON_X, GameLogoType.SMARTSOFT_BALLOON, adminConfig.isAviatorEnabled, AviatorProvider.SMARTSOFT_BALLOON),
-                        LiveGameHeroData("1xBet Crash", "1एक्सबेट क्रैश", "ROCKET 💎", NeonGreen, "1.3k Live", AppScreen.AVIATOR_BET_CRASH, GameLogoType.SPRIBE_AVIATOR, adminConfig.isAviatorEnabled, AviatorProvider.BET_CRASH),
-                        LiveGameHeroData("Eagle Aviator", "ईगल एविएटर", "EAGLE 🦅", Color(0xFFFF9100), "1.2k Live", AppScreen.AVIATOR_EAGLE, GameLogoType.EAGLE_AVIATOR, adminConfig.isAviatorEnabled, AviatorProvider.EAGLE_CRASH),
-                        LiveGameHeroData("Royal 13-Card Rummy", "रॉयल रम्मी", "2.8X 🃏", Color(0xFF00E676), "2.4k Live", AppScreen.ROYAL_RUMMY, GameLogoType.ROYAL_RUMMY, adminConfig.isRoyalRummyEnabled),
-                        LiveGameHeroData("Pool Champs 8-Ball", "पूल चैम्प्स", "6X 🎱", Color(0xFF00B0FF), "1.2k Live", AppScreen.POOL_CHAMPS, GameLogoType.POOL_CHAMPS, adminConfig.isPoolChampsEnabled),
-                        LiveGameHeroData("Snakes & Ladders", "सांप सीढ़ी", "2.5X 🐍", Color(0xFF76FF03), "960 Live", AppScreen.SNAKES_NUMBERS, GameLogoType.SNAKES_NUMBERS, adminConfig.isSnakesNumbersEnabled),
-                        LiveGameHeroData("Bingo Skill Blitz", "बिंगो स्किल", "8X 🔵", Color(0xFFE040FB), "880 Live", AppScreen.BINGO_SKILL, GameLogoType.BINGO_SKILL, adminConfig.isBingoSkillEnabled),
-                        LiveGameHeroData("Carrom Striker", "कैरम रॉयल", "2.5X 🎯", Color(0xFFFFB300), "1.4k Live", AppScreen.CARROM, GameLogoType.CARROM, adminConfig.isCarromEnabled),
-                        LiveGameHeroData("Fruit Dart Master", "फ्रूट डार्ट", "5 DARTS 🎯", Color(0xFFFF3D00), "740 Live", AppScreen.FRUIT_DART, GameLogoType.FRUIT_DART, adminConfig.isFruitDartEnabled),
-                        LiveGameHeroData("Speed Chess Blitz", "स्पीड चेस", "5X ♟️", Color(0xFFAEEA00), "1.1k Live", AppScreen.SPEED_CHESS, GameLogoType.SPEED_CHESS, adminConfig.isSpeedChessEnabled),
-                        LiveGameHeroData("Fruit Chop Slicer", "फ्रूट चॉप", "8X 🍍", Color(0xFFFFC400), "990 Live", AppScreen.FRUIT_CHOP, GameLogoType.FRUIT_CHOP, adminConfig.isFruitChopEnabled),
-                        LiveGameHeroData("Block Puzzle Jewel", "ब्लॉक पज़ल", "12X 🧱", Color(0xFF00E5FF), "830 Live", AppScreen.BLOCK_PUZZLE, GameLogoType.BLOCK_PUZZLE, adminConfig.isBlockPuzzleEnabled),
-                        LiveGameHeroData("Surfer Shark Ocean", "सर्फर शार्क", "8X 🦈", Color(0xFF18FFFF), "1.0k Live", AppScreen.SURFER_SHARK, GameLogoType.SURFER_SHARK, adminConfig.isSurferSharkEnabled),
-                        LiveGameHeroData("Live Casino Suite", "लाइव कसीनो", "DEALER 🔴", Color(0xFFE91E63), "3.1k Live", AppScreen.LIVE_CASINO, GameLogoType.LIVE_CASINO, adminConfig.isLiveCasinoEnabled),
-                        LiveGameHeroData("Hot Cricket", "हॉट क्रिकेट", "100X 🏏", Color(0xFFFF5722), "1.5k Live", AppScreen.HOT_CRICKET, GameLogoType.HOT_CRICKET, adminConfig.isHotCricketEnabled),
-                        LiveGameHeroData("TrainX Crash", "ट्रेनएक्स", "BONUS 🚂", Color(0xFFFF9800), "920 Live", AppScreen.TRAINX, GameLogoType.TRAINX, adminConfig.isTrainXEnabled),
-                        LiveGameHeroData("Tornado Roulette", "टोर्नाडो रूलेट", "500X ⚡", GoldPrimary, "1.3k Live", AppScreen.TORNADO_ROULETTE, GameLogoType.TORNADO_ROULETTE, adminConfig.isTornadoRouletteEnabled),
-                        LiveGameHeroData("CarX Nitro", "कारएक्स", "25000X 🏁", Color(0xFFFF6D00), "1.1k Live", AppScreen.CARX, GameLogoType.CARX, adminConfig.isCarXEnabled),
-                        LiveGameHeroData("Bicho Lottery", "बिचो लॉटरी", "60X 🦁", Color(0xFFFFB300), "860 Live", AppScreen.BICHO, GameLogoType.BICHO, adminConfig.isBichoEnabled),
-                        LiveGameHeroData("Rollx Wheel Pro", "रोलेक्स प्रो", "20X 🟢", Color(0xFF00E676), "710 Live", AppScreen.ROLLX_SMARTSOFT, GameLogoType.ROLLX_SMARTSOFT, adminConfig.isRollxSmartEnabled),
-                        LiveGameHeroData("Triple Chance", "ट्रिपल चांस", "9X 🎯", Color(0xFFE040FB), "640 Live", AppScreen.TRIPLE_CHANCE, GameLogoType.TRIPLE_CHANCE, adminConfig.isTripleChanceEnabled),
-                        LiveGameHeroData("Mini Roulette", "मिनी रूलेट", "11.4X 🎡", Color(0xFF4CAF50), "590 Live", AppScreen.MINI_ROULETTE, GameLogoType.MINI_ROULETTE, adminConfig.isMiniRouletteEnabled),
-                        LiveGameHeroData("Fish Prawn Crab 2", "फिश प्रॉन क्रैब", "3:1 🦀", Color(0xFFFF5252), "780 Live", AppScreen.FISH_PRAWN_CRAB, GameLogoType.FISH_PRAWN_CRAB, adminConfig.isFishPrawnCrabEnabled),
-                        LiveGameHeroData("Poker Roulette", "पोकर रूलेट", "10X ♠️", Color(0xFFAB47BC), "680 Live", AppScreen.POKER_ROULETTE, GameLogoType.POKER_ROULETTE, adminConfig.isPokerRouletteEnabled),
-                        LiveGameHeroData("SmartSoft Balloon", "बैलून गेम", "PUMP 🎈", Color(0xFFFFEB3B), "980 Live", AppScreen.BALLOON_GAME, GameLogoType.BALLOON_GAME, adminConfig.isBalloonEnabled),
-                        LiveGameHeroData("Chicken Road", "मुर्गा सड़क पार", "10X 🐔", Color(0xFFFF9100), "740 Live", AppScreen.CHICKEN_ROAD, GameLogoType.CHICKEN_ROAD, adminConfig.isChickenRoadEnabled),
-                        LiveGameHeroData("Mines Pro", "माइन्स 5x5", "DIAMOND 💎", Color(0xFF00E5FF), "1.1k Live", AppScreen.MINES_GAME, GameLogoType.MINES_GAME, adminConfig.isMinesEnabled),
-                        LiveGameHeroData("Lucky Fruits Slot", "फ्रूट्स स्लॉट", "100X 🍉", Color(0xFFFF3D00), "620 Live", AppScreen.FRUITS_SLOT, GameLogoType.FRUITS_SLOT, adminConfig.isFruitsEnabled),
-                        LiveGameHeroData("Golden Eagle Soar", "गोल्डन ईगल", "50X 🦅", Color(0xFFFFD700), "890 Live", AppScreen.EAGLE_GAME, GameLogoType.EAGLE_GAME, adminConfig.isEagleEnabled),
-                        LiveGameHeroData("Fortune Catch", "फॉर्च्यून कैच", "ARCADE 🦾", Color(0xFFFFD700), "530 Live", AppScreen.FORTUNE_CATCH, GameLogoType.FORTUNE_CATCH, adminConfig.isFortuneCatchEnabled),
-                        LiveGameHeroData("Rollx Spin & Win", "रोलेक्स स्पिन", "ROLEX 👑", Color(0xFFFFD700), "670 Live", AppScreen.ROLLX_SPIN, GameLogoType.ROLLX_SPIN, adminConfig.isRollxSpinEnabled),
-                        LiveGameHeroData("Multi Hot 5 Slot", "मल्टी हॉट 5", "150X 🔥", Color(0xFFFF3D00), "780 Live", AppScreen.MULTI_HOT_5, GameLogoType.MULTI_HOT_5, adminConfig.isMultiHot5Enabled),
-                        LiveGameHeroData("Mine Island", "माइन आइलैंड", "100X 🏝️", Color(0xFF00E676), "810 Live", AppScreen.MINE_ISLAND, GameLogoType.MINE_ISLAND, adminConfig.isMineIslandEnabled),
-                        LiveGameHeroData("Limbo 91", "लिम्बो 91", "100X 🚀", NeonGreen, "2.2k Live", AppScreen.LIMBO_91, GameLogoType.LIMBO_91, adminConfig.isLimbo91Enabled),
-                        LiveGameHeroData("Plinko 91 Pro", "प्लिंको 91", "29X 🔵", Color(0xFF00E5FF), "1.9k Live", AppScreen.PLINKO_91, GameLogoType.PLINKO_91, adminConfig.isPlinko91Enabled),
-                        LiveGameHeroData("Dice 91", "डाइस 91", "19.7X 🎲", GoldPrimary, "1.7k Live", AppScreen.DICE_91, GameLogoType.DICE_91, adminConfig.isDice91Enabled),
-                        LiveGameHeroData("Daman Hi-Lo", "दमन हाई-लो", "24X 🃏", Color(0xFF00E676), "1.5k Live", AppScreen.DAMAN_HILO, GameLogoType.DAMAN_HILO, adminConfig.isDamanHiLoEnabled, icon = Icons.Default.Style),
-                        LiveGameHeroData("Daman Goal", "दमन गोल", "9.5X ⚽", Color(0xFF00B0FF), "1.3k Live", AppScreen.DAMAN_GOAL, GameLogoType.DAMAN_GOAL, adminConfig.isDamanGoalEnabled, icon = Icons.Default.SportsSoccer),
-                        LiveGameHeroData("Daman Tower", "दमन टावर", "50X 🏰", GoldPrimary, "1.6k Live", AppScreen.DAMAN_TOWER, GameLogoType.DAMAN_TOWER, adminConfig.isDamanTowerEnabled, icon = Icons.Default.Apartment),
-                        LiveGameHeroData("Mega Fishing", "मेगा फिशिंग", "50X 🐠", Color(0xFF18FFFF), "2.3k Live", AppScreen.DAMAN_MEGA_FISHING, GameLogoType.DAMAN_MEGA_FISHING, adminConfig.isDamanFishingEnabled, icon = Icons.Default.Waves),
-                        LiveGameHeroData("Daman Keno", "दमन केनो", "50X 🎱", Color(0xFFE040FB), "1.1k Live", AppScreen.DAMAN_KENO, GameLogoType.DAMAN_KENO, adminConfig.isDamanKenoEnabled, icon = Icons.Default.GridOn),
-                        LiveGameHeroData("7 Up Down", "7 अप डाउन", "5X 🎲", Color(0xFFFF5252), "1.8k Live", AppScreen.DAMAN_7UP_DOWN, GameLogoType.DAMAN_7UP_DOWN, adminConfig.isDaman7UpDownEnabled, icon = Icons.Default.Casino),
-                        LiveGameHeroData("Jhandi Munda", "झंडी मुंडा", "6X 👑", Color(0xFFFF9100), "1.9k Live", AppScreen.DAMAN_JHANDI_MUNDA, GameLogoType.DAMAN_JHANDI_MUNDA, adminConfig.isDamanJhandiMundaEnabled, icon = Icons.Default.EmojiEvents),
-                        LiveGameHeroData("Coin Flip", "कॉइन फ्लिप", "30X 🪙", GoldPrimary, "1.4k Live", AppScreen.DAMAN_COIN_FLIP, GameLogoType.DAMAN_COIN_FLIP, adminConfig.isDamanCoinFlipEnabled, icon = Icons.Default.MonetizationOn),
-                        LiveGameHeroData("Cricket Exchange", "विनफिक्स एक्सचेंज", "BACK/LAY 🏏", Color(0xFF00E5FF), "3.4k Live", AppScreen.WINFIX_EXCHANGE_CRICKET, GameLogoType.WINFIX_EXCHANGE_CRICKET, adminConfig.isWinfixExchangeEnabled, icon = Icons.Default.SportsCricket),
-                        LiveGameHeroData("Amar Akbar Anthony", "अमर अकबर एंथनी", "3.95X 🎬", Color(0xFFE040FB), "2.1k Live", AppScreen.WINFIX_AAA, GameLogoType.WINFIX_AAA, adminConfig.isWinfixAaaEnabled, icon = Icons.Default.Style),
-                        LiveGameHeroData("32 Cards", "32 कार्ड्स", "10.5X 🃏", Color(0xFFFFD54F), "1.9k Live", AppScreen.WINFIX_32_CARDS, GameLogoType.WINFIX_32_CARDS, adminConfig.isWinfix32CardsEnabled, icon = Icons.Default.Style),
-                        LiveGameHeroData("Teen Patti 20-20", "तीन पत्ती 20-20", "6X ♠️", Color(0xFF00E676), "2.6k Live", AppScreen.WINFIX_TP_2020, GameLogoType.WINFIX_TP_2020, adminConfig.isWinfixTp2020Enabled, icon = Icons.Default.Casino),
-                        LiveGameHeroData("Andar Bahar Exp", "अंदर बाहर", "1.9X 🔴", Color(0xFFFF5252), "2.3k Live", AppScreen.WINFIX_ANDAR_BAHAR, GameLogoType.WINFIX_ANDAR_BAHAR, adminConfig.isWinfixAndarBaharEnabled, icon = Icons.Default.Style),
-                        LiveGameHeroData("Lucky 7 Card", "लकी 7", "11X 7️⃣", GoldPrimary, "2.0k Live", AppScreen.WINFIX_LUCKY7, GameLogoType.WINFIX_LUCKY7, adminConfig.isWinfixLucky7Enabled, icon = Icons.Default.Casino),
-                        LiveGameHeroData("Worli Matka", "वरली मटका", "9.5X 🔮", Color(0xFFFF9100), "2.1k Live", AppScreen.WINFIX_WORLI_MATKA, GameLogoType.WINFIX_WORLI_MATKA, adminConfig.isWinfixWorliMatkaEnabled, icon = Icons.Default.AutoAwesome),
-                        LiveGameHeroData("Baccarat Pro", "बकाराट प्रो", "8X 👑", Color(0xFF00B0FF), "1.8k Live", AppScreen.WINFIX_BACCARAT, GameLogoType.WINFIX_BACCARAT, adminConfig.isWinfixBaccaratEnabled, icon = Icons.Default.Casino)
-                    ).filter { it.enabled }
-                }
-
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    items(
-                        liveGamesList,
-                        key = { "${it.screen.name}_${it.aviatorProvider?.id ?: "default"}" },
-                        contentType = { "live_hero_card" }
-                    ) { game ->
                         Surface(
-                            color = DarkSurface,
-                            shape = RoundedCornerShape(16.dp),
-                            border = BorderStroke(1.dp, LuxuryBrushes.goldCardBorderSubtle),
-                            modifier = Modifier
-                                .width(138.dp)
-                                .clip(RoundedCornerShape(16.dp))
-                                .clickable {
-                                    game.aviatorProvider?.let { repository?.setAviatorProvider(it) }
-                                    onNavigate(game.screen)
-                                }
+                            color = Color(0xFF222836),
+                            shape = RoundedCornerShape(5.dp)
                         ) {
-                            Column(
-                                modifier = Modifier
-                                    .background(LuxuryBrushes.obsidianSpotlightGradient)
-                                    .padding(10.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
+                            Text(
+                                text = "₹${String.format("%.2f", user?.wallet?.totalBalance ?: 0.0)} • ${user?.id ?: "SG-7821"}",
+                                color = GoldCream,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 10.5.sp,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Surface(
+                            color = Color(0xFF222836),
+                            shape = RoundedCornerShape(6.dp),
+                            modifier = Modifier
+                                .heightIn(min = 32.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable { onNavigate(AppScreen.ALL_GAME_HISTORY) }
+                                .testTag("home_all_game_history_btn")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    val livePair = game.aviatorProvider?.let { providerLiveSnapshots[it] }
-                                    val latestMult = game.aviatorProvider?.let {
-                                        providerCrashHistories[it]?.firstOrNull()?.multiplier
-                                    }
-                                    val displayTag = when {
-                                        livePair != null && livePair.first == com.example.model.AviatorState.FLYING ->
-                                            "${String.format(java.util.Locale.US, "%.2f", livePair.second)}x"
-                                        latestMult != null ->
-                                            "${String.format(java.util.Locale.US, "%.2f", latestMult)}x"
-                                        else -> game.tag
-                                    }
-                                    Surface(
-                                        color = game.tagColor.copy(alpha = 0.16f),
-                                        shape = RoundedCornerShape(5.dp)
-                                    ) {
-                                        Text(
-                                            text = displayTag,
-                                            color = game.tagColor,
-                                            fontSize = 8.5.sp,
-                                            fontWeight = FontWeight.Black,
-                                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
-                                        )
-                                    }
+                                Icon(Icons.Default.History, contentDescription = strings.allGameHistory, tint = Color(0xFF42A5F5), modifier = Modifier.size(13.dp))
+                                Spacer(modifier = Modifier.width(3.dp))
+                                Text("History", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 10.sp)
+                            }
+                        }
 
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(5.dp)
-                                                .clip(CircleShape)
-                                                .background(NeonRed)
-                                        )
-                                        Spacer(modifier = Modifier.width(3.dp))
-                                        Text("LIVE", color = NeonRed, fontSize = 8.sp, fontWeight = FontWeight.Black)
-                                    }
-                                }
-
-                                Spacer(modifier = Modifier.height(7.dp))
-
-                                if (game.logoType != null) {
-                                    GameLogoBadge(
-                                        type = game.logoType,
-                                        size = 54.dp
-                                    )
-                                } else {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(54.dp)
-                                            .clip(RoundedCornerShape(14.dp))
-                                            .background(game.tagColor.copy(alpha = 0.22f)),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = game.icon,
-                                            contentDescription = game.name,
-                                            tint = game.tagColor,
-                                            modifier = Modifier.size(28.dp)
-                                        )
-                                    }
-                                }
-
-                                Spacer(modifier = Modifier.height(7.dp))
-
-                                Text(
-                                    text = game.name,
-                                    color = GoldCream,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 11.sp,
-                                    maxLines = 1,
-                                    textAlign = TextAlign.Center
+                        Surface(
+                            color = if (showSearchBar || searchQuery.isNotEmpty()) GoldPrimary.copy(alpha = 0.2f) else Color(0xFF222836),
+                            shape = RoundedCornerShape(6.dp),
+                            modifier = Modifier
+                                .heightIn(min = 32.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable { showSearchBar = !showSearchBar }
+                                .testTag("home_search_toggle_btn")
+                        ) {
+                            Box(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = if (showSearchBar) Icons.Default.Close else Icons.Default.Search,
+                                    contentDescription = "Search Games",
+                                    tint = GoldPrimary,
+                                    modifier = Modifier.size(15.dp)
                                 )
-                                Text(
-                                    text = game.hindiName,
-                                    color = GoldLight.copy(alpha = 0.85f),
-                                    fontWeight = FontWeight.Medium,
-                                    fontSize = 9.5.sp,
-                                    maxLines = 1,
-                                    textAlign = TextAlign.Center
-                                )
-
-                                Spacer(modifier = Modifier.height(7.dp))
-
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(30.dp)
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(LuxuryBrushes.goldButtonGradient),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(strings.playNow, color = DarkBackground, fontWeight = FontWeight.Black, fontSize = 10.sp, letterSpacing = 0.4.sp)
-                                }
                             }
                         }
                     }
                 }
-            }
-        }
 
-        // Search & Category Filter Bar for 41+ Games
-        item {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    placeholder = { Text(strings.searchGamesPlaceholder, fontSize = 12.sp, color = TextSecondary) },
-                    leadingIcon = {
-                        Icon(Icons.Default.Search, contentDescription = "Search Games", tint = GoldPrimary)
-                    },
-                    trailingIcon = {
-                        if (searchQuery.isNotEmpty()) {
-                            IconButton(onClick = { searchQuery = "" }) {
-                                Icon(Icons.Default.Close, contentDescription = "Clear Search", tint = TextSecondary)
+                if (showSearchBar || searchQuery.isNotEmpty()) {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = { Text(strings.searchGamesPlaceholder, fontSize = 12.sp, color = TextSecondary) },
+                        leadingIcon = {
+                            Icon(Icons.Default.Search, contentDescription = "Search Games", tint = GoldPrimary)
+                        },
+                        trailingIcon = {
+                            if (searchQuery.isNotEmpty()) {
+                                IconButton(onClick = { searchQuery = "" }) {
+                                    Icon(Icons.Default.Close, contentDescription = "Clear Search", tint = TextSecondary)
+                                }
                             }
-                        }
-                    },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = GoldPrimary,
-                        unfocusedBorderColor = DarkBorder,
-                        focusedContainerColor = DarkSurface,
-                        unfocusedContainerColor = DarkSurface,
-                        focusedTextColor = TextPrimary,
-                        unfocusedTextColor = TextPrimary
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("home_game_search_input")
-                )
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(10.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = GoldPrimary,
+                            unfocusedBorderColor = DarkBorder,
+                            focusedContainerColor = DarkSurface,
+                            unfocusedContainerColor = DarkSurface,
+                            focusedTextColor = TextPrimary,
+                            unfocusedTextColor = TextPrimary
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("home_game_search_input")
+                    )
+                }
 
                 val categories = remember(favoriteRoutes.size, strings) {
                     listOf(
-                        "ALL" to strings.allGames,
-                        "WINFIX" to "⚡ Winfix.one",
-                        "DAMAN" to "🔥 Daman All",
-                        "FAV" to "${strings.favorites} (${favoriteRoutes.size})",
-                        "CRASH" to strings.crashAndFast,
-                        "CASINO" to strings.casinoAndCards,
-                        "SKILL" to strings.arcadeAndSkill
+                        "ALL" to "SMART",
+                        "CRASH" to "CRASH",
+                        "CASINO" to "CASINO",
+                        "SKILL" to "SKILL",
+                        "DAMAN" to "DAMAN",
+                        "WINFIX" to "WINFIX",
+                        "FAV" to "★ ${favoriteRoutes.size}"
                     )
                 }
                 LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     items(categories, key = { it.first }, contentType = { "filter_chip" }) { (key, label) ->
                         val selected = selectedCategory == key
-                        FilterChip(
-                            selected = selected,
-                            onClick = { selectedCategory = key },
-                            label = {
-                                Text(
-                                    text = label,
-                                    fontWeight = if (selected) FontWeight.Black else FontWeight.SemiBold,
-                                    fontSize = 11.sp
-                                )
-                            },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = GoldPrimary,
-                                selectedLabelColor = DarkBackground,
-                                containerColor = DarkSurface,
-                                labelColor = TextPrimary
-                            ),
-                            border = FilterChipDefaults.filterChipBorder(
-                                enabled = true,
-                                selected = selected,
-                                borderColor = ChampagneGold.copy(alpha = 0.25f),
-                                selectedBorderColor = GoldCream
+                        Surface(
+                            color = if (selected) Color(0xFFF5A623) else Color(0xFF1A1F2B),
+                            shape = RoundedCornerShape(6.dp),
+                            border = BorderStroke(
+                                0.8.dp,
+                                if (selected) Color(0xFFF5A623) else Color.White.copy(alpha = 0.12f)
                             ),
                             modifier = Modifier
-                                .height(40.dp)
+                                .heightIn(min = 36.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable { selectedCategory = key }
                                 .testTag("home_filter_chip_${key.lowercase()}")
-                        )
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            ) {
+                                Text(
+                                    text = label,
+                                    color = if (selected) Color(0xFF10131A) else TextPrimary,
+                                    fontWeight = if (selected) FontWeight.Black else FontWeight.Bold,
+                                    fontSize = 11.sp
+                                )
+                            }
+                        }
                     }
                 }
             }
         }
 
-        // Section Title: Popular Games
-        item(key = "featured_section_header", contentType = "section_header") {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier
-                        .width(4.dp)
-                        .height(20.dp)
-                        .background(LuxuryBrushes.goldButtonGradient, RoundedCornerShape(2.dp))
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = strings.featuredRoyalGames,
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontFamily = PlayfairDisplayFontFamily,
-                        fontWeight = FontWeight.Black,
-                        color = GoldCream,
-                        letterSpacing = 0.5.sp,
-                        fontSize = 15.5.sp
-                    )
-                )
-            }
-        }
-
-        // Category Spotlight cards (shown in default unfiltered view)
-        if (searchQuery.isBlank() && selectedCategory == "ALL") {
-            if (adminConfig.isTeenPattiEnabled) {
-                item(key = "spotlight_poker", contentType = "spotlight_card") {
-                    CategoryExploreCard(
-                        title = "Royal Poker & Card Lounge",
-                        description = "Play Teen Patti Royal and classic VIP card tables crafted with silky obsidian luxury.",
-                        icon = Icons.Default.Style,
-                        accentColor = Color(0xFFE53935),
-                        logoResId = R.drawable.img_luxury_poker_lounge_1796646848683,
-                        onExplore = { onNavigate(AppScreen.TEEN_PATTI) }
-                    )
-                }
-            }
-
-            if (adminConfig.isLiveCasinoEnabled) {
-                item(key = "spotlight_live_casino", contentType = "spotlight_card") {
-                    CategoryExploreCard(
-                        title = "4K Live Casino • Salon Privé",
-                        description = "4K Multi-Angle Dealers, Invitation-Only Private Tables, Monte Carlo 3D/VR Lounge & Emerald Haptics.",
-                        icon = Icons.Default.Casino,
-                        accentColor = EmeraldAccent,
-                        logoResId = R.drawable.img_luxury_salon_prive_1796646848083,
-                        onExplore = { onNavigate(AppScreen.LIVE_CASINO) }
-                    )
-                }
-            }
-
-            // 1. Casino Games Features (All 6 Showcase Cards)
-            item(key = "casino_games_features_6_grid", contentType = "casino_features_grid") {
-                CasinoGamesFeatures6CardGrid(
-                    adminConfig = adminConfig,
-                    onNavigate = onNavigate
-                )
-            }
-        }
-
+        // 3-Column Edge-to-Edge Game Artwork Grid (Matches Screenshot Layout)
         if (filteredGames.isEmpty()) {
             item {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = DarkSurface),
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(14.dp),
                     border = BorderStroke(1.dp, DarkBorder),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -1210,7 +553,7 @@ fun HomeScreen(
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = if (selectedCategory == "FAV") "Tap the ★ icon on any game card to pin it to your Favorites list." else "Try another keyword or reset category filters.",
+                            text = if (selectedCategory == "FAV") "Long-press any game tile to pin it to your Favorites list." else "Try another keyword or reset category filters.",
                             color = TextSecondary,
                             fontSize = 11.sp,
                             textAlign = TextAlign.Center
@@ -1233,59 +576,304 @@ fun HomeScreen(
             }
         } else {
             items(
-                filteredGames,
-                key = { "${it.screen.name}_${it.aviatorProvider?.id ?: "default"}" },
-                contentType = { "game_feature_card" }
-            ) { game ->
-                val isFav = game.screen.name in favoriteRoutes
-                val provHistory = game.aviatorProvider?.let { providerCrashHistories[it] }.orEmpty()
-                val provSnapshot = game.aviatorProvider?.let { providerLiveSnapshots[it] }
-                val dynamicSubtitle = if (provHistory.isNotEmpty()) {
-                    val recentPills = provHistory.take(3).joinToString(" • ") {
-                        "${String.format(java.util.Locale.US, "%.2f", it.multiplier)}x"
-                    }
-                    "Results: $recentPills"
-                } else {
-                    game.subtitle
-                }
-                val dynamicTag = when {
-                    provSnapshot != null && provSnapshot.first == com.example.model.AviatorState.FLYING ->
-                        "LIVE ${String.format(java.util.Locale.US, "%.2f", provSnapshot.second)}x"
-                    provHistory.isNotEmpty() ->
-                        "${String.format(java.util.Locale.US, "%.2f", provHistory.first().multiplier)}x"
-                    else -> game.tag
-                }
-                GameFeatureCard(
-                    title = game.title,
-                    subtitle = dynamicSubtitle,
-                    tag = dynamicTag,
-                    tagColor = game.tagColor,
-                    icon = game.icon,
-                    gradient = game.gradient,
-                    onClick = {
-                        if (hapticsEnabled) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        game.aviatorProvider?.let { repository?.setAviatorProvider(it) }
-                        onNavigate(game.screen)
-                    },
-                    testTag = game.testTag,
-                    logoType = game.logoType,
-                    livePlayers = game.livePlayers,
-                    isFavorite = if (repository != null) isFav else null,
-                    onToggleFavorite = if (repository != null) {
-                        {
-                            if (hapticsEnabled) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            val nowFav = !isFav
-                            repository.toggleFavoriteGame(game.screen.name)
-                            Toast.makeText(
-                                context,
-                                if (nowFav) "⭐ ${game.title} pinned to Favorites!" else "Removed from Favorites",
-                                Toast.LENGTH_SHORT
-                            ).show()
+                items = chunkedGames,
+                key = { rowGames -> rowGames.joinToString("_") { "${it.screen.name}_${it.aviatorProvider?.id ?: "d"}" } },
+                contentType = { "game_grid_row_3" }
+            ) { rowGames ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    for (col in 0 until 3) {
+                        val game = rowGames.getOrNull(col)
+                        if (game != null) {
+                            val isFav = game.screen.name in favoriteRoutes
+                            val provSnapshot = game.aviatorProvider?.let { providerLiveSnapshots[it] }
+                            val liveMultBadge = if (provSnapshot != null && provSnapshot.first == com.example.model.AviatorState.FLYING) {
+                                "${String.format(java.util.Locale.US, "%.2f", provSnapshot.second)}x"
+                            } else {
+                                null
+                            }
+                            GameArtworkTile(
+                                type = game.logoType,
+                                title = game.title,
+                                fallbackIcon = game.icon,
+                                fallbackGradient = game.gradient,
+                                liveBadge = liveMultBadge,
+                                isFavorite = isFav,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .combinedClickable(
+                                        onClick = {
+                                            if (hapticsEnabled) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            game.aviatorProvider?.let { repository?.setAviatorProvider(it) }
+                                            onNavigate(game.screen)
+                                        },
+                                        onLongClick = if (repository != null) {
+                                            {
+                                                if (hapticsEnabled) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                val nowFav = !isFav
+                                                repository.toggleFavoriteGame(game.screen.name)
+                                                Toast.makeText(
+                                                    context,
+                                                    if (nowFav) "★ ${game.title} pinned to Favorites!" else "Removed from Favorites",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            }
+                                        } else null
+                                    )
+                                    .testTag(game.testTag)
+                            )
+                        } else {
+                            Spacer(modifier = Modifier.weight(1f))
                         }
-                    } else null,
-                    favoriteTestTag = "fav_${game.screen.name.lowercase()}_${game.aviatorProvider?.id ?: "default"}"
-                )
+                    }
+                }
             }
+        }
+
+        // Secondary Quick Actions, Bonuses & VIP Hub (Preserved cleanly below the game grid)
+        item(key = "wallet_quick_actions_below_grid") {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        color = DarkSurface,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.5f)),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 44.dp)
+                            .clickable { onNavigate(AppScreen.WALLET_HISTORY) }
+                            .testTag("home_statement_btn")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Icon(Icons.Default.PictureAsPdf, contentDescription = null, tint = GoldLight, modifier = Modifier.size(14.dp))
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(strings.pdfCsvStatement, color = GoldLight, fontWeight = FontWeight.Bold, fontSize = 11.sp, maxLines = 1)
+                        }
+                    }
+
+                    if (repository != null) {
+                        Surface(
+                            color = EmeraldAccent.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, EmeraldAccent.copy(alpha = 0.6f)),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 44.dp)
+                                .clickable { showProvablyFairDialog = true }
+                                .testTag("home_provably_fair_pill")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Icon(Icons.Default.VerifiedUser, contentDescription = "Provably Fair SHA-256", tint = EmeraldAccent, modifier = Modifier.size(14.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("SHA-256 Fair", color = EmeraldAccent, fontWeight = FontWeight.Black, fontSize = 11.sp, maxLines = 1)
+                            }
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        color = WarningOrange.copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, WarningOrange.copy(alpha = 0.65f)),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 40.dp)
+                            .clickable { onOpenFirstDepositPopup() }
+                            .testTag("home_first_deposit_bonus_btn")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Icon(Icons.Default.CardGiftcard, contentDescription = null, tint = WarningOrange, modifier = Modifier.size(14.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(strings.firstBonus, color = WarningOrange, fontWeight = FontWeight.Black, fontSize = 10.5.sp, maxLines = 1)
+                        }
+                    }
+
+                    Surface(
+                        color = Color(0xFFFB5855).copy(alpha = 0.16f),
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, Color(0xFFFB5855).copy(alpha = 0.7f)),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 40.dp)
+                            .clickable { onNavigate(AppScreen.TOP_UP_COUPONS) }
+                            .testTag("home_topup_coupons_btn")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Icon(Icons.Default.ConfirmationNumber, contentDescription = null, tint = Color(0xFFFF7A77), modifier = Modifier.size(14.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(strings.coupons, color = Color(0xFFFF9A97), fontWeight = FontWeight.Black, fontSize = 10.5.sp, maxLines = 1)
+                        }
+                    }
+
+                    Surface(
+                        color = GoldPrimary.copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.65f)),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 40.dp)
+                            .clickable { onNavigate(AppScreen.VIP_LEVEL) }
+                            .testTag("home_vip_1_10_btn")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Icon(Icons.Default.WorkspacePremium, contentDescription = null, tint = GoldLight, modifier = Modifier.size(14.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("VIP 1–10", color = GoldLight, fontWeight = FontWeight.Black, fontSize = 10.5.sp, maxLines = 1)
+                        }
+                    }
+                }
+            }
+        }
+
+        if (repository != null) {
+            item(key = "rewards_vault_promo_row") {
+                val canClaimCheckIn = repository.canClaimDailyCheckIn(user)
+                val nextCheckInDay = repository.getNextDailyCheckInDay(user)
+                val safeBalance = user?.safeVaultBalance ?: 0.0
+                val activePromosCount = remember(adminConfig.promoCodes, user?.mobileNumber) {
+                    val mob = user?.mobileNumber.orEmpty()
+                    adminConfig.promoCodes.count {
+                        it.isEnabled && it.usedCount < it.maxUses && !repository.hasUserRedeemedPromo(mob, it.code)
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        color = if (canClaimCheckIn) NeonGreen.copy(alpha = 0.14f) else DarkSurface,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, if (canClaimCheckIn) NeonGreen.copy(alpha = 0.7f) else DarkBorder),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 52.dp)
+                            .clickable {
+                                if (hapticsEnabled) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                showDailyCheckInDialog = true
+                            }
+                            .testTag("home_daily_checkin_pill")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.CalendarMonth, contentDescription = "7-Day Check-In", tint = if (canClaimCheckIn) NeonGreen else GoldPrimary, modifier = Modifier.size(14.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Day $nextCheckInDay/7", color = if (canClaimCheckIn) NeonGreen else TextPrimary, fontWeight = FontWeight.Black, fontSize = 11.sp, maxLines = 1)
+                            }
+                            Spacer(modifier = Modifier.height(2.dp))
+                            val dailyRewardAmt = repository.getDailyCheckInRewardForDay(nextCheckInDay).toInt()
+                            Text(if (canClaimCheckIn) "CLAIM ₹$dailyRewardAmt" else "STREAK ✅", color = if (canClaimCheckIn) NeonGreen else TextSecondary, fontWeight = FontWeight.Black, fontSize = 9.sp)
+                        }
+                    }
+
+                    Surface(
+                        color = DarkSurface,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.5f)),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 52.dp)
+                            .clickable {
+                                if (hapticsEnabled) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                showSafeVaultDialog = true
+                            }
+                            .testTag("home_safe_vault_pill")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.LockClock, contentDescription = "Safe Vault", tint = Color(0xFFFFB300), modifier = Modifier.size(14.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Safe Vault", color = TextPrimary, fontWeight = FontWeight.Black, fontSize = 11.sp, maxLines = 1)
+                            }
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text("₹${String.format("%.0f", safeBalance)} (0.1%)", color = GoldLight, fontWeight = FontWeight.Bold, fontSize = 10.sp, maxLines = 1)
+                        }
+                    }
+
+                    Surface(
+                        color = DarkSurface,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, WarningOrange.copy(alpha = 0.6f)),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 52.dp)
+                            .clickable {
+                                if (hapticsEnabled) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                showPromoDialog = true
+                            }
+                            .testTag("home_gift_code_pill")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.CardGiftcard, contentDescription = "Gift Code", tint = WarningOrange, modifier = Modifier.size(14.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Gift Code", color = TextPrimary, fontWeight = FontWeight.Black, fontSize = 11.sp, maxLines = 1)
+                            }
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(if (activePromosCount > 0) "$activePromosCount Active 🎁" else "Redeem Now", color = if (activePromosCount > 0) WarningOrange else TextSecondary, fontWeight = FontWeight.Bold, fontSize = 10.sp, maxLines = 1)
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            AutoRotating6BannersCarousel(
+                adminConfig = adminConfig,
+                onNavigate = onNavigate
+            )
+        }
+
+        item {
+            LiveCricketScoreHomeSection(
+                onOpenFantasy = { onNavigate(AppScreen.FANTASY) },
+                onOpenCricketBetting = { onNavigate(AppScreen.CRICKET_BETTING) }
+            )
         }
 
         // Live Winners Today Section with 36+ Fake Winners!

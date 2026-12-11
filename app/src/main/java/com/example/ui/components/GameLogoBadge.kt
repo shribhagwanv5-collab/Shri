@@ -610,3 +610,156 @@ fun LuxuryGameHeaderCard(
         }
     }
 }
+
+private fun hasVectorOrSharedArtworkLabel(type: GameLogoType): Boolean {
+    return when (type) {
+        GameLogoType.DAMAN_7UP_DOWN,
+        GameLogoType.DAMAN_KENO,
+        GameLogoType.DAMAN_COIN_FLIP,
+        GameLogoType.WINFIX_EXCHANGE_CRICKET,
+        GameLogoType.WINFIX_AAA,
+        GameLogoType.WINFIX_32_CARDS,
+        GameLogoType.WINFIX_TP_2020,
+        GameLogoType.WINFIX_ANDAR_BAHAR,
+        GameLogoType.WINFIX_LUCKY7,
+        GameLogoType.WINFIX_WORLI_MATKA,
+        GameLogoType.WINFIX_BACCARAT,
+        GameLogoType.DRAGONGEMS_CLASH,
+        GameLogoType.VORTEX,
+        GameLogoType.K3_LOTTERY,
+        GameLogoType.FIVE_D_LOTTERY,
+        GameLogoType.TRX_WIN,
+        GameLogoType.MOTO_RACING,
+        GameLogoType.BLACKJACK_21,
+        GameLogoType.TEXAS_HOLDEM_POKER -> true
+        else -> false
+    }
+}
+
+@Composable
+fun GameArtworkTile(
+    type: GameLogoType?,
+    title: String,
+    fallbackIcon: androidx.compose.ui.graphics.vector.ImageVector,
+    fallbackGradient: List<Color>,
+    liveBadge: String? = null,
+    isFavorite: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val shape = remember { RoundedCornerShape(9.dp) }
+    val needsTitleOverlay = type == null || hasVectorOrSharedArtworkLabel(type)
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .aspectRatio(1.48f)
+            .clip(shape)
+            .background(Color(0xFF141822))
+            .border(
+                width = if (isFavorite) 1.4.dp else 0.75.dp,
+                color = if (isFavorite) GoldPrimary else Color.White.copy(alpha = 0.14f),
+                shape = shape
+            )
+    ) {
+        if (type != null) {
+            val drawableRes = getLogoDrawable(type)
+            val request = remember(drawableRes, context) {
+                ImageRequest.Builder(context)
+                    .data(drawableRes)
+                    .size(360, 240)
+                    .precision(Precision.INEXACT)
+                    .bitmapConfig(Bitmap.Config.RGB_565)
+                    .memoryCacheKey("tile_${type.name}_360x240")
+                    .crossfade(false)
+                    .build()
+            }
+            AsyncImage(
+                model = request,
+                contentDescription = title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Brush.linearGradient(fallbackGradient)),
+                contentAlignment = Alignment.Center
+            ) {
+                androidx.compose.material3.Icon(
+                    imageVector = fallbackIcon,
+                    contentDescription = title,
+                    tint = Color.White,
+                    modifier = Modifier.size(30.dp)
+                )
+            }
+        }
+
+        if (needsTitleOverlay) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.BottomCenter)
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color.Transparent,
+                                Color(0xCC0A0D14),
+                                Color(0xF0080A10)
+                            )
+                        )
+                    )
+                    .padding(horizontal = 6.dp, vertical = 4.dp)
+            ) {
+                Text(
+                    text = title,
+                    color = Color.White,
+                    fontWeight = FontWeight.Black,
+                    fontSize = 10.sp,
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        if (!liveBadge.isNullOrBlank()) {
+            Surface(
+                color = Color(0xCC0B101B),
+                shape = RoundedCornerShape(4.dp),
+                border = BorderStroke(0.6.dp, NeonGreen.copy(alpha = 0.75f)),
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(4.dp)
+            ) {
+                Text(
+                    text = liveBadge,
+                    color = NeonGreen,
+                    fontWeight = FontWeight.Black,
+                    fontSize = 8.sp,
+                    maxLines = 1,
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                )
+            }
+        }
+
+        if (isFavorite) {
+            Surface(
+                color = Color(0xCC0B101B),
+                shape = RoundedCornerShape(4.dp),
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(4.dp)
+            ) {
+                Text(
+                    text = "★",
+                    color = GoldPrimary,
+                    fontWeight = FontWeight.Black,
+                    fontSize = 9.sp,
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                )
+            }
+        }
+    }
+}
+

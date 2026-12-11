@@ -54,7 +54,6 @@ fun AviatorControlTab(
     val patternStep by repository.aviator3Crash1HighStep.collectAsState()
     val targetCrashDisplay by repository.aviatorTargetCrashDisplay.collectAsState()
     val liveAviatorBets by repository.liveAviatorBets.collectAsState()
-    val providerPublicStates by repository.providerPublicStates.collectAsState()
     val lastSyncEpochMs by repository.lastAviatorSyncEpochMs.collectAsState()
     val activeFlightUserId by repository.activeFlightUserId.collectAsState()
     val activeFlightUserName by repository.activeFlightUserName.collectAsState()
@@ -68,14 +67,6 @@ fun AviatorControlTab(
     val activeFlightUserWaitingSinceMs by repository.activeFlightUserWaitingSinceMs.collectAsState()
     val activeFlightUserLastBetAtMs by repository.activeFlightUserLastBetAtMs.collectAsState()
     val activeFlightUserScreenLabel by repository.activeFlightUserScreenLabel.collectAsState()
-
-    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            kotlinx.coroutines.delay(1000L)
-            nowMs = System.currentTimeMillis()
-        }
-    }
 
     var fixedMultiplierInput by remember(config.fixedNextCrashValue) {
         mutableStateOf(String.format(Locale.US, "%.2f", config.fixedNextCrashValue))
@@ -95,16 +86,24 @@ fun AviatorControlTab(
     val avMode = config.aviatorOutcomeMode.ifBlank { if (config.aviatorPlayerWins) "PLAYER_WIN" else "AUTO" }
 
     val realPlayerBets = remember(liveAviatorBets) {
-        liveAviatorBets.filter { it.isRealPlayer }
+        liveAviatorBets.filter {
+            it.isRealPlayer &&
+                !it.betId.startsWith("TEST_") &&
+                !it.userName.contains("Parity Tester", ignoreCase = true) &&
+                !it.userName.contains("Rahul Verma", ignoreCase = true) &&
+                it.userMobile != "9876502233" &&
+                it.userMobile != "0000000000"
+        }
     }
-    val activeRealBets = remember(realPlayerBets) {
-        realPlayerBets.filter { it.status == "ACTIVE" }
+    val freshCutoffMs = remember(realPlayerBets, state) { System.currentTimeMillis() - 90_000L }
+    val activeRealBets = remember(realPlayerBets, freshCutoffMs) {
+        realPlayerBets.filter { it.status == "ACTIVE" && it.timestamp >= freshCutoffMs }
     }
-    val queuedRealBets = remember(realPlayerBets) {
-        realPlayerBets.filter { it.status == "QUEUED" }
+    val queuedRealBets = remember(realPlayerBets, freshCutoffMs) {
+        realPlayerBets.filter { it.status == "QUEUED" && it.timestamp >= freshCutoffMs }
     }
-    val liveAndQueuedBets = remember(realPlayerBets) {
-        realPlayerBets.filter { it.status == "ACTIVE" || it.status == "QUEUED" }
+    val liveAndQueuedBets = remember(activeRealBets, queuedRealBets) {
+        activeRealBets + queuedRealBets
     }
     val activePoolAmount = remember(activeRealBets, activeFlightUserBetAmount) {
         val listSum = activeRealBets.sumOf { it.amount }
@@ -132,28 +131,34 @@ fun AviatorControlTab(
     }
     val userByMobile = remember(users) { users.associateBy { it.mobileNumber } }
     val userById = remember(users) { users.associateBy { it.id } }
-    val leadLiveBet = activeRealBets.firstOrNull() ?: queuedRealBets.firstOrNull()
-    val recentFallbackBet = if (leadLiveBet == null && activeFlightUserId.isBlank()) realPlayerBets.firstOrNull() else null
-    val effectiveBet = leadLiveBet ?: recentFallbackBet
-    val leadMatchedUser = remember(effectiveBet, activeFlightUserMobile, activeFlightUserId, users) {
+    val leadLiveBet = remember(activeRealBets, queuedRealBets, activeFlightUserMobile) {
+        val matchingActive = activeRealBets.firstOrNull {
+            activeFlightUserMobile.isNotBlank() && it.userMobile == activeFlightUserMobile
+        } ?: activeRealBets.firstOrNull()
+        val matchingQueued = queuedRealBets.firstOrNull {
+            activeFlightUserMobile.isNotBlank() && it.userMobile == activeFlightUserMobile
+        } ?: queuedRealBets.firstOrNull()
+        matchingActive ?: matchingQueued
+    }
+    val leadMatchedUser = remember(leadLiveBet, activeFlightUserMobile, activeFlightUserId, users) {
         when {
-            effectiveBet != null -> userByMobile[effectiveBet.userMobile] ?: userById[effectiveBet.userId]
+            leadLiveBet != null -> userByMobile[leadLiveBet.userMobile] ?: userById[leadLiveBet.userId]
             activeFlightUserMobile.isNotBlank() -> userByMobile[activeFlightUserMobile] ?: userById[activeFlightUserId]
             activeFlightUserId.isNotBlank() -> userById[activeFlightUserId]
             else -> null
         }
     }
-    val liveMonitorName = effectiveBet?.userName?.substringBefore(" (Bet")?.ifBlank { "Player" }
+    val liveMonitorName = leadLiveBet?.userName?.substringBefore(" (Bet")?.ifBlank { "Player" }
         ?: leadMatchedUser?.name?.ifBlank { activeFlightUserName }
         ?: activeFlightUserName.ifBlank { "Waiting Player" }
-    val liveMonitorGameId = leadMatchedUser?.id?.ifBlank { effectiveBet?.userId ?: activeFlightUserId }
-        ?: effectiveBet?.userId?.ifBlank { activeFlightUserId }
+    val liveMonitorGameId = leadMatchedUser?.id?.ifBlank { leadLiveBet?.userId ?: activeFlightUserId }
+        ?: leadLiveBet?.userId?.ifBlank { activeFlightUserId }
         ?: activeFlightUserId.ifBlank { "—" }
-    val liveMonitorMobile = leadMatchedUser?.mobileNumber?.ifBlank { effectiveBet?.userMobile ?: activeFlightUserMobile }
-        ?: effectiveBet?.userMobile?.ifBlank { activeFlightUserMobile }
+    val liveMonitorMobile = leadMatchedUser?.mobileNumber?.ifBlank { leadLiveBet?.userMobile ?: activeFlightUserMobile }
+        ?: leadLiveBet?.userMobile?.ifBlank { activeFlightUserMobile }
         ?: activeFlightUserMobile.ifBlank { "—" }
     val liveMonitorMrp = leadMatchedUser?.wallet?.totalBalance
-        ?: effectiveBet?.userWalletMrp?.takeIf { it > 0.0 }
+        ?: leadLiveBet?.userWalletMrp?.takeIf { it > 0.0 }
         ?: activeFlightUserMrp
     val effectiveInBg = if (leadMatchedUser != null) {
         leadMatchedUser.isInBackground || (activeFlightUserInBackground && activeFlightUserMobile == leadMatchedUser.mobileNumber)
@@ -163,7 +168,7 @@ fun AviatorControlTab(
     val effectiveBgAtMs = maxOf(leadMatchedUser?.backgroundedAtMs ?: 0L, activeFlightUserBackgroundedAtMs)
     val effectiveLastActiveAtMs = maxOf(leadMatchedUser?.lastActiveAtMs ?: 0L, activeFlightUserLastActiveAtMs)
     val effectiveWaitingSinceMs = maxOf(leadMatchedUser?.waitingStartedAtMs ?: 0L, activeFlightUserWaitingSinceMs)
-    val effectiveLastBetAtMs = maxOf(leadMatchedUser?.lastBetAtMs ?: 0L, activeFlightUserLastBetAtMs, effectiveBet?.timestamp ?: 0L)
+    val effectiveLastBetAtMs = maxOf(leadMatchedUser?.lastBetAtMs ?: 0L, activeFlightUserLastBetAtMs, leadLiveBet?.timestamp ?: 0L)
     val effectiveScreenLabel = activeFlightUserScreenLabel.ifBlank { leadMatchedUser?.currentScreenLabel.orEmpty() }
     var quickSubMode by remember(config.crashMode) {
         mutableStateOf(
@@ -217,18 +222,10 @@ fun AviatorControlTab(
                                 fontWeight = FontWeight.Black,
                                 fontSize = 14.sp
                             )
-                            val syncAgeLabel = if (lastSyncEpochMs > 0L) {
-                                val sec = ((System.currentTimeMillis() - lastSyncEpochMs) / 1000L).coerceAtLeast(0L)
-                                "Cloud Lead • ${sec}s ago"
-                            } else {
-                                "Engine Live"
-                            }
-                            Text(
-                                text = "${config.selectedAviatorProvider.brandName} • $syncAgeLabel • Online: $onlinePlayers",
-                                color = TextSecondary,
-                                fontSize = 11.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                            LiveSyncAgeHeaderLine(
+                                providerName = config.selectedAviatorProvider.brandName,
+                                lastSyncEpochMs = lastSyncEpochMs,
+                                onlinePlayers = onlinePlayers
                             )
                         }
                         Switch(
@@ -495,14 +492,14 @@ fun AviatorControlTab(
                                     val davText = when {
                                         activePoolAmount > 0.0 && state == AviatorState.FLYING ->
                                             "🔴 ACTIVE ₹${activePoolAmount.toInt()} • Win ₹${(activePoolAmount * currentMultiplier).toInt()}" +
-                                                (effectiveBet?.autoCashoutTarget?.let { " • Auto ${String.format(Locale.US, "%.2f", it)}x" } ?: "")
+                                                (leadLiveBet?.autoCashoutTarget?.let { " • Auto ${String.format(Locale.US, "%.2f", it)}x" } ?: "")
                                         activePoolAmount > 0.0 ->
                                             "🔴 ACTIVE ₹${activePoolAmount.toInt()}" +
-                                                (effectiveBet?.autoCashoutTarget?.let { " • Auto ${String.format(Locale.US, "%.2f", it)}x" } ?: "")
+                                                (leadLiveBet?.autoCashoutTarget?.let { " • Auto ${String.format(Locale.US, "%.2f", it)}x" } ?: "")
                                         queuedPoolAmount > 0.0 ->
                                             "⏳ NEXT ROUND ₹${queuedPoolAmount.toInt()}" +
-                                                (effectiveBet?.autoCashoutTarget?.let { " • Auto ${String.format(Locale.US, "%.2f", it)}x" } ?: "")
-                                        else -> "Waiting for player bet (कोई लाइव दॉव नहीं)"
+                                                (leadLiveBet?.autoCashoutTarget?.let { " • Auto ${String.format(Locale.US, "%.2f", it)}x" } ?: "")
+                                        else -> "Waiting for player bet (कोई लाइव दाँव नहीं)"
                                     }
                                     Text(
                                         text = davText,
@@ -554,89 +551,15 @@ fun AviatorControlTab(
                                 }
                             }
                             HorizontalDivider(color = DarkBorder.copy(alpha = 0.7f))
-                            // BACKGROUND BAND TIME & GAME WAITING TIMER ROW
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("admin_live_banner_presence_row"),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "BACKGROUND STATUS",
-                                        color = TextSecondary,
-                                        fontSize = 9.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    val bgPrimaryText = when {
-                                        effectiveInBg && effectiveBgAtMs > 0L ->
-                                            "⚫ BG Band: ${formatElapsedAgoShort(effectiveBgAtMs, nowMs)}"
-                                        !effectiveInBg && effectiveLastActiveAtMs > 0L && (nowMs - effectiveLastActiveAtMs) > 45_000L ->
-                                            "⚠️ App Band/Inactive: ${formatElapsedAgoShort(effectiveLastActiveAtMs, nowMs)}"
-                                        effectiveLastActiveAtMs > 0L || effectiveWaitingSinceMs > 0L ->
-                                            "🟢 App Open (LIVE)"
-                                        else -> "⚪ Status Waiting..."
-                                    }
-                                    val bgPrimaryColor = when {
-                                        effectiveInBg && effectiveBgAtMs > 0L -> NeonRed
-                                        !effectiveInBg && effectiveLastActiveAtMs > 0L && (nowMs - effectiveLastActiveAtMs) > 45_000L -> WarningOrange
-                                        effectiveLastActiveAtMs > 0L || effectiveWaitingSinceMs > 0L -> NeonGreen
-                                        else -> TextSecondary
-                                    }
-                                    Text(
-                                        text = bgPrimaryText,
-                                        color = bgPrimaryColor,
-                                        fontWeight = FontWeight.Black,
-                                        fontSize = 11.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    if (!effectiveInBg && effectiveBgAtMs > 0L) {
-                                        Text(
-                                            text = "Last BG Band: ${formatElapsedAgoShort(effectiveBgAtMs, nowMs)}",
-                                            color = TextSecondary,
-                                            fontSize = 9.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Column(horizontalAlignment = Alignment.End) {
-                                    Text(
-                                        text = "WAITING & BET TIME",
-                                        color = TextSecondary,
-                                        fontSize = 9.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Text(
-                                        text = if (effectiveWaitingSinceMs > 0L) {
-                                            "⏳ Wait: ${formatElapsedAgoShort(effectiveWaitingSinceMs, nowMs)}"
-                                        } else {
-                                            "⏳ Wait: —"
-                                        },
-                                        color = ChampagneGold,
-                                        fontWeight = FontWeight.Black,
-                                        fontSize = 11.sp,
-                                        maxLines = 1
-                                    )
-                                    Text(
-                                        text = buildString {
-                                            append("🎯 Bet: ")
-                                            append(if (effectiveLastBetAtMs > 0L) formatElapsedAgoShort(effectiveLastBetAtMs, nowMs) else "—")
-                                            if (effectiveScreenLabel.isNotBlank()) {
-                                                append(" • ")
-                                                append(effectiveScreenLabel)
-                                            }
-                                        },
-                                        color = TextSecondary,
-                                        fontSize = 9.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
+                            // BACKGROUND BAND TIME & GAME WAITING TIMER ROW (Isolated 1s ticker leaf)
+                            LivePresenceAndWaitingRow(
+                                effectiveInBg = effectiveInBg,
+                                effectiveBgAtMs = effectiveBgAtMs,
+                                effectiveLastActiveAtMs = effectiveLastActiveAtMs,
+                                effectiveWaitingSinceMs = effectiveWaitingSinceMs,
+                                effectiveLastBetAtMs = effectiveLastBetAtMs,
+                                effectiveScreenLabel = effectiveScreenLabel
+                            )
                         }
                     }
 
@@ -662,8 +585,11 @@ fun AviatorControlTab(
                                     fontSize = 10.sp
                                 )
                             }
+                            val recentCrashItems = remember(crashHistory) {
+                                crashHistory.take(15).mapIndexed { index, item -> index to item }
+                            }
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                items(crashHistory.take(15)) { item ->
+                                items(recentCrashItems, key = { (idx, it) -> "${idx}_${it.providerId}_${it.nonce}_${it.multiplier}" }) { (_, item) ->
                                     Surface(
                                         color = when {
                                             item.multiplier >= 10.0 -> Color(0xFF4A148C)
@@ -774,23 +700,38 @@ fun AviatorControlTab(
                         }
                     }
 
-                    // Filter Chips: LIVE ONLY vs ALL BETS
+                    // Filter Chips: LIVE ONLY vs ALL BETS + Clear Stale
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         FilterChip(
                             selected = showOnlyLiveDav,
                             onClick = { showOnlyLiveDav = true },
-                            label = { Text("Live Dav Only (${liveAndQueuedBets.size})", fontSize = 11.sp, fontWeight = FontWeight.Bold) },
+                            label = { Text("Live Dav (${liveAndQueuedBets.size})", fontSize = 11.sp, fontWeight = FontWeight.Bold) },
                             modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                         )
                         FilterChip(
                             selected = !showOnlyLiveDav,
                             onClick = { showOnlyLiveDav = false },
-                            label = { Text("All History (${realPlayerBets.size})", fontSize = 11.sp, fontWeight = FontWeight.Bold) },
+                            label = { Text("History (${realPlayerBets.size})", fontSize = 11.sp, fontWeight = FontWeight.Bold) },
                             modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                         )
+                        Spacer(modifier = Modifier.weight(1f))
+                        OutlinedButton(
+                            onClick = {
+                                repository.clearStaleLiveBets()
+                                Toast.makeText(context, "🧹 Stale/Old Dav Cleared!", Toast.LENGTH_SHORT).show()
+                            },
+                            border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.6f)),
+                            contentPadding = PaddingValues(horizontal = 10.dp),
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("admin_clear_stale_dav_btn")
+                        ) {
+                            Text("🧹 Clear", color = GoldLight, fontWeight = FontWeight.Bold, fontSize = 10.sp)
+                        }
                     }
 
                     if (shownBets.isEmpty()) {
@@ -832,24 +773,10 @@ fun AviatorControlTab(
                                     fontWeight = FontWeight.SemiBold,
                                     fontSize = 11.sp
                                 )
-                                Text(
-                                    text = buildString {
-                                        append(
-                                            when {
-                                                effectiveInBg && effectiveBgAtMs > 0L ->
-                                                    "⚫ BG Band: ${formatElapsedAgoShort(effectiveBgAtMs, nowMs)}"
-                                                effectiveBgAtMs > 0L ->
-                                                    "🟢 App Open (Last BG: ${formatElapsedAgoShort(effectiveBgAtMs, nowMs)})"
-                                                else -> "🟢 App Open"
-                                            }
-                                        )
-                                        append(" • ⏳ Wait: ${formatElapsedAgoShort(effectiveWaitingSinceMs, nowMs)}")
-                                    },
-                                    color = if (effectiveInBg) NeonRed else ChampagneGold,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 10.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                MonitoringEmptyPresenceText(
+                                    effectiveInBg = effectiveInBg,
+                                    effectiveBgAtMs = effectiveBgAtMs,
+                                    effectiveWaitingSinceMs = effectiveWaitingSinceMs
                                 )
                             }
                         }
@@ -959,29 +886,11 @@ fun AviatorControlTab(
                                             maxLines = 2,
                                             overflow = TextOverflow.Ellipsis
                                         )
-                                        val rowInBg = matchedUser?.isInBackground ?: false
-                                        val rowBgAt = matchedUser?.backgroundedAtMs ?: 0L
-                                        val rowWaitAt = matchedUser?.waitingStartedAtMs ?: 0L
-                                        val rowPresenceLine = buildString {
-                                            append("Dav: ${formatElapsedAgoShort(bet.timestamp, nowMs)}")
-                                            if (rowWaitAt > 0L) {
-                                                append(" • ⏳ Wait: ${formatElapsedAgoShort(rowWaitAt, nowMs)}")
-                                            }
-                                            append(
-                                                when {
-                                                    rowInBg && rowBgAt > 0L -> " • ⚫ BG Band: ${formatElapsedAgoShort(rowBgAt, nowMs)}"
-                                                    rowBgAt > 0L -> " • 🟢 Live (Last BG: ${formatElapsedAgoShort(rowBgAt, nowMs)})"
-                                                    else -> " • 🟢 App Live"
-                                                }
-                                            )
-                                        }
-                                        Text(
-                                            text = rowPresenceLine,
-                                            color = if (rowInBg && rowBgAt > 0L) NeonRed else TextSecondary,
-                                            fontWeight = FontWeight.SemiBold,
-                                            fontSize = 10.sp,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis
+                                        MonitoringBetPresenceLine(
+                                            betTimestampMs = bet.timestamp,
+                                            rowInBg = matchedUser?.isInBackground ?: false,
+                                            rowBgAtMs = matchedUser?.backgroundedAtMs ?: 0L,
+                                            rowWaitAtMs = matchedUser?.waitingStartedAtMs ?: 0L
                                         )
                                     }
 
@@ -1735,169 +1644,385 @@ fun AviatorControlTab(
             }
         }
 
-        // 6. ALL 6 AVIATOR COMPANIES LIVE MONITOR & PER-COMPANY CRASH OVERRIDE
-        item {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = DarkSurface),
-                shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.dp, DarkBorder),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "🛩️ MULTI-COMPANY AVIATOR PROVIDERS LIVE",
-                        color = GoldLight,
-                        fontWeight = FontWeight.Black,
-                        fontSize = 13.sp
-                    )
-                    AviatorProvider.values().forEach { provider ->
-                        val isSelected = config.selectedAviatorProvider == provider
-                        val currentOv = config.providerCrashOverrides[provider.id]
-                        val pub = providerPublicStates[provider]
-                        val pState = pub?.state ?: AviatorState.WAITING_BETS
-                        val pMult = pub?.multiplier ?: 1.00
-                        val pCd = pub?.countdown ?: 5
+        // 6. ALL 6 AVIATOR COMPANIES LIVE MONITOR & PER-COMPANY CRASH OVERRIDE (Isolated state collector)
+        item(key = "multi_company_aviator_providers") {
+            MultiCompanyAviatorMonitorCard(
+                repository = repository,
+                config = config,
+                selectedProviderOverrideInput = selectedProviderOverrideInput,
+                onOverrideInputChange = { selectedProviderOverrideInput = it }
+            )
+        }
 
-                        Surface(
-                            onClick = {
-                                repository.setAviatorProvider(provider)
-                                Toast.makeText(context, "Active: ${provider.brandName}", Toast.LENGTH_SHORT).show()
-                            },
-                            color = if (isSelected) Color(provider.themeColorHex).copy(alpha = 0.16f) else DarkCardSurface,
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, if (isSelected) GoldPrimary else DarkBorder),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(10.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(
-                                            text = provider.brandName,
-                                            color = if (isSelected) GoldLight else TextPrimary,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 13.sp
-                                        )
-                                        if (isSelected) {
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text("ACTIVE ✓", color = NeonGreen, fontWeight = FontWeight.Black, fontSize = 9.sp)
-                                        }
-                                    }
-                                    val livePill = when (pState) {
-                                        AviatorState.FLYING -> "🟢 ${String.format(Locale.US, "%.2f", pMult)}x"
-                                        AviatorState.CRASHED -> "💥 ${String.format(Locale.US, "%.2f", pMult)}x"
-                                        AviatorState.WAITING_BETS -> "⏳ ${pCd}s"
-                                    }
-                                    Text(
-                                        text = "$livePill • Override: ${currentOv?.let { "${it}x" } ?: "Auto"}",
-                                        color = TextSecondary,
-                                        fontSize = 10.sp
-                                    )
-                                }
-                                Button(
-                                    onClick = {
-                                        repository.forceCrashNow(provider)
-                                        Toast.makeText(context, "💥 ${provider.brandName} Crashed!", Toast.LENGTH_SHORT).show()
-                                    },
-                                    colors = ButtonDefaults.buttonColors(containerColor = NeonRed.copy(alpha = 0.9f)),
-                                    contentPadding = PaddingValues(horizontal = 10.dp),
-                                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
-                                ) {
-                                    Text("💥 CRASH", color = Color.White, fontWeight = FontWeight.Black, fontSize = 10.sp)
-                                }
-                            }
-                        }
+        // 7. PROVABLY FAIR SERVER SEED & ROUND HASH INSPECTOR (Isolated state collector)
+        item(key = "provably_fair_inspector") {
+            ProvablyFairInspectorCard(
+                repository = repository,
+                selectedProvider = config.selectedAviatorProvider
+            )
+        }
+    }
+}
+
+@Composable
+private fun rememberOneSecondTickerMs(): Long {
+    val nowState = produceState(initialValue = System.currentTimeMillis()) {
+        while (true) {
+            kotlinx.coroutines.delay(1000L)
+            value = System.currentTimeMillis()
+        }
+    }
+    return nowState.value
+}
+
+@Composable
+private fun LiveSyncAgeHeaderLine(
+    providerName: String,
+    lastSyncEpochMs: Long,
+    onlinePlayers: Int
+) {
+    val nowMs = rememberOneSecondTickerMs()
+    val syncAgeLabel = if (lastSyncEpochMs > 0L) {
+        val sec = ((nowMs - lastSyncEpochMs) / 1000L).coerceAtLeast(0L)
+        "Cloud Lead • ${sec}s ago"
+    } else {
+        "Engine Live"
+    }
+    Text(
+        text = "$providerName • $syncAgeLabel • Online: $onlinePlayers",
+        color = TextSecondary,
+        fontSize = 11.sp,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis
+    )
+}
+
+@Composable
+private fun LivePresenceAndWaitingRow(
+    effectiveInBg: Boolean,
+    effectiveBgAtMs: Long,
+    effectiveLastActiveAtMs: Long,
+    effectiveWaitingSinceMs: Long,
+    effectiveLastBetAtMs: Long,
+    effectiveScreenLabel: String
+) {
+    val nowMs = rememberOneSecondTickerMs()
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("admin_live_banner_presence_row"),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "BACKGROUND STATUS",
+                color = TextSecondary,
+                fontSize = 9.sp,
+                fontWeight = FontWeight.Bold
+            )
+            val bgPrimaryText = when {
+                effectiveInBg && effectiveBgAtMs > 0L ->
+                    "⚫ BG Band: ${formatElapsedAgoShort(effectiveBgAtMs, nowMs)}"
+                !effectiveInBg && effectiveLastActiveAtMs > 0L && (nowMs - effectiveLastActiveAtMs) > 45_000L ->
+                    "⚠️ App Band/Inactive: ${formatElapsedAgoShort(effectiveLastActiveAtMs, nowMs)}"
+                effectiveLastActiveAtMs > 0L || effectiveWaitingSinceMs > 0L ->
+                    "🟢 App Open (LIVE)"
+                else -> "⚪ Status Waiting..."
+            }
+            val bgPrimaryColor = when {
+                effectiveInBg && effectiveBgAtMs > 0L -> NeonRed
+                !effectiveInBg && effectiveLastActiveAtMs > 0L && (nowMs - effectiveLastActiveAtMs) > 45_000L -> WarningOrange
+                effectiveLastActiveAtMs > 0L || effectiveWaitingSinceMs > 0L -> NeonGreen
+                else -> TextSecondary
+            }
+            Text(
+                text = bgPrimaryText,
+                color = bgPrimaryColor,
+                fontWeight = FontWeight.Black,
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (!effectiveInBg && effectiveBgAtMs > 0L) {
+                Text(
+                    text = "Last BG Band: ${formatElapsedAgoShort(effectiveBgAtMs, nowMs)}",
+                    color = TextSecondary,
+                    fontSize = 9.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        Spacer(modifier = Modifier.width(8.dp))
+        Column(horizontalAlignment = Alignment.End) {
+            Text(
+                text = "WAITING & BET TIME",
+                color = TextSecondary,
+                fontSize = 9.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = if (effectiveWaitingSinceMs > 0L) {
+                    "⏳ Wait: ${formatElapsedAgoShort(effectiveWaitingSinceMs, nowMs)}"
+                } else {
+                    "⏳ Wait: —"
+                },
+                color = ChampagneGold,
+                fontWeight = FontWeight.Black,
+                fontSize = 11.sp,
+                maxLines = 1
+            )
+            Text(
+                text = buildString {
+                    append("🎯 Bet: ")
+                    append(if (effectiveLastBetAtMs > 0L) formatElapsedAgoShort(effectiveLastBetAtMs, nowMs) else "—")
+                    if (effectiveScreenLabel.isNotBlank()) {
+                        append(" • ")
+                        append(effectiveScreenLabel)
                     }
+                },
+                color = TextSecondary,
+                fontSize = 9.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
 
+@Composable
+private fun MonitoringEmptyPresenceText(
+    effectiveInBg: Boolean,
+    effectiveBgAtMs: Long,
+    effectiveWaitingSinceMs: Long
+) {
+    val nowMs = rememberOneSecondTickerMs()
+    Text(
+        text = buildString {
+            append(
+                when {
+                    effectiveInBg && effectiveBgAtMs > 0L ->
+                        "⚫ BG Band: ${formatElapsedAgoShort(effectiveBgAtMs, nowMs)}"
+                    effectiveBgAtMs > 0L ->
+                        "🟢 App Open (Last BG: ${formatElapsedAgoShort(effectiveBgAtMs, nowMs)})"
+                    else -> "🟢 App Open"
+                }
+            )
+            append(" • ⏳ Wait: ${formatElapsedAgoShort(effectiveWaitingSinceMs, nowMs)}")
+        },
+        color = if (effectiveInBg) NeonRed else ChampagneGold,
+        fontWeight = FontWeight.Bold,
+        fontSize = 10.sp,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis
+    )
+}
+
+@Composable
+private fun MonitoringBetPresenceLine(
+    betTimestampMs: Long,
+    rowInBg: Boolean,
+    rowBgAtMs: Long,
+    rowWaitAtMs: Long
+) {
+    val nowMs = rememberOneSecondTickerMs()
+    val rowPresenceLine = buildString {
+        append("Dav: ${formatElapsedAgoShort(betTimestampMs, nowMs)}")
+        if (rowWaitAtMs > 0L) {
+            append(" • ⏳ Wait: ${formatElapsedAgoShort(rowWaitAtMs, nowMs)}")
+        }
+        append(
+            when {
+                rowInBg && rowBgAtMs > 0L -> " • ⚫ BG Band: ${formatElapsedAgoShort(rowBgAtMs, nowMs)}"
+                rowBgAtMs > 0L -> " • 🟢 Live (Last BG: ${formatElapsedAgoShort(rowBgAtMs, nowMs)})"
+                else -> " • 🟢 App Live"
+            }
+        )
+    }
+    Text(
+        text = rowPresenceLine,
+        color = if (rowInBg && rowBgAtMs > 0L) NeonRed else TextSecondary,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 10.sp,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis
+    )
+}
+
+@Composable
+private fun MultiCompanyAviatorMonitorCard(
+    repository: GameRepository,
+    config: AdminConfig,
+    selectedProviderOverrideInput: String,
+    onOverrideInputChange: (String) -> Unit
+) {
+    val context = LocalContext.current
+    val providerPublicStates by repository.providerPublicStates.collectAsState()
+    Card(
+        colors = CardDefaults.cardColors(containerColor = DarkSurface),
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, DarkBorder),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+                text = "🛩️ MULTI-COMPANY AVIATOR PROVIDERS LIVE",
+                color = GoldLight,
+                fontWeight = FontWeight.Black,
+                fontSize = 13.sp
+            )
+            AviatorProvider.values().forEach { provider ->
+                val isSelected = config.selectedAviatorProvider == provider
+                val currentOv = config.providerCrashOverrides[provider.id]
+                val pub = providerPublicStates[provider]
+                val pState = pub?.state ?: AviatorState.WAITING_BETS
+                val pMult = pub?.multiplier ?: 1.00
+                val pCd = pub?.countdown ?: 5
+
+                Surface(
+                    onClick = {
+                        repository.setAviatorProvider(provider)
+                        Toast.makeText(context, "Active: ${provider.brandName}", Toast.LENGTH_SHORT).show()
+                    },
+                    color = if (isSelected) Color(provider.themeColorHex).copy(alpha = 0.16f) else DarkCardSurface,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, if (isSelected) GoldPrimary else DarkBorder),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        OutlinedTextField(
-                            value = selectedProviderOverrideInput,
-                            onValueChange = { selectedProviderOverrideInput = it.filter { ch -> ch.isDigit() || ch == '.' } },
-                            label = { Text("${config.selectedAviatorProvider.brandName} Override (x)") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            modifier = Modifier.weight(1f)
-                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = provider.brandName,
+                                    color = if (isSelected) GoldLight else TextPrimary,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp
+                                )
+                                if (isSelected) {
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("ACTIVE ✓", color = NeonGreen, fontWeight = FontWeight.Black, fontSize = 9.sp)
+                                }
+                            }
+                            val livePill = when (pState) {
+                                AviatorState.FLYING -> "🟢 ${String.format(Locale.US, "%.2f", pMult)}x"
+                                AviatorState.CRASHED -> "💥 ${String.format(Locale.US, "%.2f", pMult)}x"
+                                AviatorState.WAITING_BETS -> "⏳ ${pCd}s"
+                            }
+                            Text(
+                                text = "$livePill • Override: ${currentOv?.let { "${it}x" } ?: "Auto"}",
+                                color = TextSecondary,
+                                fontSize = 10.sp
+                            )
+                        }
                         Button(
                             onClick = {
-                                val valD = selectedProviderOverrideInput.toDoubleOrNull()?.coerceAtLeast(1.01)
-                                repository.setProviderCrashOverride(config.selectedAviatorProvider.id, valD)
-                                Toast.makeText(
-                                    context,
-                                    if (valD != null) "${config.selectedAviatorProvider.brandName} fixed at ${valD}x" else "Override cleared",
-                                    Toast.LENGTH_SHORT
-                                ).show()
+                                repository.forceCrashNow(provider)
+                                Toast.makeText(context, "💥 ${provider.brandName} Crashed!", Toast.LENGTH_SHORT).show()
                             },
-                            colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary),
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.defaultMinSize(minHeight = 52.dp)
-                        ) {
-                            Text("SET", color = DarkBackground, fontWeight = FontWeight.Black)
-                        }
-                    }
-                    if (config.providerCrashOverrides.containsKey(config.selectedAviatorProvider.id)) {
-                        TextButton(
-                            onClick = {
-                                selectedProviderOverrideInput = ""
-                                repository.setProviderCrashOverride(config.selectedAviatorProvider.id, null)
-                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = NeonRed.copy(alpha = 0.9f)),
+                            contentPadding = PaddingValues(horizontal = 10.dp),
                             modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                         ) {
-                            Text("Clear ${config.selectedAviatorProvider.brandName} Override (Reset to Auto)", color = NeonRed, fontSize = 11.sp)
+                            Text("💥 CRASH", color = Color.White, fontWeight = FontWeight.Black, fontSize = 10.sp)
                         }
                     }
                 }
             }
-        }
 
-        // 7. PROVABLY FAIR SERVER SEED & ROUND HASH INSPECTOR
-        item {
-            val activePub = providerPublicStates[config.selectedAviatorProvider]
-            Card(
-                colors = CardDefaults.cardColors(containerColor = DarkSurface),
-                shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.dp, DarkBorder),
-                modifier = Modifier.fillMaxWidth()
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "🔐 PROVABLY FAIR ENGINE (${config.selectedAviatorProvider.brandName})",
-                        color = GoldLight,
-                        fontWeight = FontWeight.Black,
-                        fontSize = 12.sp
-                    )
-                    Text(
-                        text = "Nonce: #${activePub?.nonce ?: 1} • Client Seed: ${activePub?.clientSeed.orEmpty().ifBlank { "default" }}",
-                        color = TextSecondary,
-                        fontSize = 11.sp
-                    )
-                    Text(
-                        text = "Hash: ${(activePub?.serverSeedHash.orEmpty().take(32))}...",
-                        color = TextMuted,
-                        fontSize = 10.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    OutlinedButton(
-                        onClick = {
-                            repository.rotateProvablyFairServerSeed()
-                            Toast.makeText(context, "🔄 Server Seed Rotated!", Toast.LENGTH_SHORT).show()
-                        },
-                        border = BorderStroke(1.dp, ChampagneGold.copy(alpha = 0.6f)),
-                        modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp)
-                    ) {
-                        Icon(Icons.Default.Refresh, contentDescription = null, tint = GoldPrimary, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("ROTATE PROVABLY FAIR SEED", color = GoldCream, fontWeight = FontWeight.Bold, fontSize = 11.sp)
-                    }
+                OutlinedTextField(
+                    value = selectedProviderOverrideInput,
+                    onValueChange = { onOverrideInputChange(it.filter { ch -> ch.isDigit() || ch == '.' }) },
+                    label = { Text("${config.selectedAviatorProvider.brandName} Override (x)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.weight(1f)
+                )
+                Button(
+                    onClick = {
+                        val valD = selectedProviderOverrideInput.toDoubleOrNull()?.coerceAtLeast(1.01)
+                        repository.setProviderCrashOverride(config.selectedAviatorProvider.id, valD)
+                        Toast.makeText(
+                            context,
+                            if (valD != null) "${config.selectedAviatorProvider.brandName} fixed at ${valD}x" else "Override cleared",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.defaultMinSize(minHeight = 52.dp)
+                ) {
+                    Text("SET", color = DarkBackground, fontWeight = FontWeight.Black)
                 }
+            }
+            if (config.providerCrashOverrides.containsKey(config.selectedAviatorProvider.id)) {
+                TextButton(
+                    onClick = {
+                        onOverrideInputChange("")
+                        repository.setProviderCrashOverride(config.selectedAviatorProvider.id, null)
+                    },
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                ) {
+                    Text("Clear ${config.selectedAviatorProvider.brandName} Override (Reset to Auto)", color = NeonRed, fontSize = 11.sp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProvablyFairInspectorCard(
+    repository: GameRepository,
+    selectedProvider: AviatorProvider
+) {
+    val context = LocalContext.current
+    val providerPublicStates by repository.providerPublicStates.collectAsState()
+    val activePub = providerPublicStates[selectedProvider]
+    Card(
+        colors = CardDefaults.cardColors(containerColor = DarkSurface),
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, DarkBorder),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                text = "🔐 PROVABLY FAIR ENGINE (${selectedProvider.brandName})",
+                color = GoldLight,
+                fontWeight = FontWeight.Black,
+                fontSize = 12.sp
+            )
+            Text(
+                text = "Nonce: #${activePub?.nonce ?: 1} • Client Seed: ${activePub?.clientSeed.orEmpty().ifBlank { "default" }}",
+                color = TextSecondary,
+                fontSize = 11.sp
+            )
+            Text(
+                text = "Hash: ${(activePub?.serverSeedHash.orEmpty().take(32))}...",
+                color = TextMuted,
+                fontSize = 10.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            OutlinedButton(
+                onClick = {
+                    repository.rotateProvablyFairServerSeed()
+                    Toast.makeText(context, "🔄 Server Seed Rotated!", Toast.LENGTH_SHORT).show()
+                },
+                border = BorderStroke(1.dp, ChampagneGold.copy(alpha = 0.6f)),
+                modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp)
+            ) {
+                Icon(Icons.Default.Refresh, contentDescription = null, tint = GoldPrimary, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("ROTATE PROVABLY FAIR SEED", color = GoldCream, fontWeight = FontWeight.Bold, fontSize = 11.sp)
             }
         }
     }

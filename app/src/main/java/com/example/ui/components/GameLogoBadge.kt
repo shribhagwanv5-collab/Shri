@@ -611,31 +611,6 @@ fun LuxuryGameHeaderCard(
     }
 }
 
-private fun hasVectorOrSharedArtworkLabel(type: GameLogoType): Boolean {
-    return when (type) {
-        GameLogoType.DAMAN_7UP_DOWN,
-        GameLogoType.DAMAN_KENO,
-        GameLogoType.DAMAN_COIN_FLIP,
-        GameLogoType.WINFIX_EXCHANGE_CRICKET,
-        GameLogoType.WINFIX_AAA,
-        GameLogoType.WINFIX_32_CARDS,
-        GameLogoType.WINFIX_TP_2020,
-        GameLogoType.WINFIX_ANDAR_BAHAR,
-        GameLogoType.WINFIX_LUCKY7,
-        GameLogoType.WINFIX_WORLI_MATKA,
-        GameLogoType.WINFIX_BACCARAT,
-        GameLogoType.DRAGONGEMS_CLASH,
-        GameLogoType.VORTEX,
-        GameLogoType.K3_LOTTERY,
-        GameLogoType.FIVE_D_LOTTERY,
-        GameLogoType.TRX_WIN,
-        GameLogoType.MOTO_RACING,
-        GameLogoType.BLACKJACK_21,
-        GameLogoType.TEXAS_HOLDEM_POKER -> true
-        else -> false
-    }
-}
-
 @Composable
 fun GameArtworkTile(
     type: GameLogoType?,
@@ -643,12 +618,12 @@ fun GameArtworkTile(
     fallbackIcon: androidx.compose.ui.graphics.vector.ImageVector,
     fallbackGradient: List<Color>,
     liveBadge: String? = null,
+    liveBadgeSlot: (@Composable BoxScope.() -> Unit)? = null,
     isFavorite: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val shape = remember { RoundedCornerShape(9.dp) }
-    val needsTitleOverlay = type == null || hasVectorOrSharedArtworkLabel(type)
 
     Box(
         modifier = modifier
@@ -696,34 +671,34 @@ fun GameArtworkTile(
             }
         }
 
-        if (needsTitleOverlay) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .align(Alignment.BottomCenter)
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                Color.Transparent,
-                                Color(0xCC0A0D14),
-                                Color(0xF0080A10)
-                            )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.BottomCenter)
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            Color(0xCC0A0D14),
+                            Color(0xF5080A10)
                         )
                     )
-                    .padding(horizontal = 6.dp, vertical = 4.dp)
-            ) {
-                Text(
-                    text = title,
-                    color = Color.White,
-                    fontWeight = FontWeight.Black,
-                    fontSize = 10.sp,
-                    maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                 )
-            }
+                .padding(horizontal = 6.dp, vertical = 4.dp)
+        ) {
+            Text(
+                text = title,
+                color = Color.White,
+                fontWeight = FontWeight.Black,
+                fontSize = 10.sp,
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+            )
         }
 
-        if (!liveBadge.isNullOrBlank()) {
+        if (liveBadgeSlot != null) {
+            liveBadgeSlot()
+        } else if (!liveBadge.isNullOrBlank()) {
             Surface(
                 color = Color(0xCC0B101B),
                 shape = RoundedCornerShape(4.dp),

@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/img_club51_luxury_seal_1796646848497"
+        android:drawable="@drawable/img_club51_logo_1795389438837"
         android:gravity="center" />
 </layer-list>

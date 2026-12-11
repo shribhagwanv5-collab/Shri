@@ -2175,4 +2175,67 @@ class ExampleRobolectricTest {
     assertEquals("2m 15s pahle", com.example.ui.screens.formatElapsedAgoShort(baseNow - 135_000L, baseNow))
     assertEquals("1h 5m pahle", com.example.ui.screens.formatElapsedAgoShort(baseNow - 3_900_000L, baseNow))
   }
+
+  @Test
+  fun clearStaleLiveBetsAndForceCrashSettleCleanly() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val instanceField = GameRepository::class.java.getDeclaredField("instance")
+    instanceField.isAccessible = true
+    instanceField.set(null, null)
+
+    val repo = GameRepository.getInstance(context)
+    repo.setAdminMonitorMode(false)
+
+    val mobile = "9876507788"
+    assertEquals(true, repo.loginWithMobile(mobile, "Real Crash Player").isSuccess)
+    repo.adminAdjustBalance(mobile, 2000.0, true, "DEPOSIT", "Crash seed")
+
+    val provider = com.example.model.AviatorProvider.SPRIBE
+    repo.setAviatorProvider(provider)
+    repo.resetAviatorToWaitingForTest(provider)
+    assertEquals(true, repo.placeAviatorBet(200.0, panelIndex = 1, targetProvider = provider))
+
+    // Inject a >90s stale ACTIVE bet and a test-artifact bet via reflection into _liveAviatorBets
+    val liveBetsField = GameRepository::class.java.getDeclaredField("_liveAviatorBets")
+    liveBetsField.isAccessible = true
+    @Suppress("UNCHECKED_CAST")
+    val liveBetsFlow = liveBetsField.get(repo) as kotlinx.coroutines.flow.MutableStateFlow<List<com.example.model.AviatorLiveBetRecord>>
+    val now = System.currentTimeMillis()
+    val staleBet = com.example.model.AviatorLiveBetRecord(
+      betId = "STALE_999",
+      userId = "SG-STALE",
+      userName = "Old Ghost",
+      userMobile = "9999911111",
+      amount = 500.0,
+      status = "ACTIVE",
+      timestamp = now - 120_000L,
+      isRealPlayer = true
+    )
+    val fakeTesterBet = com.example.model.AviatorLiveBetRecord(
+      betId = "TEST_888",
+      userId = "SG-9590",
+      userName = "Parity Tester",
+      userMobile = "9876502233",
+      amount = 300.0,
+      status = "ACTIVE",
+      timestamp = now - 5_000L,
+      isRealPlayer = true
+    )
+    liveBetsFlow.value = liveBetsFlow.value + listOf(staleBet, fakeTesterBet)
+
+    repo.clearStaleLiveBets()
+    val remaining = repo.liveAviatorBets.value
+    assertEquals(1, remaining.size)
+    assertEquals(mobile, remaining.first().userMobile)
+    assertEquals(200.0, remaining.first().amount, 0.01)
+
+    // Takeoff then forceCrashNow must transition FLYING -> CRASHED and record 1.85x in crash history
+    repo.triggerAviatorTakeoffForTest(provider, multiplier = 1.85)
+    assertEquals(com.example.model.AviatorState.FLYING, repo.aviatorState.value)
+
+    repo.forceCrashNow(provider)
+    assertEquals(com.example.model.AviatorState.CRASHED, repo.aviatorState.value)
+    assertEquals(1.85, repo.providerCrashHistories.value[provider]?.firstOrNull()?.multiplier ?: 0.0, 0.01)
+  }
 }
+

@@ -45,7 +45,7 @@ fun TopHeaderBar(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val logoResId = if (isMiningApp) R.drawable.app_logo else R.drawable.img_club51_luxury_seal_1796646848497
+    val logoResId = if (isMiningApp) R.drawable.app_logo else R.drawable.img_club51_logo_1795389438837
     val logoRequest = remember(context, logoResId) {
         ImageRequest.Builder(context)
             .data(logoResId)

@@ -932,7 +932,7 @@ fun SettingsScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Image(
                             painter = painterResource(
-                                id = if (isMiningOnly) R.drawable.app_logo else R.drawable.img_club51_luxury_seal_1796646848497
+                                id = if (isMiningOnly) R.drawable.app_logo else R.drawable.img_club51_logo_1795389438837
                             ),
                             contentDescription = if (isMiningOnly) "ANGPT MINING Logo" else "51CLUB Logo",
                             contentScale = androidx.compose.ui.layout.ContentScale.Crop,

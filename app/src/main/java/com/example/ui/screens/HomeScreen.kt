@@ -47,6 +47,8 @@ import com.example.ui.components.SupportFaqSection
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import com.example.R
 import coil.compose.AsyncImage
 import com.example.util.ImageUtils
@@ -125,8 +127,6 @@ fun HomeScreen(
 
     val favoriteRoutes by (repository?.favoriteGameRoutes ?: remember { MutableStateFlow(emptySet<String>()) }).collectAsState()
     val hapticsEnabled by (repository?.hapticsEnabled ?: remember { MutableStateFlow(true) }).collectAsState()
-    val providerCrashHistories by (repository?.providerCrashHistories ?: remember { MutableStateFlow(emptyMap()) }).collectAsState()
-    val providerLiveSnapshots by (repository?.providerLiveSnapshots ?: remember { MutableStateFlow(emptyMap()) }).collectAsState()
 
     val allFeaturedGames = remember(adminConfig) {
         listOf(
@@ -588,18 +588,23 @@ fun HomeScreen(
                         val game = rowGames.getOrNull(col)
                         if (game != null) {
                             val isFav = game.screen.name in favoriteRoutes
-                            val provSnapshot = game.aviatorProvider?.let { providerLiveSnapshots[it] }
-                            val liveMultBadge = if (provSnapshot != null && provSnapshot.first == com.example.model.AviatorState.FLYING) {
-                                "${String.format(java.util.Locale.US, "%.2f", provSnapshot.second)}x"
-                            } else {
-                                null
-                            }
+                            val aviatorProvider = game.aviatorProvider
                             GameArtworkTile(
                                 type = game.logoType,
                                 title = game.title,
                                 fallbackIcon = game.icon,
                                 fallbackGradient = game.gradient,
-                                liveBadge = liveMultBadge,
+                                liveBadgeSlot = if (aviatorProvider != null && repository != null) {
+                                    {
+                                        AviatorTileLiveBadge(
+                                            repository = repository,
+                                            provider = aviatorProvider,
+                                            modifier = Modifier
+                                                .align(Alignment.TopStart)
+                                                .padding(4.dp)
+                                        )
+                                    }
+                                } else null,
                                 isFavorite = isFav,
                                 modifier = Modifier
                                     .weight(1f)
@@ -1818,3 +1823,41 @@ fun AutoRotating6BannersCarousel(
         }
     }
 }
+
+@Composable
+private fun AviatorTileLiveBadge(
+    repository: GameRepository,
+    provider: AviatorProvider,
+    modifier: Modifier = Modifier
+) {
+    val snapshot by remember(repository, provider) {
+        repository.providerLiveSnapshots
+            .map { it[provider] }
+            .distinctUntilChanged()
+    }.collectAsState(initial = null)
+
+    val liveMultBadge = if (snapshot != null && snapshot?.first == com.example.model.AviatorState.FLYING) {
+        "${String.format(java.util.Locale.US, "%.2f", snapshot?.second ?: 1.0)}x"
+    } else {
+        null
+    }
+
+    if (!liveMultBadge.isNullOrBlank()) {
+        Surface(
+            color = Color(0xCC0B101B),
+            shape = RoundedCornerShape(4.dp),
+            border = BorderStroke(0.6.dp, NeonGreen.copy(alpha = 0.75f)),
+            modifier = modifier
+        ) {
+            Text(
+                text = liveMultBadge,
+                color = NeonGreen,
+                fontWeight = FontWeight.Black,
+                fontSize = 8.sp,
+                maxLines = 1,
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+            )
+        }
+    }
+}
+

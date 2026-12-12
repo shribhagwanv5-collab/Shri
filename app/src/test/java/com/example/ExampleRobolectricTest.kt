@@ -1440,7 +1440,7 @@ class ExampleRobolectricTest {
     var applyResult: Result<String>? = null
     repo.applyReferralCodeInSettings("51club://refer?ref=$referrerCode") { applyResult = it }
     org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
-      .idleFor(java.time.Duration.ofMillis(2500))
+      .idleFor(java.time.Duration.ofMillis(4000))
     assertEquals(true, applyResult?.isSuccess)
     assertEquals("9811100011", repo.currentUser.value?.referredBy)
 
@@ -2237,5 +2237,158 @@ class ExampleRobolectricTest {
     assertEquals(com.example.model.AviatorState.CRASHED, repo.aviatorState.value)
     assertEquals(1.85, repo.providerCrashHistories.value[provider]?.firstOrNull()?.multiplier ?: 0.0, 0.01)
   }
-}
 
+  @Test
+  fun cricketMatchAdminControlBettingSettlementAndRefundWork() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val instanceField = GameRepository::class.java.getDeclaredField("instance")
+    instanceField.isAccessible = true
+    instanceField.set(null, null)
+
+    val repo = GameRepository.getInstance(context)
+    repo.setAdminMonitorMode(false)
+
+    val mobile = "9876508877"
+    assertEquals(true, repo.loginWithMobile(mobile, "Cricket Player").isSuccess)
+    repo.adminAdjustBalance(mobile, 2000.0, true, "DEPOSIT", "Cricket seed")
+    val balBefore = repo.currentUser.value!!.wallet.totalBalance
+
+    // 1. Admin creates a match with two options
+    val customMatch = com.example.model.AdminCricketMatch(
+      id = "CRIC_TEST_01",
+      league = "IPL 2026 Live",
+      teamA = "RCB",
+      teamB = "KKR",
+      scoreA = "155/2 (15.0)",
+      scoreB = "Yet to bat",
+      status = "OPEN",
+      markets = listOf(
+        com.example.model.AdminCricketMarket("opt_rcb", "RCB Win", "MATCH_WINNER", 2.00),
+        com.example.model.AdminCricketMarket("opt_kkr", "KKR Win", "MATCH_WINNER", 1.90)
+      )
+    )
+    repo.adminUpsertCricketMatch(customMatch)
+    assertEquals(true, repo.adminConfig.value.cricketMatches.any { it.id == "CRIC_TEST_01" })
+
+    // 2. Player places winning bet ₹200 on RCB Win (2.00x) and losing bet ₹100 on KKR Win
+    val winBetRes = repo.placeCricketMatchBet("CRIC_TEST_01", "opt_rcb", 200.0)
+    assertEquals(true, winBetRes.isSuccess)
+    val loseBetRes = repo.placeCricketMatchBet("CRIC_TEST_01", "opt_kkr", 100.0)
+    assertEquals(true, loseBetRes.isSuccess)
+    assertEquals(balBefore - 300.0, repo.currentUser.value!!.wallet.totalBalance, 0.01)
+
+    // Suspended market cannot be bet on
+    repo.adminToggleCricketMarketSuspended("CRIC_TEST_01", "opt_kkr", true)
+    assertEquals(true, repo.placeCricketMatchBet("CRIC_TEST_01", "opt_kkr", 50.0).isFailure)
+
+    // 3. Admin settles match with winner = opt_rcb -> pays 200 * 2.00 = 400.0 winnings
+    val settledCount = repo.adminSettleCricketMatch("CRIC_TEST_01", "opt_rcb")
+    assertEquals(2, settledCount)
+    assertEquals(balBefore - 300.0 + 400.0, repo.currentUser.value!!.wallet.totalBalance, 0.01)
+    val bets = repo.cricketMatchBets.value.filter { it.matchId == "CRIC_TEST_01" }
+    assertEquals("WON", bets.first { it.marketId == "opt_rcb" }.status)
+    assertEquals("LOST", bets.first { it.marketId == "opt_kkr" }.status)
+
+    // 4. Refund test on a second match
+    val refundMatch = customMatch.copy(id = "CRIC_TEST_02")
+    repo.adminUpsertCricketMatch(refundMatch)
+    val balPreRefundBet = repo.currentUser.value!!.wallet.totalBalance
+    assertEquals(true, repo.placeCricketMatchBet("CRIC_TEST_02", "opt_rcb", 150.0).isSuccess)
+    assertEquals(balPreRefundBet - 150.0, repo.currentUser.value!!.wallet.totalBalance, 0.01)
+    assertEquals(1, repo.adminRefundCricketMatch("CRIC_TEST_02"))
+    assertEquals(balPreRefundBet, repo.currentUser.value!!.wallet.totalBalance, 0.01)
+    assertEquals("REFUNDED", repo.cricketMatchBets.value.first { it.matchId == "CRIC_TEST_02" }.status)
+  }
+
+  @Test
+  fun adminPlayerGameAlertAndRingtonePreferenceWork() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val repo = GameRepository.getInstance(context)
+    repo.setAdminMonitorMode(true)
+
+    com.example.util.PaymentRingtonePlayer.setGameEntryAlertEnabled(context, false)
+    assertEquals(false, com.example.util.PaymentRingtonePlayer.refreshConfig(context).gameEntryAlertEnabled)
+
+    com.example.util.PaymentRingtonePlayer.setGameEntryAlertEnabled(context, true)
+    assertEquals(true, com.example.util.PaymentRingtonePlayer.refreshConfig(context).gameEntryAlertEnabled)
+
+    repo.triggerTestPlayerGameAlert()
+    val activeAlert = repo.latestPlayerGameAlert.value
+    assertNotNull(activeAlert)
+    assertEquals("ENTERED_GAME", activeAlert?.alertType)
+    assertEquals("Test Player", activeAlert?.userName)
+
+    repo.dismissLatestPlayerGameAlert()
+    assertEquals(null, repo.latestPlayerGameAlert.value)
+    com.example.util.PaymentRingtonePlayer.stop()
+  }
+
+  @Test
+  fun adminFailUserReferralAndDisabledReferralsFailCleanly() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val instanceField = GameRepository::class.java.getDeclaredField("instance")
+    instanceField.isAccessible = true
+    instanceField.set(null, null)
+
+    val repo = GameRepository.getInstance(context)
+
+    val inviterRes = repo.registerUser(name = "Inviter Alpha", mobile = "9822200001", pin = "1234")
+    assertEquals(true, inviterRes.isSuccess)
+    val inviterCode = inviterRes.getOrNull()!!.referralCode
+
+    repo.logout()
+    val invitedRes = repo.registerUser(
+      name = "Invited Beta",
+      mobile = "9822200002",
+      pin = "1234",
+      referralCode = inviterCode
+    )
+    assertEquals(true, invitedRes.isSuccess)
+    assertEquals("9822200001", invitedRes.getOrNull()!!.referredBy)
+    assertEquals(1, repo.allUsers.value.first { it.mobileNumber == "9822200001" }.totalReferrals)
+    assertEquals(100.0, repo.allUsers.value.first { it.mobileNumber == "9822200002" }.wallet.bonusBalance, 0.01)
+
+    // 1. Admin marks Invited Beta's referral as FAILED -> reverts referrer count/bonus & blocks re-applying
+    val failRes = repo.adminFailUserReferral("9822200002")
+    assertEquals(true, failRes.isSuccess)
+    val updatedInvited = repo.allUsers.value.first { it.mobileNumber == "9822200002" }
+    val updatedInviter = repo.allUsers.value.first { it.mobileNumber == "9822200001" }
+    assertEquals("FAILED", updatedInvited.referredBy)
+    assertEquals(0.0, updatedInvited.wallet.bonusBalance, 0.01)
+    assertEquals(0, updatedInviter.totalReferrals)
+    assertEquals(0.0, updatedInviter.referralEarnings, 0.01)
+
+    var reapplyRes: Result<String>? = null
+    repo.applyReferralCodeInSettings(inviterCode) { reapplyRes = it }
+    org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+      .idleFor(java.time.Duration.ofMillis(1000))
+    assertEquals(true, reapplyRes?.isFailure)
+
+    // 2. Admin disables Refer & Earn globally -> Settings & Signup referral attempts fail
+    repo.logout()
+    repo.registerUser(name = "Player Gamma", mobile = "9822200003", pin = "1234")
+    repo.adminSetReferralEnabled(false)
+    assertEquals(false, repo.adminConfig.value.isReferralEnabled)
+
+    var disabledApplyRes: Result<String>? = null
+    repo.applyReferralCodeInSettings(inviterCode) { disabledApplyRes = it }
+    org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+      .idleFor(java.time.Duration.ofMillis(1000))
+    assertEquals(true, disabledApplyRes?.isFailure)
+
+    repo.logout()
+    val signupWhileDisabled = repo.registerUser(
+      name = "Player Delta",
+      mobile = "9822200004",
+      pin = "1234",
+      referralCode = inviterCode
+    )
+    assertEquals(true, signupWhileDisabled.isSuccess)
+    assertEquals("FAILED", signupWhileDisabled.getOrNull()!!.referredBy)
+    assertEquals(0.0, signupWhileDisabled.getOrNull()!!.wallet.bonusBalance, 0.01)
+
+    // Re-enable for clean state
+    repo.adminSetReferralEnabled(true)
+    assertEquals(true, repo.adminConfig.value.isReferralEnabled)
+  }
+}

@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -11,6 +13,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -22,8 +25,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -32,7 +37,10 @@ import com.example.AppScreen
 import com.example.data.GameRepository
 import com.example.data.LiveCricketMatch
 import com.example.data.LiveSportsApiService
+import com.example.model.AdminCricketMarket
+import com.example.model.AdminCricketMatch
 import com.example.model.CricketBallOutcome
+import com.example.model.CricketMatchBetRecord
 import com.example.ui.components.CricketLiveVideoCard
 import com.example.ui.components.InGameBetHistorySection
 import com.example.ui.theme.*
@@ -56,10 +64,27 @@ fun CricketBettingScreen(
     onNavigateToWallet: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    BackHandler(onBack = onBack)
+
+    val context = LocalContext.current
     val currentUser by repository.currentUser.collectAsState()
     val adminConfig by repository.adminConfig.collectAsState()
+    val allCricketMatchBets by repository.cricketMatchBets.collectAsState()
     val coroutineScope = rememberCoroutineScope()
     val scrollState = rememberScrollState()
+
+    var selectedTab by remember { mutableIntStateOf(0) } // 0 = Match & Odds, 1 = Ball-by-Ball Live
+    var selectedMatchId by remember { mutableStateOf<String?>(null) }
+    var selectedMarketId by remember { mutableStateOf<String?>(null) }
+    var matchStakeInput by remember { mutableStateOf("100") }
+    var matchBetFeedback by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+
+    val myCricketBets = remember(allCricketMatchBets, currentUser?.mobileNumber, currentUser?.id) {
+        val mob = currentUser?.mobileNumber.orEmpty()
+        val uid = currentUser?.id.orEmpty()
+        if (mob.isBlank() && uid.isBlank()) emptyList()
+        else allCricketMatchBets.filter { it.userMobile == mob || it.userId == uid }
+    }
 
     var selectedChip by remember { mutableStateOf(50.0) }
     val chipOptions = listOf(10.0, 50.0, 100.0, 250.0, 500.0, 1000.0)
@@ -301,8 +326,9 @@ fun CricketBettingScreen(
             }
         },
         bottomBar = {
-            // Sticky Betting Controls Footer
-            Surface(color = DarkSurface, shadowElevation = 10.dp) {
+            if (selectedTab == 1) {
+                // Sticky Betting Controls Footer for Ball-by-Ball Live
+                Surface(color = DarkSurface, shadowElevation = 10.dp) {
                 Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -411,7 +437,7 @@ fun CricketBettingScreen(
                             colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary),
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier
-                                .height(46.dp)
+                                .height(48.dp)
                                 .testTag("cricket_bowl_delivery_btn")
                         ) {
                             Icon(Icons.Default.SportsCricket, contentDescription = null, tint = DarkBackground, modifier = Modifier.size(16.dp))
@@ -426,6 +452,7 @@ fun CricketBettingScreen(
                     }
                 }
             }
+            }
         },
         containerColor = DarkBackground
     ) { innerPadding ->
@@ -437,6 +464,57 @@ fun CricketBettingScreen(
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            // Mode Switcher Tabs: Match & Odds Betting vs Ball-by-Ball Live
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(DarkSurface)
+                    .border(1.dp, GoldPrimary.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Button(
+                    onClick = { selectedTab = 0 },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (selectedTab == 0) GoldPrimary else Color.Transparent
+                    ),
+                    shape = RoundedCornerShape(9.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("cricket_tab_match_odds")
+                ) {
+                    Text(
+                        text = "🏏 Match & Odds (${adminConfig.cricketMatches.size})",
+                        color = if (selectedTab == 0) DarkBackground else TextPrimary,
+                        fontWeight = FontWeight.Black,
+                        fontSize = 12.sp,
+                        maxLines = 1
+                    )
+                }
+                Button(
+                    onClick = { selectedTab = 1 },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (selectedTab == 1) NeonGreen else Color.Transparent
+                    ),
+                    shape = RoundedCornerShape(9.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("cricket_tab_ball_live")
+                ) {
+                    Text(
+                        text = "⚡ Ball-by-Ball Live",
+                        color = if (selectedTab == 1) DarkBackground else TextPrimary,
+                        fontWeight = FontWeight.Black,
+                        fontSize = 12.sp,
+                        maxLines = 1
+                    )
+                }
+            }
             // Real-time ESPN Cricket API strip
             if (liveRealMatches.isNotEmpty()) {
                 val topReal = liveRealMatches.first()
@@ -486,6 +564,37 @@ fun CricketBettingScreen(
                     }
                 }
             }
+
+            if (selectedTab == 0) {
+                CricketMatchOddsBettingTab(
+                    matches = adminConfig.cricketMatches,
+                    myBets = myCricketBets,
+                    selectedMatchId = selectedMatchId,
+                    selectedMarketId = selectedMarketId,
+                    stakeInput = matchStakeInput,
+                    feedback = matchBetFeedback,
+                    onSelectOption = { matchId, marketId ->
+                        selectedMatchId = matchId
+                        selectedMarketId = marketId
+                        matchBetFeedback = null
+                    },
+                    onStakeChange = { matchStakeInput = it.filter { ch -> ch.isDigit() || ch == '.' } },
+                    onQuickChip = { amt -> matchStakeInput = amt.toInt().toString() },
+                    onPlaceBet = { matchId, marketId ->
+                        val stakeAmt = matchStakeInput.toDoubleOrNull() ?: 0.0
+                        val res = repository.placeCricketMatchBet(matchId, marketId, stakeAmt)
+                        res.onSuccess { rec ->
+                            val msg = "✅ Bet Placed: ₹${rec.amount.toInt()} on ${rec.marketLabel} (${rec.odds}x)"
+                            matchBetFeedback = true to msg
+                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                        }.onFailure { err ->
+                            val msg = err.message ?: "Bet failed"
+                            matchBetFeedback = false to msg
+                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                )
+            } else {
 
             // Live Cricket Scoreboard Card (Synced to Today's Live Match)
             val topTodayMatch = liveRealMatches.firstOrNull()
@@ -784,6 +893,7 @@ fun CricketBettingScreen(
                 screen = AppScreen.CRICKET_BETTING,
                 repository = repository
             )
+            }
         }
     }
 }
@@ -808,6 +918,420 @@ private fun CricketDashMetric(
             Text(label, color = TextSecondary, fontSize = 8.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
             Spacer(modifier = Modifier.height(2.dp))
             Text(value, color = valueColor, fontSize = 11.sp, fontWeight = FontWeight.Black, maxLines = 1)
+        }
+    }
+}
+
+@Composable
+private fun CricketMatchOddsBettingTab(
+    matches: List<AdminCricketMatch>,
+    myBets: List<CricketMatchBetRecord>,
+    selectedMatchId: String?,
+    selectedMarketId: String?,
+    stakeInput: String,
+    feedback: Pair<Boolean, String>?,
+    onSelectOption: (String, String) -> Unit,
+    onStakeChange: (String) -> Unit,
+    onQuickChip: (Double) -> Unit,
+    onPlaceBet: (String, String) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        feedback?.let { (isOk, msg) ->
+            Surface(
+                color = if (isOk) NeonGreen.copy(alpha = 0.14f) else NeonRed.copy(alpha = 0.14f),
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, if (isOk) NeonGreen else NeonRed),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = msg,
+                    color = if (isOk) NeonGreen else NeonRed,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(10.dp)
+                )
+            }
+        }
+
+        if (matches.isEmpty()) {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = DarkSurface),
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, DarkBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(Icons.Default.SportsCricket, contentDescription = null, tint = GoldPrimary, modifier = Modifier.size(32.dp))
+                    Text("Abhi koi Match Betting Open nahi hai", color = TextPrimary, fontWeight = FontWeight.Black, fontSize = 14.sp)
+                    Text(
+                        "Admin Panel se naya match aur odds add hote hi yahan live dikhega.",
+                        color = TextSecondary,
+                        fontSize = 11.sp,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+        } else {
+            matches.forEach { match ->
+                val statusColor = when (match.status) {
+                    "OPEN" -> NeonGreen
+                    "LOCKED" -> GoldPrimary
+                    else -> RoyalBlue
+                }
+                val isMatchOpen = match.status == "OPEN"
+                val activeOpt: AdminCricketMarket? = if (selectedMatchId == match.id) {
+                    match.markets.find { it.id == selectedMarketId && !it.isSuspended }
+                } else null
+
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = DarkSurface),
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(
+                        1.2.dp,
+                        if (isMatchOpen) GoldPrimary.copy(alpha = 0.7f) else DarkBorder
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("cricket_match_card_${match.id}")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = match.league.uppercase(Locale.US),
+                                color = GoldLight,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Black,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Surface(
+                                color = statusColor.copy(alpha = 0.16f),
+                                shape = RoundedCornerShape(6.dp),
+                                border = BorderStroke(0.8.dp, statusColor)
+                            ) {
+                                Text(
+                                    text = match.status,
+                                    color = statusColor,
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.Black,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+
+                        // Teams & Live Score Box
+                        Surface(
+                            color = DarkCardSurface,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, DarkBorder),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(match.teamA, color = TextPrimary, fontWeight = FontWeight.Black, fontSize = 14.sp)
+                                    Text(match.scoreA, color = NeonGreen, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                }
+                                HorizontalDivider(color = DarkBorder.copy(alpha = 0.6f))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(match.teamB, color = TextPrimary, fontWeight = FontWeight.Black, fontSize = 14.sp)
+                                    Text(match.scoreB, color = GoldLight, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                }
+                            }
+                        }
+
+                        if (match.status == "SETTLED" && match.winningMarketLabel.isNotBlank()) {
+                            Surface(
+                                color = RoyalBlue.copy(alpha = 0.2f),
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(1.dp, RoyalBlue),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "🏆 Result Declared: ${match.winningMarketLabel}",
+                                    color = GoldCream,
+                                    fontWeight = FontWeight.Black,
+                                    fontSize = 11.5.sp,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                                )
+                            }
+                        }
+
+                        // Betting Market Options
+                        Text(
+                            text = if (isMatchOpen) "SELECT BETTING OPTION (TAP TO BET)" else "BETTING MARKETS (${match.status})",
+                            color = TextSecondary,
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            match.markets.forEach { market ->
+                                val isSelected = selectedMatchId == match.id && selectedMarketId == market.id
+                                val canBet = isMatchOpen && !market.isSuspended
+                                Surface(
+                                    color = when {
+                                        isSelected -> GoldPrimary.copy(alpha = 0.2f)
+                                        !canBet -> DarkCardSurface.copy(alpha = 0.55f)
+                                        else -> DarkCardSurface
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(
+                                        width = if (isSelected) 1.5.dp else 1.dp,
+                                        color = when {
+                                            isSelected -> GoldPrimary
+                                            !canBet -> DarkBorder
+                                            else -> EmeraldAccent.copy(alpha = 0.45f)
+                                        }
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable(enabled = canBet) { onSelectOption(match.id, market.id) }
+                                        .testTag("cricket_market_opt_${match.id}_${market.id}")
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = market.label,
+                                                color = if (canBet) TextPrimary else TextSecondary,
+                                                fontWeight = FontWeight.Black,
+                                                fontSize = 13.sp
+                                            )
+                                            Text(
+                                                text = market.marketType.replace('_', ' '),
+                                                color = TextSecondary,
+                                                fontSize = 9.5.sp
+                                            )
+                                        }
+                                        Surface(
+                                            color = if (!canBet) NeonRed.copy(alpha = 0.16f) else NeonGreen.copy(alpha = 0.18f),
+                                            shape = RoundedCornerShape(8.dp),
+                                            border = BorderStroke(1.dp, if (!canBet) NeonRed.copy(alpha = 0.6f) else NeonGreen)
+                                        ) {
+                                            Text(
+                                                text = when {
+                                                    market.isSuspended -> "SUSPENDED"
+                                                    !isMatchOpen -> match.status
+                                                    else -> "${String.format(Locale.US, "%.2f", market.odds)}x"
+                                                },
+                                                color = if (!canBet) NeonRed else NeonGreen,
+                                                fontWeight = FontWeight.Black,
+                                                fontSize = 12.sp,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Quick Bet Slip when an option in this match is selected
+                        if (activeOpt != null && isMatchOpen) {
+                            val stakeAmt = stakeInput.toDoubleOrNull() ?: 0.0
+                            val potWin = stakeAmt * activeOpt.odds
+                            Surface(
+                                color = Color(0xFF0E1B2B),
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.2.dp, GoldPrimary),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("cricket_match_bet_slip")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "Bet Slip: ${activeOpt.label}",
+                                            color = GoldLight,
+                                            fontWeight = FontWeight.Black,
+                                            fontSize = 12.5.sp
+                                        )
+                                        Text(
+                                            text = "Odds ${String.format(Locale.US, "%.2f", activeOpt.odds)}x",
+                                            color = NeonGreen,
+                                            fontWeight = FontWeight.Black,
+                                            fontSize = 12.sp
+                                        )
+                                    }
+
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        items(listOf(50.0, 100.0, 250.0, 500.0, 1000.0, 5000.0)) { chip ->
+                                            val isChipActive = stakeInput == chip.toInt().toString()
+                                            Surface(
+                                                color = if (isChipActive) GoldPrimary else DarkSurfaceVariant,
+                                                shape = RoundedCornerShape(8.dp),
+                                                modifier = Modifier
+                                                    .heightIn(min = 48.dp)
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .clickable { onQuickChip(chip) }
+                                            ) {
+                                                Box(
+                                                    contentAlignment = Alignment.Center,
+                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                                                ) {
+                                                    Text(
+                                                        text = "₹${chip.toInt()}",
+                                                        color = if (isChipActive) DarkBackground else TextPrimary,
+                                                        fontWeight = FontWeight.Black,
+                                                        fontSize = 11.sp
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    OutlinedTextField(
+                                        value = stakeInput,
+                                        onValueChange = onStakeChange,
+                                        label = { Text("Stake Amount (₹)", fontSize = 11.sp) },
+                                        singleLine = true,
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                        colors = OutlinedTextFieldDefaults.colors(
+                                            focusedBorderColor = GoldPrimary,
+                                            focusedLabelColor = GoldPrimary
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("cricket_match_stake_input")
+                                    )
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column {
+                                            Text("Potential Win", color = TextSecondary, fontSize = 10.sp)
+                                            Text(
+                                                text = "₹${String.format(Locale.US, "%.2f", potWin)}",
+                                                color = NeonGreen,
+                                                fontWeight = FontWeight.Black,
+                                                fontSize = 15.sp
+                                            )
+                                        }
+                                        Button(
+                                            onClick = { onPlaceBet(match.id, activeOpt.id) },
+                                            enabled = stakeAmt >= 10.0,
+                                            colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary),
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier
+                                                .height(48.dp)
+                                                .testTag("place_cricket_match_bet_btn")
+                                        ) {
+                                            Text(
+                                                text = "PLACE BET ₹${stakeAmt.toInt()}",
+                                                color = DarkBackground,
+                                                fontWeight = FontWeight.Black,
+                                                fontSize = 12.sp
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Player's Own Cricket Match Bets History
+        Card(
+            colors = CardDefaults.cardColors(containerColor = DarkSurface),
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.dp, DarkBorder),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("my_cricket_match_bets_card")
+        ) {
+            Column(
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "🎟️ MY CRICKET MATCH BETS (${myBets.size})",
+                    color = GoldLight,
+                    fontWeight = FontWeight.Black,
+                    fontSize = 12.sp
+                )
+                if (myBets.isEmpty()) {
+                    Text(
+                        text = "Abhi tak match odds par koi bet nahi lagi hai.",
+                        color = TextSecondary,
+                        fontSize = 11.sp
+                    )
+                } else {
+                    myBets.take(15).forEach { bet ->
+                        val stColor = when (bet.status) {
+                            "WON" -> NeonGreen
+                            "LOST" -> NeonRed
+                            "REFUNDED" -> RoyalBlue
+                            else -> GoldLight
+                        }
+                        Surface(
+                            color = DarkCardSurface,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(0.8.dp, stColor.copy(alpha = 0.5f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(bet.matchTitle, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 11.5.sp)
+                                    Text("${bet.marketLabel} • ${bet.odds}x • Stake ₹${bet.amount.toInt()}", color = TextSecondary, fontSize = 10.5.sp)
+                                }
+                                Text(
+                                    text = when (bet.status) {
+                                        "WON" -> "WON +₹${String.format(Locale.US, "%.0f", bet.payout)}"
+                                        "REFUNDED" -> "REFUNDED"
+                                        "LOST" -> "LOST"
+                                        else -> "WIN ₹${String.format(Locale.US, "%.0f", bet.potentialWin)}"
+                                    },
+                                    color = stColor,
+                                    fontWeight = FontWeight.Black,
+                                    fontSize = 11.sp
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

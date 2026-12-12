@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RingVolume
+import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -334,6 +335,87 @@ fun PaymentRingtoneAlertCard(
                     Text("Phone Ringtone", color = TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 }
             }
+
+            // Player Game Entry / Live Bet Notification + Ringtone Control
+            Surface(
+                color = Color(0xFF102033),
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(
+                    1.dp,
+                    if (ringConfig.gameEntryAlertEnabled) NeonGreen.copy(alpha = 0.65f) else DarkBorder
+                ),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.SportsEsports,
+                                contentDescription = "Player Game Entry Alert",
+                                tint = NeonGreen,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Column {
+                                Text(
+                                    text = "🎮 PLAYER GAME ENTRY ALERT",
+                                    color = NeonGreen,
+                                    fontWeight = FontWeight.Black,
+                                    fontSize = 11.sp
+                                )
+                                Text(
+                                    text = "Koi bhi player game khelne aaye ya bet lagaye toh Admin ko Notification + Ringtone bajega",
+                                    color = TextSecondary,
+                                    fontSize = 10.sp
+                                )
+                            }
+                        }
+                        Switch(
+                            checked = ringConfig.gameEntryAlertEnabled,
+                            onCheckedChange = {
+                                PaymentRingtonePlayer.setGameEntryAlertEnabled(context, it)
+                                if (it) {
+                                    com.example.service.AdminPaymentMonitorService.startIfAdminApp(context)
+                                }
+                            },
+                            colors = SwitchDefaults.colors(checkedThumbColor = NeonGreen),
+                            modifier = Modifier.testTag("player_game_alert_switch")
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                com.example.data.GameRepository.getInstance(context).triggerTestPlayerGameAlert()
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = RoyalBlue),
+                            shape = RoundedCornerShape(8.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("test_player_game_alert_btn")
+                        ) {
+                            Icon(Icons.Default.NotificationsActive, contentDescription = "Test Game Alert", tint = Color.White, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Test Game Entry Alert & Ringtone", color = Color.White, fontWeight = FontWeight.Black, fontSize = 11.sp)
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -398,7 +480,7 @@ fun PaymentRingtoneLiveBanner(
                 shape = RoundedCornerShape(8.dp),
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                 modifier = Modifier
-                    .height(36.dp)
+                    .height(48.dp)
                     .testTag("stop_payment_ringtone_banner_btn")
             ) {
                 Icon(
@@ -413,6 +495,94 @@ fun PaymentRingtoneLiveBanner(
                     color = if (isPlaying) Color.White else DarkBackground,
                     fontWeight = FontWeight.Black,
                     fontSize = 10.sp
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun PlayerGameAlertLiveBanner(
+    event: com.example.model.PlayerGameAlertEvent,
+    isPlaying: Boolean,
+    onStopAndDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val isBet = event.alertType == "PLACED_BET"
+    Surface(
+        color = Color(0xFF0E1D34),
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.5.dp, if (isBet) GoldPrimary else NeonGreen),
+        shadowElevation = 8.dp,
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .testTag("player_game_alert_live_banner")
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.SportsEsports,
+                    contentDescription = "Player Entered Game",
+                    tint = if (isBet) GoldPrimary else NeonGreen,
+                    modifier = Modifier.size(24.dp)
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Column {
+                    Text(
+                        text = if (isBet) {
+                            "💰 LIVE BET ₹${event.amount.toInt()} • ${event.gameName}"
+                        } else {
+                            "🎮 GAME KHELNE AAYA • ${event.gameName}"
+                        },
+                        color = if (isBet) GoldLight else NeonGreen,
+                        fontWeight = FontWeight.Black,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "${event.userName} (${event.userId}) • +91 ${event.userMobile} • Wallet ₹${String.format(java.util.Locale.US, "%.0f", event.walletMrp)}",
+                        color = TextPrimary,
+                        fontSize = 10.5.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.width(8.dp))
+
+            Button(
+                onClick = onStopAndDismiss,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (isPlaying) NeonRed else NeonGreen
+                ),
+                shape = RoundedCornerShape(8.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                modifier = Modifier
+                    .height(48.dp)
+                    .testTag("stop_player_game_ringtone_btn")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Stop,
+                    contentDescription = "Stop Game Alert Ringtone",
+                    tint = if (isPlaying) Color.White else DarkBackground,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(
+                    text = if (isPlaying) "STOP" else "OK",
+                    color = if (isPlaying) Color.White else DarkBackground,
+                    fontWeight = FontWeight.Black,
+                    fontSize = 11.sp
                 )
             }
         }

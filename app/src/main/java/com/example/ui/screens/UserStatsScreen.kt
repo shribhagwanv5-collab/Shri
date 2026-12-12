@@ -1326,7 +1326,28 @@ fun UserStatsScreen(
                             Text("Referrals: ${user?.totalReferrals ?: 0}", color = NeonGreen, fontWeight = FontWeight.Bold, fontSize = 11.sp)
                         }
 
-                        if (appliedReferrer.isNotBlank()) {
+                        if (appliedReferrer == "FAILED") {
+                            Surface(
+                                color = NeonRed.copy(alpha = 0.14f),
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, NeonRed.copy(alpha = 0.55f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(Icons.Default.Cancel, contentDescription = "Refer Failed", tint = NeonRed, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "Refer Failed ❌ (Rejected by Admin)",
+                                        color = NeonRed,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 11.5.sp
+                                    )
+                                }
+                            }
+                        } else if (appliedReferrer.isNotBlank()) {
                             Surface(
                                 color = NeonGreen.copy(alpha = 0.14f),
                                 shape = RoundedCornerShape(10.dp),

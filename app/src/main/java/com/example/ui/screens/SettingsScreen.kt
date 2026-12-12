@@ -200,8 +200,12 @@ fun SettingsScreen(
                                     fontSize = 14.sp
                                 )
                                 Text(
-                                    text = "1 Refer = ₹${adminConfig.defaultReferralBonus.toInt().coerceAtLeast(100)} Reward",
-                                    color = TextSecondary,
+                                    text = if (adminConfig.isReferralEnabled) {
+                                        "1 Refer = ₹${adminConfig.defaultReferralBonus.toInt()} Reward"
+                                    } else {
+                                        "Refer & Earn Failed / Band by Admin"
+                                    },
+                                    color = if (adminConfig.isReferralEnabled) TextSecondary else NeonRed,
                                     fontSize = 11.sp
                                 )
                             }
@@ -323,7 +327,35 @@ fun SettingsScreen(
                     HorizontalDivider(color = DarkBorder)
 
                     val appliedReferrer = currentUser?.referredBy.orEmpty()
-                    if (appliedReferrer.isNotBlank()) {
+                    if (appliedReferrer == "FAILED") {
+                        Surface(
+                            color = NeonRed.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, NeonRed.copy(alpha = 0.55f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Default.Cancel, contentDescription = "Refer Failed", tint = NeonRed, modifier = Modifier.size(20.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Column {
+                                    Text(
+                                        text = "Refer Failed / Rejected ❌",
+                                        color = NeonRed,
+                                        fontWeight = FontWeight.Black,
+                                        fontSize = 12.sp
+                                    )
+                                    Text(
+                                        text = "Admin ne aapka refer reject/fail mark kar diya hai.",
+                                        color = TextPrimary,
+                                        fontSize = 11.sp
+                                    )
+                                }
+                            }
+                        }
+                    } else if (appliedReferrer.isNotBlank()) {
                         Surface(
                             color = NeonGreen.copy(alpha = 0.14f),
                             shape = RoundedCornerShape(10.dp),

@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -61,9 +62,11 @@ fun AuthScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val clipboardManager = LocalClipboardManager.current
     val strings = LocalAppStrings.current
     val currentLanguageCode by repository.appLanguage.collectAsState()
     val isMiningOnly by repository.isMiningOnlyMode.collectAsState()
+    val authAdminConfig by repository.adminConfig.collectAsState()
     var authMode by remember { mutableStateOf(AuthMode.LOGIN) }
 
     // Login Form State (always blank — never prefill or expose saved numbers/accounts)
@@ -875,10 +878,40 @@ fun AuthScreen(
                                     raw.trim()
                                 }
                             },
-                            label = { Text("Referral Code / Link (Optional • ₹100 Bonus)") },
+                            label = {
+                                Text(
+                                    if (authAdminConfig.isReferralEnabled) {
+                                        "Referral Code / Link (Optional • ₹${authAdminConfig.defaultReferralBonus.toInt()} Bonus)"
+                                    } else {
+                                        "Referral Code (Refer & Earn Paused / Failed)"
+                                    }
+                                )
+                            },
                             leadingIcon = {
                                 Icon(Icons.Default.CardGiftcard, contentDescription = null, tint = GoldPrimary)
                             },
+                            trailingIcon = {
+                                IconButton(
+                                    onClick = {
+                                        val pasted = clipboardManager.getText()?.text?.toString().orEmpty().trim()
+                                        if (pasted.isNotBlank()) {
+                                            signupReferral = GameRepository.extractReferralCode(pasted).ifBlank { pasted }
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("signup_paste_referral_btn")
+                                ) {
+                                    Icon(Icons.Default.ContentPaste, contentDescription = "Paste Referral Code", tint = GoldPrimary)
+                                }
+                            },
+                            supportingText = if (!authAdminConfig.isReferralEnabled) {
+                                {
+                                    Text(
+                                        text = "⚠️ Referrals abhi Admin dwara band hain (Refer Failed hoga).",
+                                        color = NeonRed,
+                                        fontSize = 10.sp
+                                    )
+                                }
+                            } else null,
                             singleLine = true,
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedBorderColor = GoldPrimary,

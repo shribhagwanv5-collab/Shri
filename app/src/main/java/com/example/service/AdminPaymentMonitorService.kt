@@ -18,6 +18,7 @@ import com.example.MasterAdminActivity
 import com.example.R
 import com.example.data.GameRepository
 import com.example.model.PaymentRingtoneEvent
+import com.example.model.PlayerGameAlertEvent
 import com.example.util.PaymentRingtonePlayer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -36,6 +37,8 @@ class AdminPaymentMonitorService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var collectEventsJob: Job? = null
     private var dismissSyncJob: Job? = null
+    private var collectGameAlertsJob: Job? = null
+    private var dismissGameAlertSyncJob: Job? = null
     private var pollJob: Job? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -48,8 +51,13 @@ class AdminPaymentMonitorService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP_RINGTONE) {
             PaymentRingtonePlayer.stop()
-            runCatching { GameRepository.getInstance(applicationContext).dismissLatestPaymentAlert() }
+            runCatching {
+                val repo = GameRepository.getInstance(applicationContext)
+                repo.dismissLatestPaymentAlert()
+                repo.dismissLatestPlayerGameAlert()
+            }
             cancelPaymentAlertNotification()
+            cancelPlayerGameAlertNotification()
             return START_STICKY
         }
 
@@ -96,6 +104,28 @@ class AdminPaymentMonitorService : Service() {
             }
         }
 
+        if (collectGameAlertsJob == null || collectGameAlertsJob?.isActive != true) {
+            collectGameAlertsJob = serviceScope.launch {
+                repository.playerGameAlertEvents.collect { event ->
+                    PaymentRingtonePlayer.playPlayerGameAlertRingtone(
+                        context = applicationContext,
+                        eventId = event.eventId
+                    )
+                    showIncomingPlayerGameNotification(event)
+                }
+            }
+        }
+
+        if (dismissGameAlertSyncJob == null || dismissGameAlertSyncJob?.isActive != true) {
+            dismissGameAlertSyncJob = serviceScope.launch {
+                repository.latestPlayerGameAlert.collect { activeAlert ->
+                    if (activeAlert == null) {
+                        cancelPlayerGameAlertNotification()
+                    }
+                }
+            }
+        }
+
         if (pollJob == null || pollJob?.isActive != true) {
             pollJob = serviceScope.launch(Dispatchers.IO) {
                 while (isActive) {
@@ -132,8 +162,20 @@ class AdminPaymentMonitorService : Service() {
             vibrationPattern = longArrayOf(0, 350, 180, 350)
         }
 
+        val gameAlertChannel = NotificationChannel(
+            CHANNEL_PLAYER_GAME_ALERT_ID,
+            "Player Game Entry & Live Bet Alerts",
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = "Instant heads-up notification & ringtone when a player enters a game or places a bet."
+            setSound(null, null)
+            enableVibration(true)
+            vibrationPattern = longArrayOf(0, 300, 150, 300)
+        }
+
         nm.createNotificationChannel(monitorChannel)
         nm.createNotificationChannel(alertChannel)
+        nm.createNotificationChannel(gameAlertChannel)
     }
 
     private fun buildOpenAdminPendingIntent(): PendingIntent {
@@ -164,8 +206,8 @@ class AdminPaymentMonitorService : Service() {
         val songName = PaymentRingtonePlayer.config.value.customDisplayName
         return NotificationCompat.Builder(this, CHANNEL_MONITOR_ID)
             .setSmallIcon(R.drawable.ic_club51_icon_fg)
-            .setContentTitle("51CLUB Admin Live • QR Monitor ON")
-            .setContentText("Background me payment aate hi '$songName' bajega")
+            .setContentTitle("51CLUB Admin Live • Monitor ON")
+            .setContentText("QR payment & player game entry aate hi '$songName' bajega")
             .setOngoing(true)
             .setSilent(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
@@ -201,6 +243,42 @@ class AdminPaymentMonitorService : Service() {
         runCatching { nm.cancel(PAYMENT_ALERT_NOTIFICATION_ID) }
     }
 
+    private fun showIncomingPlayerGameNotification(event: PlayerGameAlertEvent) {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        val isBet = event.alertType == "PLACED_BET"
+        val title = if (isBet) {
+            "💰 Live Bet ₹${event.amount.toInt()} • ${event.gameName}"
+        } else {
+            "🎮 Player Game Khelne Aaya! • ${event.gameName}"
+        }
+        val body = "${event.userName} (${event.userId}) • +91 ${event.userMobile} • Wallet ₹${String.format("%.0f", event.walletMrp)}"
+        val bigBody = if (isBet) {
+            "Player ${event.userName} (${event.userId}, +91 ${event.userMobile}) ne ${event.gameName} me ₹${event.amount.toInt()} ka dav lagaya hai. Wallet: ₹${String.format("%.0f", event.walletMrp)}."
+        } else {
+            "Player ${event.userName} (${event.userId}, +91 ${event.userMobile}) abhi ${event.gameName} khelne aaya hai! Wallet: ₹${String.format("%.0f", event.walletMrp)}."
+        }
+        val notif = NotificationCompat.Builder(this, CHANNEL_PLAYER_GAME_ALERT_ID)
+            .setSmallIcon(R.drawable.ic_club51_icon_fg)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(bigBody))
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setAutoCancel(true)
+            .setSound(null)
+            .setVibrate(longArrayOf(0, 300, 150, 300))
+            .setContentIntent(buildOpenAdminPendingIntent())
+            .addAction(0, "STOP RINGTONE", buildStopRingtonePendingIntent())
+            .build()
+
+        runCatching { nm.notify(GAME_ALERT_NOTIFICATION_ID, notif) }
+    }
+
+    private fun cancelPlayerGameAlertNotification() {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        runCatching { nm.cancel(GAME_ALERT_NOTIFICATION_ID) }
+    }
+
     override fun onTaskRemoved(rootIntent: Intent?) {
         // Keep foreground monitoring running even if Admin swipes task from recents
         startIfAdminApp(applicationContext)
@@ -219,8 +297,10 @@ class AdminPaymentMonitorService : Service() {
 
         private const val CHANNEL_MONITOR_ID = "admin_qr_monitor_live"
         private const val CHANNEL_PAYMENT_ALERT_ID = "admin_qr_payment_alert"
+        private const val CHANNEL_PLAYER_GAME_ALERT_ID = "admin_player_game_alert"
         private const val MONITOR_NOTIFICATION_ID = 5101
         private const val PAYMENT_ALERT_NOTIFICATION_ID = 5102
+        private const val GAME_ALERT_NOTIFICATION_ID = 5103
         private const val POLL_INTERVAL_MS = 8_000L
 
         private val _isRunning = MutableStateFlow(false)

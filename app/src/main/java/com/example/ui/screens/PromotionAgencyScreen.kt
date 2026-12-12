@@ -2,12 +2,12 @@ package com.example.ui.screens
 
 import android.content.Intent
 import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -21,14 +21,17 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.GameRepository
+import com.example.model.TransactionStatus
+import com.example.model.TransactionType
 import com.example.model.User
 import com.example.ui.theme.*
+import java.util.Locale
 
 @Composable
 fun PromotionAgencyScreen(
@@ -39,9 +42,73 @@ fun PromotionAgencyScreen(
 ) {
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
-    val isMiningOnly by repository.isMiningOnlyMode.collectAsState()
-    val refCode = user?.referralCode?.takeIf { it.isNotBlank() } ?: "SG${user?.mobileNumber?.takeLast(5) ?: "78210"}"
+    val currentUserState by repository.currentUser.collectAsState()
+    val allUsers by repository.allUsers.collectAsState()
+    val transactions by repository.transactions.collectAsState()
+    val adminConfig by repository.adminConfig.collectAsState()
+
+    val activeUser = currentUserState ?: user
+    val refCode = activeUser?.referralCode?.takeIf { it.isNotBlank() }
+        ?: "SG${activeUser?.mobileNumber?.takeLast(5) ?: "78210"}"
     val invitationLink = repository.getReferralLinkForCode(refCode)
+
+    // Real platform referral & subordinate metrics (no fake hardcoded numbers)
+    val directSubordinates = remember(allUsers, activeUser?.mobileNumber, activeUser?.referralCode) {
+        val mob = activeUser?.mobileNumber.orEmpty()
+        val code = activeUser?.referralCode.orEmpty()
+        if (mob.isBlank()) emptyList()
+        else allUsers.filter {
+            it.referredBy.isNotBlank() &&
+                it.referredBy != "FAILED" &&
+                (it.referredBy == mob || (code.isNotBlank() && it.referredBy.equals(code, ignoreCase = true)))
+        }
+    }
+    val directMobiles = remember(directSubordinates) { directSubordinates.map { it.mobileNumber }.toSet() }
+    val teamSubordinates = remember(allUsers, directMobiles) {
+        if (directMobiles.isEmpty()) emptyList()
+        else allUsers.filter {
+            it.referredBy.isNotBlank() &&
+                it.referredBy != "FAILED" &&
+                it.referredBy in directMobiles
+        }
+    }
+    val directDeposits = remember(transactions, directMobiles) {
+        transactions.filter {
+            it.userMobile in directMobiles &&
+                it.type == TransactionType.DEPOSIT &&
+                it.status == TransactionStatus.APPROVED
+        }
+    }
+    val teamMobiles = remember(teamSubordinates) { teamSubordinates.map { it.mobileNumber }.toSet() }
+    val teamDeposits = remember(transactions, teamMobiles) {
+        transactions.filter {
+            it.userMobile in teamMobiles &&
+                it.type == TransactionType.DEPOSIT &&
+                it.status == TransactionStatus.APPROVED
+        }
+    }
+    val referralCommissionHistory = remember(transactions, activeUser?.mobileNumber) {
+        val mob = activeUser?.mobileNumber.orEmpty()
+        if (mob.isBlank()) emptyList()
+        else transactions.filter {
+            it.userMobile == mob && (
+                it.paymentMethod.contains("Refer", ignoreCase = true) ||
+                    it.paymentMethod.contains("Welcome", ignoreCase = true) ||
+                    it.remarks.contains("Refer", ignoreCase = true)
+                )
+        }
+    }
+
+    val directCountDisplay = maxOf(directSubordinates.size, activeUser?.totalReferrals ?: 0)
+    val teamCountDisplay = teamSubordinates.size + directCountDisplay
+    val totalEarnedDisplay = activeUser?.referralEarnings ?: 0.0
+
+    var promoReferInput by remember { mutableStateOf("") }
+    var promoReferMsg by remember { mutableStateOf("") }
+    var promoReferIsError by remember { mutableStateOf(false) }
+    var isApplyingPromoRefer by remember { mutableStateOf(false) }
+    var showSubordinatesSection by remember { mutableStateOf(false) }
+    var showCommissionSection by remember { mutableStateOf(false) }
 
     Column(
         modifier = modifier
@@ -56,7 +123,12 @@ fun PromotionAgencyScreen(
                     .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = onBack) {
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("promo_back_btn")
+                ) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = TextPrimary)
                 }
                 Spacer(modifier = Modifier.width(4.dp))
@@ -76,7 +148,7 @@ fun PromotionAgencyScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // Main Agency Commission Card (matching Screenshot 4 exactly)
+            // Main Agency Commission & Live Referral Card
             item {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = Color(0xFF1A1F2C)),
@@ -90,10 +162,15 @@ fun PromotionAgencyScreen(
                             .padding(16.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Text("Agency", fontWeight = FontWeight.Bold, color = TextPrimary, fontSize = 16.sp)
+                        Text("Agency & Referrals", fontWeight = FontWeight.Bold, color = TextPrimary, fontSize = 16.sp)
                         Spacer(modifier = Modifier.height(10.dp))
 
-                        Text("₹25,959.84", fontWeight = FontWeight.Black, color = Color(0xFFFF5252), fontSize = 32.sp)
+                        Text(
+                            text = "₹${String.format(Locale.US, "%.2f", totalEarnedDisplay)}",
+                            fontWeight = FontWeight.Black,
+                            color = Color(0xFFFF5252),
+                            fontSize = 32.sp
+                        )
                         Spacer(modifier = Modifier.height(4.dp))
 
                         Surface(
@@ -101,7 +178,11 @@ fun PromotionAgencyScreen(
                             shape = RoundedCornerShape(12.dp)
                         ) {
                             Text(
-                                text = "Yesterday's total commission",
+                                text = if (adminConfig.isReferralEnabled) {
+                                    "Total referral commission • 1 Refer = ₹${adminConfig.defaultReferralBonus.toInt()}"
+                                } else {
+                                    "Referrals paused / failed by Admin"
+                                },
                                 color = Color(0xFFFF3D71),
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 11.sp,
@@ -111,14 +192,14 @@ fun PromotionAgencyScreen(
 
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "Upgrade the level to increase commission income",
+                            text = "Invite friends with your link or apply a friend's refer code below",
                             color = TextSecondary,
                             fontSize = 11.sp
                         )
 
                         Spacer(modifier = Modifier.height(16.dp))
 
-                        // Subordinates Grid
+                        // Real Subordinates Grid
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -135,15 +216,15 @@ fun PromotionAgencyScreen(
                                 Text("Direct subordinates", color = Color(0xFFFF3D71), fontWeight = FontWeight.Bold, fontSize = 12.sp)
                                 Spacer(modifier = Modifier.height(8.dp))
 
-                                Text("${user?.totalReferrals ?: 12}", color = TextPrimary, fontWeight = FontWeight.Black, fontSize = 14.sp)
+                                Text("$directCountDisplay", color = TextPrimary, fontWeight = FontWeight.Black, fontSize = 14.sp)
                                 Text("Number of register", color = TextSecondary, fontSize = 10.sp)
                                 Spacer(modifier = Modifier.height(6.dp))
 
-                                Text("88", color = NeonGreen, fontWeight = FontWeight.Black, fontSize = 14.sp)
+                                Text("${directDeposits.size}", color = NeonGreen, fontWeight = FontWeight.Black, fontSize = 14.sp)
                                 Text("Deposit number", color = TextSecondary, fontSize = 10.sp)
                                 Spacer(modifier = Modifier.height(6.dp))
 
-                                Text("₹98,040", color = TextGold, fontWeight = FontWeight.Black, fontSize = 14.sp)
+                                Text("₹${directDeposits.sumOf { it.amount }.toInt()}", color = TextGold, fontWeight = FontWeight.Black, fontSize = 14.sp)
                                 Text("Deposit amount", color = TextSecondary, fontSize = 10.sp)
                             }
 
@@ -162,15 +243,20 @@ fun PromotionAgencyScreen(
                                 Text("Team subordinates", color = Color(0xFFFF8A00), fontWeight = FontWeight.Bold, fontSize = 12.sp)
                                 Spacer(modifier = Modifier.height(8.dp))
 
-                                Text("171", color = TextPrimary, fontWeight = FontWeight.Black, fontSize = 14.sp)
+                                Text("$teamCountDisplay", color = TextPrimary, fontWeight = FontWeight.Black, fontSize = 14.sp)
                                 Text("Number of register", color = TextSecondary, fontSize = 10.sp)
                                 Spacer(modifier = Modifier.height(6.dp))
 
-                                Text("700", color = NeonGreen, fontWeight = FontWeight.Black, fontSize = 14.sp)
+                                Text("${directDeposits.size + teamDeposits.size}", color = NeonGreen, fontWeight = FontWeight.Black, fontSize = 14.sp)
                                 Text("Deposit number", color = TextSecondary, fontSize = 10.sp)
                                 Spacer(modifier = Modifier.height(6.dp))
 
-                                Text("₹11,62,955", color = TextGold, fontWeight = FontWeight.Black, fontSize = 14.sp)
+                                Text(
+                                    text = "₹${(directDeposits.sumOf { it.amount } + teamDeposits.sumOf { it.amount }).toInt()}",
+                                    color = TextGold,
+                                    fontWeight = FontWeight.Black,
+                                    fontSize = 14.sp
+                                )
                                 Text("Deposit amount", color = TextSecondary, fontSize = 10.sp)
                             }
                         }
@@ -201,9 +287,10 @@ fun PromotionAgencyScreen(
                                 shape = RoundedCornerShape(24.dp),
                                 modifier = Modifier
                                     .weight(1.4f)
-                                    .height(48.dp)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("promo_share_link_btn")
                             ) {
-                                Icon(Icons.Default.Share, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Default.Share, contentDescription = "Share link", tint = Color.White, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text("SHARE INVITE LINK", color = Color.White, fontWeight = FontWeight.Black, fontSize = 12.sp)
                             }
@@ -216,9 +303,10 @@ fun PromotionAgencyScreen(
                                 shape = RoundedCornerShape(24.dp),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(48.dp)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("promo_copy_link_btn")
                             ) {
-                                Icon(Icons.Default.ContentCopy, contentDescription = null, tint = Color(0xFFFF5252), modifier = Modifier.size(16.dp))
+                                Icon(Icons.Default.ContentCopy, contentDescription = "Copy link", tint = Color(0xFFFF5252), modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text("COPY LINK", color = Color(0xFFFF5252), fontWeight = FontWeight.Black, fontSize = 11.sp)
                             }
@@ -232,10 +320,13 @@ fun PromotionAgencyScreen(
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(12.dp))
                                 .clickable {
                                     clipboardManager.setText(AnnotatedString(refCode))
                                     Toast.makeText(context, "✅ Invitation Code Copied: $refCode", Toast.LENGTH_SHORT).show()
                                 }
+                                .testTag("promo_copy_code_row")
                         ) {
                             Row(
                                 modifier = Modifier.padding(14.dp),
@@ -255,47 +346,324 @@ fun PromotionAgencyScreen(
                             }
                         }
 
-                        Spacer(modifier = Modifier.height(8.dp))
+                        Spacer(modifier = Modifier.height(12.dp))
 
-                        // Subordinate Data Action
+                        // Enter / Apply Friend's Refer Code Field
+                        Surface(
+                            color = Color(0xFF131722),
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(
+                                1.dp,
+                                when {
+                                    activeUser?.referredBy == "FAILED" || !adminConfig.isReferralEnabled -> NeonRed.copy(alpha = 0.6f)
+                                    activeUser?.referredBy?.isNotBlank() == true -> NeonGreen.copy(alpha = 0.6f)
+                                    else -> Color(0xFFFF8A00).copy(alpha = 0.55f)
+                                }
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("promo_refer_field_card")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    text = "🎁 APPLY REFER CODE / LINK FIELD",
+                                    color = GoldLight,
+                                    fontWeight = FontWeight.Black,
+                                    fontSize = 13.sp
+                                )
+
+                                val appliedRef = activeUser?.referredBy.orEmpty()
+                                when {
+                                    appliedRef == "FAILED" -> {
+                                        Surface(
+                                            color = NeonRed.copy(alpha = 0.14f),
+                                            shape = RoundedCornerShape(10.dp),
+                                            border = BorderStroke(1.dp, NeonRed.copy(alpha = 0.5f)),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(12.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Icon(Icons.Default.Cancel, contentDescription = "Refer failed", tint = NeonRed, modifier = Modifier.size(20.dp))
+                                                Spacer(modifier = Modifier.width(8.dp))
+                                                Text(
+                                                    text = "❌ Refer Failed / Rejected by Admin. Aap dobara refer bonus claim nahi kar sakte.",
+                                                    color = NeonRed,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 11.5.sp
+                                                )
+                                            }
+                                        }
+                                    }
+                                    appliedRef.isNotBlank() -> {
+                                        Surface(
+                                            color = NeonGreen.copy(alpha = 0.14f),
+                                            shape = RoundedCornerShape(10.dp),
+                                            border = BorderStroke(1.dp, NeonGreen.copy(alpha = 0.5f)),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(12.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Icon(Icons.Default.CheckCircle, contentDescription = "Refer applied", tint = NeonGreen, modifier = Modifier.size(20.dp))
+                                                Spacer(modifier = Modifier.width(8.dp))
+                                                Text(
+                                                    text = "✅ Refer Code Applied! Invited By: $appliedRef",
+                                                    color = NeonGreen,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 12.sp
+                                                )
+                                            }
+                                        }
+                                    }
+                                    else -> {
+                                        if (!adminConfig.isReferralEnabled) {
+                                            Text(
+                                                text = "⚠️ Refer & Earn abhi Admin dwara band / failed kar diya gaya hai.",
+                                                color = NeonRed,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        } else {
+                                            Text(
+                                                text = "Apne dost ka Refer Code, Link ya Mobile Number yahan dalein (₹${adminConfig.defaultReferralBonus.toInt()} Bonus):",
+                                                color = TextSecondary,
+                                                fontSize = 11.sp
+                                            )
+                                        }
+
+                                        OutlinedTextField(
+                                            value = promoReferInput,
+                                            onValueChange = {
+                                                promoReferInput = it
+                                                promoReferMsg = ""
+                                            },
+                                            label = { Text("Enter Refer Code / Link / Mobile", fontSize = 12.sp) },
+                                            placeholder = { Text("e.g. SG12345 ya 51club://refer?ref=...", fontSize = 11.sp) },
+                                            singleLine = true,
+                                            leadingIcon = {
+                                                Icon(Icons.Default.ConfirmationNumber, contentDescription = null, tint = NeonGreen)
+                                            },
+                                            trailingIcon = {
+                                                IconButton(
+                                                    onClick = {
+                                                        val pasted = clipboardManager.getText()?.text?.toString().orEmpty().trim()
+                                                        if (pasted.isNotBlank()) {
+                                                            promoReferInput = GameRepository.extractReferralCode(pasted).ifBlank { pasted }
+                                                            promoReferMsg = ""
+                                                        } else {
+                                                            Toast.makeText(context, "Clipboard khali hai", Toast.LENGTH_SHORT).show()
+                                                        }
+                                                    },
+                                                    modifier = Modifier
+                                                        .minimumInteractiveComponentSize()
+                                                        .testTag("promo_paste_refer_btn")
+                                                ) {
+                                                    Icon(Icons.Default.ContentPaste, contentDescription = "Paste Refer Code", tint = GoldPrimary)
+                                                }
+                                            },
+                                            colors = OutlinedTextFieldDefaults.colors(
+                                                focusedBorderColor = NeonGreen,
+                                                unfocusedBorderColor = DarkBorder
+                                            ),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("promo_refer_code_input")
+                                        )
+
+                                        Button(
+                                            enabled = !isApplyingPromoRefer && promoReferInput.isNotBlank(),
+                                            onClick = {
+                                                isApplyingPromoRefer = true
+                                                promoReferMsg = ""
+                                                repository.applyReferralCodeInSettings(promoReferInput) { res ->
+                                                    isApplyingPromoRefer = false
+                                                    if (res.isSuccess) {
+                                                        val okMsg = res.getOrNull() ?: "Refer Code Applied!"
+                                                        promoReferIsError = false
+                                                        promoReferMsg = okMsg
+                                                        promoReferInput = ""
+                                                        Toast.makeText(context, okMsg, Toast.LENGTH_LONG).show()
+                                                    } else {
+                                                        val errMsg = res.exceptionOrNull()?.message ?: "❌ Refer Failed!"
+                                                        promoReferIsError = true
+                                                        promoReferMsg = errMsg
+                                                        Toast.makeText(context, errMsg, Toast.LENGTH_LONG).show()
+                                                    }
+                                                }
+                                            },
+                                            colors = ButtonDefaults.buttonColors(containerColor = NeonGreen),
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 48.dp)
+                                                .testTag("promo_apply_refer_btn")
+                                        ) {
+                                            Text(
+                                                text = if (isApplyingPromoRefer) "VERIFYING..." else "APPLY REFER CODE (+BONUS)",
+                                                color = DarkBackground,
+                                                fontWeight = FontWeight.Black,
+                                                fontSize = 12.sp
+                                            )
+                                        }
+
+                                        if (promoReferMsg.isNotBlank()) {
+                                            Text(
+                                                text = promoReferMsg,
+                                                color = if (promoReferIsError) NeonRed else NeonGreen,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                modifier = Modifier.testTag("promo_refer_status_text")
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        // Subordinate Data Expandable Action
                         Surface(
                             color = Color(0xFF131722),
                             shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { showSubordinatesSection = !showSubordinatesSection }
+                                .testTag("promo_subordinate_data_btn")
                         ) {
-                            Row(
-                                modifier = Modifier.padding(14.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Default.DateRange, contentDescription = null, tint = Color(0xFFFF5252), modifier = Modifier.size(20.dp))
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text("Subordinate data", color = TextPrimary, fontSize = 12.sp)
+                            Column(modifier = Modifier.padding(14.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(Icons.Default.DateRange, contentDescription = null, tint = Color(0xFFFF5252), modifier = Modifier.size(20.dp))
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text("Subordinate data (${directSubordinates.size})", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                    }
+                                    Icon(
+                                        imageVector = if (showSubordinatesSection) Icons.Default.KeyboardArrowUp else Icons.Default.ChevronRight,
+                                        contentDescription = "Toggle subordinate data",
+                                        tint = TextSecondary
+                                    )
                                 }
-                                Icon(Icons.Default.ChevronRight, contentDescription = null, tint = TextSecondary)
+                                AnimatedVisibility(visible = showSubordinatesSection) {
+                                    Column(
+                                        modifier = Modifier.padding(top = 10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        if (directSubordinates.isEmpty()) {
+                                            Text(
+                                                text = "Abhi koi subordinate join nahi hua hai. Apna Refer Link share karein!",
+                                                color = TextSecondary,
+                                                fontSize = 11.sp
+                                            )
+                                        } else {
+                                            directSubordinates.forEach { sub ->
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .clip(RoundedCornerShape(8.dp))
+                                                        .background(Color(0xFF1A1F2C))
+                                                        .padding(10.dp),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Column {
+                                                        Text(sub.name, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                                        Text("+91 ${sub.mobileNumber} • ${sub.id}", color = TextSecondary, fontSize = 10.sp)
+                                                    }
+                                                    Text("Active ✅", color = NeonGreen, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
 
                         Spacer(modifier = Modifier.height(8.dp))
 
-                        // Commission Detail Action
+                        // Commission Detail Expandable Action
                         Surface(
                             color = Color(0xFF131722),
                             shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { showCommissionSection = !showCommissionSection }
+                                .testTag("promo_commission_detail_btn")
                         ) {
-                            Row(
-                                modifier = Modifier.padding(14.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Default.MonetizationOn, contentDescription = null, tint = Color(0xFFFF5252), modifier = Modifier.size(20.dp))
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text("Commission detail", color = TextPrimary, fontSize = 12.sp)
+                            Column(modifier = Modifier.padding(14.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(Icons.Default.MonetizationOn, contentDescription = null, tint = Color(0xFFFF5252), modifier = Modifier.size(20.dp))
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text("Commission & Refer history (${referralCommissionHistory.size})", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                    }
+                                    Icon(
+                                        imageVector = if (showCommissionSection) Icons.Default.KeyboardArrowUp else Icons.Default.ChevronRight,
+                                        contentDescription = "Toggle commission detail",
+                                        tint = TextSecondary
+                                    )
                                 }
-                                Icon(Icons.Default.ChevronRight, contentDescription = null, tint = TextSecondary)
+                                AnimatedVisibility(visible = showCommissionSection) {
+                                    Column(
+                                        modifier = Modifier.padding(top = 10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        if (referralCommissionHistory.isEmpty()) {
+                                            Text(
+                                                text = "Abhi koi referral commission record nahi hai.",
+                                                color = TextSecondary,
+                                                fontSize = 11.sp
+                                            )
+                                        } else {
+                                            referralCommissionHistory.take(15).forEach { tx ->
+                                                val isFailed = tx.status == TransactionStatus.REJECTED || tx.paymentMethod.contains("Failed", ignoreCase = true)
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .clip(RoundedCornerShape(8.dp))
+                                                        .background(Color(0xFF1A1F2C))
+                                                        .padding(10.dp),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Text(
+                                                            text = tx.paymentMethod,
+                                                            color = if (isFailed) NeonRed else NeonGreen,
+                                                            fontWeight = FontWeight.Bold,
+                                                            fontSize = 11.5.sp
+                                                        )
+                                                        Text(tx.remarks, color = TextSecondary, fontSize = 10.sp)
+                                                    }
+                                                    Text(
+                                                        text = if (isFailed) "FAILED" else "+₹${tx.amount.toInt()}",
+                                                        color = if (isFailed) NeonRed else GoldLight,
+                                                        fontWeight = FontWeight.Black,
+                                                        fontSize = 11.5.sp
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }

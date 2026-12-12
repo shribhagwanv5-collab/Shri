@@ -60,6 +60,7 @@ import java.util.Locale
 enum class AdminTab {
     AVIATOR,
     COLOR_PARITY,
+    CRICKET,
     ALL_GAMES,
     LUDO,
     BANNERS_BROADCAST,
@@ -104,6 +105,7 @@ fun AdminPanelScreen(
             listOf(
                 AdminTab.AVIATOR,
                 AdminTab.COLOR_PARITY,
+                AdminTab.CRICKET,
                 AdminTab.ALL_GAMES,
                 AdminTab.LUDO,
                 AdminTab.BANNERS_BROADCAST,
@@ -301,6 +303,7 @@ fun AdminPanelScreen(
                 val tabLabel = when (tab) {
                     AdminTab.AVIATOR -> "Aviator ✈️"
                     AdminTab.COLOR_PARITY -> "WinGo / Color 🎨"
+                    AdminTab.CRICKET -> "Cricket 🏏"
                     AdminTab.ALL_GAMES -> "All 51CLUB Games 🎮"
                     AdminTab.LUDO -> "Ludo 1v1 🎲"
                     AdminTab.BANNERS_BROADCAST -> "Banners & Notice 🖼️"
@@ -326,6 +329,7 @@ fun AdminPanelScreen(
         when (activeTab) {
             AdminTab.AVIATOR -> AviatorControlTab(repository, adminConfig, aviatorState, users, visibleTransactions)
             AdminTab.COLOR_PARITY -> ColorParityControlTab(repository, adminConfig)
+            AdminTab.CRICKET -> AdminCricketControlTab(repository, adminConfig)
             AdminTab.ALL_GAMES -> NewGamesControlTab(repository, adminConfig)
             AdminTab.LUDO -> LudoDedicatedControlTab(repository, adminConfig)
             AdminTab.BANNERS_BROADCAST -> BannersAndBroadcastTab(repository, adminConfig)
@@ -1538,6 +1542,9 @@ fun NewGamesControlTab(
                             Text("Fair", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                         }
                     }
+
+                    Spacer(modifier = Modifier.height(14.dp))
+                    AdminCricketMatchManagerSection(repository = repository, config = config)
                 }
             }
         }
@@ -3923,12 +3930,12 @@ fun BonusControlTab(
                             modifier = Modifier.weight(1f)
                         )
                         Surface(
-                            color = NeonGreen.copy(alpha = 0.15f),
+                            color = if (config.isReferralEnabled) NeonGreen.copy(alpha = 0.15f) else NeonRed.copy(alpha = 0.15f),
                             shape = RoundedCornerShape(6.dp)
                         ) {
                             Text(
-                                text = "1 Refer = ₹${config.defaultReferralBonus.toInt()}",
-                                color = NeonGreen,
+                                text = if (config.isReferralEnabled) "1 Refer = ₹${config.defaultReferralBonus.toInt()}" else "REFER FAILED / OFF",
+                                color = if (config.isReferralEnabled) NeonGreen else NeonRed,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
@@ -3937,10 +3944,58 @@ fun BonusControlTab(
                     }
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "किसी भी यूजर की लाइव रेफरल संख्या देखें, बढ़ाएं या घटाएं। Account/Settings से डाले गए Refer Code तुरंत यहाँ दिखेंगे।",
+                        text = "किसी भी यूजर की लाइव रेफरल संख्या देखें, बढ़ाएं, घटाएं या Refer Fail/Reject करें।",
                         color = TextSecondary,
                         fontSize = 11.sp
                     )
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    // Global Refer & Earn ON / FAIL ALL Switch
+                    Surface(
+                        color = DarkCardSurface,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, if (config.isReferralEnabled) NeonGreen.copy(alpha = 0.45f) else NeonRed.copy(alpha = 0.55f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (config.isReferralEnabled) "✅ Refer & Earn ACTIVE" else "❌ Refer & Earn FAILED (Band)",
+                                    color = if (config.isReferralEnabled) NeonGreen else NeonRed,
+                                    fontWeight = FontWeight.Black,
+                                    fontSize = 12.sp
+                                )
+                                Text(
+                                    text = if (config.isReferralEnabled) "Players refer code laga kar bonus pa sakte hain" else "Band hai: Naye Refer Code apply karne par Refer Failed dikhega",
+                                    color = TextSecondary,
+                                    fontSize = 10.sp
+                                )
+                            }
+                            Switch(
+                                checked = config.isReferralEnabled,
+                                onCheckedChange = { enabled ->
+                                    repository.adminSetReferralEnabled(enabled)
+                                    Toast.makeText(
+                                        context,
+                                        if (enabled) "✅ Refer & Earn Active!" else "❌ Refer & Earn Failed / Band!",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = NeonGreen,
+                                    uncheckedThumbColor = NeonRed
+                                ),
+                                modifier = Modifier.testTag("admin_referral_enabled_switch")
+                            )
+                        }
+                    }
 
                     Spacer(modifier = Modifier.height(10.dp))
 
@@ -3984,10 +4039,18 @@ fun BonusControlTab(
                     Spacer(modifier = Modifier.height(12.dp))
 
                     sortedRefUsers.forEach { player ->
+                        val isReferFailed = player.referredBy == "FAILED"
                         Surface(
                             color = DarkCardSurface,
                             shape = RoundedCornerShape(12.dp),
-                            border = CardDefaults.outlinedCardBorder().copy(brush = Brush.horizontalGradient(listOf(DarkBorder, GoldPrimary.copy(alpha = 0.3f)))),
+                            border = CardDefaults.outlinedCardBorder().copy(
+                                brush = Brush.horizontalGradient(
+                                    listOf(
+                                        if (isReferFailed) NeonRed.copy(alpha = 0.7f) else DarkBorder,
+                                        GoldPrimary.copy(alpha = 0.3f)
+                                    )
+                                )
+                            ),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(vertical = 4.dp)
@@ -4010,7 +4073,14 @@ fun BonusControlTab(
                                             color = TextSecondary,
                                             fontSize = 11.sp
                                         )
-                                        if (player.referredBy.isNotBlank()) {
+                                        if (isReferFailed) {
+                                            Text(
+                                                text = "❌ REFER FAILED (Rejected by Admin)",
+                                                color = NeonRed,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 10.sp
+                                            )
+                                        } else if (player.referredBy.isNotBlank()) {
                                             Text(
                                                 text = "Invited By: ${player.referredBy}",
                                                 color = NeonGreen,
@@ -4059,10 +4129,10 @@ fun BonusControlTab(
                                         },
                                         colors = ButtonDefaults.buttonColors(containerColor = NeonRed),
                                         shape = RoundedCornerShape(8.dp),
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                        modifier = Modifier.weight(1f).height(36.dp)
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                                     ) {
-                                        Text("-1 Refer", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                                        Text("-1", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 11.sp)
                                     }
 
                                     Button(
@@ -4073,10 +4143,10 @@ fun BonusControlTab(
                                         },
                                         colors = ButtonDefaults.buttonColors(containerColor = NeonGreen),
                                         shape = RoundedCornerShape(8.dp),
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                        modifier = Modifier.weight(1f).height(36.dp)
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                                     ) {
-                                        Text("+1 Refer", color = DarkBackground, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                                        Text("+1", color = DarkBackground, fontWeight = FontWeight.Bold, fontSize = 11.sp)
                                     }
 
                                     Button(
@@ -4087,25 +4157,52 @@ fun BonusControlTab(
                                         },
                                         colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary),
                                         shape = RoundedCornerShape(8.dp),
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                        modifier = Modifier.weight(1f).height(36.dp)
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                                     ) {
-                                        Text("+5 Refer", color = DarkBackground, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                                        Text("+5", color = DarkBackground, fontWeight = FontWeight.Bold, fontSize = 11.sp)
                                     }
 
                                     Button(
                                         onClick = {
-                                            val newCount = 0
-                                            repository.adminUpdateUserReferrals(player.id, newCount, 0.0)
+                                            repository.adminUpdateUserReferrals(player.id, 0, 0.0)
                                             Toast.makeText(context, "${player.name} Refer Count Reset to 0", Toast.LENGTH_SHORT).show()
                                         },
                                         colors = ButtonDefaults.buttonColors(containerColor = DarkSurfaceVariant),
                                         shape = RoundedCornerShape(8.dp),
                                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                                        modifier = Modifier.height(36.dp)
+                                        modifier = Modifier.heightIn(min = 48.dp)
                                     ) {
-                                        Text("Reset 0", color = TextSecondary, fontSize = 10.sp)
+                                        Text("Reset", color = TextSecondary, fontSize = 10.sp)
                                     }
+                                }
+
+                                Spacer(modifier = Modifier.height(6.dp))
+
+                                OutlinedButton(
+                                    onClick = {
+                                        val res = repository.adminFailUserReferral(player.id)
+                                        Toast.makeText(
+                                            context,
+                                            res.getOrNull() ?: res.exceptionOrNull()?.message ?: "Refer Failed",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    },
+                                    border = BorderStroke(1.dp, NeonRed.copy(alpha = 0.75f)),
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("admin_fail_refer_${player.id}")
+                                ) {
+                                    Icon(Icons.Default.Cancel, contentDescription = "Fail Referral", tint = NeonRed, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = if (isReferFailed) "REFER ALREADY FAILED ❌" else "REFER FAIL / REJECT ❌",
+                                        color = NeonRed,
+                                        fontWeight = FontWeight.Black,
+                                        fontSize = 11.sp
+                                    )
                                 }
                             }
                         }
@@ -5617,6 +5714,13 @@ fun SystemSettingsTab(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
+        item {
+            PaymentRingtoneAlertCard(
+                title = "🔔 RINGTONE & PLAYER GAME ALERT",
+                subtitle = "Nayi QR payment ya koi bhi player game khelne aaye toh Admin Panel par Notification + Ringtone bajega."
+            )
+        }
+
         // Theme Dark, 18+ Notice, About & Version Admin Card
         item {
             Card(

@@ -31,6 +31,7 @@ enum class PaymentRingtoneMode(val key: String, val label: String) {
 
 data class PaymentRingtoneConfig(
     val isEnabled: Boolean = true,
+    val gameEntryAlertEnabled: Boolean = true,
     val mode: PaymentRingtoneMode = PaymentRingtoneMode.MOBILE_RINGTONE,
     val customUriString: String = "",
     val customDisplayName: String = "Mobile Default Ringtone"
@@ -39,6 +40,7 @@ data class PaymentRingtoneConfig(
 object PaymentRingtonePlayer {
     private const val PREFS_NAME = "payment_ringtone_prefs"
     private const val KEY_ENABLED = "ringtone_enabled"
+    private const val KEY_GAME_ENTRY_ENABLED = "game_entry_ringtone_enabled"
     private const val KEY_MODE = "ringtone_mode"
     private const val KEY_CUSTOM_URI = "custom_ringtone_uri"
     private const val KEY_CUSTOM_NAME = "custom_ringtone_name"
@@ -77,12 +79,14 @@ object PaymentRingtonePlayer {
     fun refreshConfig(context: Context): PaymentRingtoneConfig {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val enabled = prefs.getBoolean(KEY_ENABLED, true)
+        val gameEntryEnabled = prefs.getBoolean(KEY_GAME_ENTRY_ENABLED, true)
         val modeKey = prefs.getString(KEY_MODE, PaymentRingtoneMode.MOBILE_RINGTONE.key)
         val mode = PaymentRingtoneMode.entries.find { it.key == modeKey } ?: PaymentRingtoneMode.MOBILE_RINGTONE
         val uriStr = prefs.getString(KEY_CUSTOM_URI, "") ?: ""
         val name = prefs.getString(KEY_CUSTOM_NAME, "Mobile Default Ringtone") ?: "Mobile Default Ringtone"
         val loaded = PaymentRingtoneConfig(
             isEnabled = enabled,
+            gameEntryAlertEnabled = gameEntryEnabled,
             mode = mode,
             customUriString = uriStr,
             customDisplayName = name.ifBlank { "Mobile Default Ringtone" }
@@ -98,6 +102,16 @@ object PaymentRingtonePlayer {
             .putBoolean(KEY_ENABLED, enabled)
             .apply()
         _config.value = cur.copy(isEnabled = enabled)
+        if (!enabled) stop()
+    }
+
+    fun setGameEntryAlertEnabled(context: Context, enabled: Boolean) {
+        val cur = refreshConfig(context)
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_GAME_ENTRY_ENABLED, enabled)
+            .apply()
+        _config.value = cur.copy(gameEntryAlertEnabled = enabled)
         if (!enabled) stop()
     }
 
@@ -123,6 +137,7 @@ object PaymentRingtonePlayer {
             ?: resolveAudioDisplayName(context, uri)
             ?: "Selected Song / Ringtone"
 
+        val cur = refreshConfig(context)
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(KEY_ENABLED, true)
@@ -130,7 +145,7 @@ object PaymentRingtonePlayer {
             .putString(KEY_CUSTOM_URI, uri.toString())
             .putString(KEY_CUSTOM_NAME, resolvedName)
             .apply()
-        _config.value = PaymentRingtoneConfig(
+        _config.value = cur.copy(
             isEnabled = true,
             mode = PaymentRingtoneMode.MOBILE_RINGTONE,
             customUriString = uri.toString(),
@@ -180,11 +195,32 @@ object PaymentRingtonePlayer {
         val appCtx = context.applicationContext ?: context
         val cfg = refreshConfig(appCtx)
         if (!cfg.isEnabled && !forceTest) return
+        dispatchPlayback(appCtx, cfg, durationMs, forceTest, eventId)
+    }
 
+    fun playPlayerGameAlertRingtone(
+        context: Context,
+        durationMs: Long = 10_000L,
+        forceTest: Boolean = false,
+        eventId: String? = null
+    ) {
+        val appCtx = context.applicationContext ?: context
+        val cfg = refreshConfig(appCtx)
+        if (!cfg.gameEntryAlertEnabled && !forceTest) return
+        dispatchPlayback(appCtx, cfg, durationMs, forceTest, eventId)
+    }
+
+    private fun dispatchPlayback(
+        appCtx: Context,
+        cfg: PaymentRingtoneConfig,
+        durationMs: Long,
+        forceTest: Boolean,
+        eventId: String?
+    ) {
         if (!forceTest && !eventId.isNullOrBlank()) {
             val now = System.currentTimeMillis()
             val shouldSkip = synchronized(eventDedupLock) {
-                if (lastPlayedEventId == eventId && (now - lastPlayedAtMs) < 12_000L) {
+                if (lastPlayedEventId == eventId && (now - lastPlayedAtMs) < 10_000L) {
                     true
                 } else {
                     lastPlayedEventId = eventId

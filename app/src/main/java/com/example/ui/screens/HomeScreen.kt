@@ -168,7 +168,7 @@ fun HomeScreen(
             FeaturedGameItem(AppScreen.EAGLE_GAME, "CRASH", "Golden Eagle Soar", "Soaring Eagle Multiplier • Cashout before dive", "50X SOAR 🦅", Color(0xFFFFD700), Icons.Default.Bolt, listOf(Color(0xFF78350F), Color(0xFFD97706)), "game_golden_eagle_card", GameLogoType.EAGLE_GAME, "890 Players Live", adminConfig.isEagleEnabled),
             FeaturedGameItem(AppScreen.AVIATOR_BALLOON_X, "CRASH", "Balloon X Crash", "High-Altitude Hot-Air Balloon • Rapid Multiplier", "FLY 🎈", Color(0xFF00B0FF), Icons.Default.FlightTakeoff, listOf(Color(0xFF01579B), Color(0xFF0091EA)), "game_aviator_balloonx_card", GameLogoType.SMARTSOFT_BALLOON, "840 Players Live", adminConfig.isAviatorEnabled, AviatorProvider.SMARTSOFT_BALLOON),
             FeaturedGameItem(AppScreen.AVIATOR_BET_CRASH, "CRASH", "1xBet Crash", "High-Octane Rocket • Hyper-Speed Cashout Tables", "ROCKET 💎", NeonGreen, Icons.Default.FlightTakeoff, listOf(Color(0xFF004D40), Color(0xFF00C853)), "game_aviator_betcrash_card", GameLogoType.SPRIBE_AVIATOR, "1,290 Players Live", adminConfig.isAviatorEnabled, AviatorProvider.BET_CRASH),
-            FeaturedGameItem(AppScreen.CRICKET_BETTING, "CRASH", "Live Cricket Betting", "IND vs PAK Asia Cup • Ball-by-Ball Live Odds", "LIVE 🔴", RoyalBlue, Icons.Default.SportsCricket, listOf(Color(0xFF004D40), Color(0xFF00897B)), "game_cricket_card", GameLogoType.CRICKET_BETTING, "560 Players Live", adminConfig.isCricketBettingEnabled),
+            FeaturedGameItem(AppScreen.CRICKET_BETTING, "CRICKET", "Live Cricket Betting", "Match & Session Odds • Ball-by-Ball Live", "LIVE 🏏", RoyalBlue, Icons.Default.SportsCricket, listOf(Color(0xFF004D40), Color(0xFF00897B)), "game_cricket_card", GameLogoType.CRICKET_BETTING, "560 Players Live", adminConfig.isCricketBettingEnabled),
             FeaturedGameItem(AppScreen.FANTASY, "CRASH", "Fantasy Pro AI", "AI Team Predictor • Live Points • 2nd Inn • BGMI/Valo/FF", "AI + ₹10L", RoyalBlue, Icons.Default.EmojiEvents, listOf(Color(0xFF0D47A1), Color(0xFF1976D2)), "game_fantasy_card", GameLogoType.FANTASY_CRICKET, "2,450 Contestants", adminConfig.isFantasyEnabled),
             FeaturedGameItem(AppScreen.BICHO, "CASINO", "Bicho Lottery", "25 Animals (01-00) • Simple/Double/Triple/Penta & Numbers", "60X 🦁", Color(0xFFFFB300), Icons.Default.Casino, listOf(Color(0xFF1B5E20), Color(0xFF558B2F)), "game_bicho_card", GameLogoType.BICHO, "860 Players Live", adminConfig.isBichoEnabled),
             FeaturedGameItem(AppScreen.TRIPLE_CHANCE, "CASINO", "Triple Chance", "3-Ring Concentric Wheel • Odd/Even • Low/High • 9x Blocks", "9X 🎯", Color(0xFFE040FB), Icons.Default.Casino, listOf(Color(0xFF4A148C), Color(0xFF7B1FA2)), "game_triple_chance_card", GameLogoType.TRIPLE_CHANCE, "640 Players Live", adminConfig.isTripleChanceEnabled),
@@ -212,6 +212,7 @@ fun HomeScreen(
             game.enabled &&
                 (selectedCategory == "ALL" ||
                     (selectedCategory == "FAV" && game.screen.name in favoriteRoutes) ||
+                    (selectedCategory == "CRICKET" && (game.category == "CRICKET" || game.screen == AppScreen.WINFIX_EXCHANGE_CRICKET || game.screen == AppScreen.FANTASY)) ||
                     game.category == selectedCategory) &&
                 (queryTrimmed.isBlank() ||
                     game.title.contains(queryTrimmed, ignoreCase = true) ||
@@ -484,6 +485,7 @@ fun HomeScreen(
                 val categories = remember(favoriteRoutes.size, strings) {
                     listOf(
                         "ALL" to "SMART",
+                        "CRICKET" to "CRICKET 🏏",
                         "CRASH" to "CRASH",
                         "CASINO" to "CASINO",
                         "SKILL" to "SKILL",

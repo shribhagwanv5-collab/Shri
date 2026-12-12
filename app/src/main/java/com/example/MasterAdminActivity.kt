@@ -29,11 +29,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.GameRepository
 import com.example.ui.components.PaymentRingtoneLiveBanner
+import com.example.ui.components.PlayerGameAlertLiveBanner
 import com.example.ui.screens.AdminPanelScreen
 import com.example.ui.theme.*
 import com.example.util.LuxuryImageLoader
 import com.example.util.PaymentRingtonePlayer
 import com.example.util.configureAppCheck
+import kotlinx.coroutines.launch
 
 class MasterAdminActivity : ComponentActivity() {
     private var adminRepo: GameRepository? = null
@@ -98,6 +100,7 @@ fun MasterAdminAppRoot(
     var pinError by remember { mutableStateOf<String?>(null) }
     val context = androidx.compose.ui.platform.LocalContext.current
     val latestPaymentAlert by repository.latestPaymentAlert.collectAsState()
+    val latestPlayerGameAlert by repository.latestPlayerGameAlert.collectAsState()
     val isRingtonePlaying by PaymentRingtonePlayer.isPlaying.collectAsState()
 
     val notifPermissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
@@ -122,8 +125,15 @@ fun MasterAdminAppRoot(
             }
         }
         com.example.service.AdminPaymentMonitorService.startIfAdminApp(context)
-        repository.paymentRingtoneEvents.collect { evt ->
-            PaymentRingtonePlayer.playPaymentRingtone(context, eventId = evt.eventId)
+        launch {
+            repository.paymentRingtoneEvents.collect { evt ->
+                PaymentRingtonePlayer.playPaymentRingtone(context, eventId = evt.eventId)
+            }
+        }
+        launch {
+            repository.playerGameAlertEvents.collect { evt ->
+                PaymentRingtonePlayer.playPlayerGameAlertRingtone(context, eventId = evt.eventId)
+            }
         }
     }
 
@@ -277,20 +287,33 @@ fun MasterAdminAppRoot(
             }
 
             val activePaymentAlert = latestPaymentAlert
-            if (activePaymentAlert != null) {
-                Box(
+            val activeGameAlert = latestPlayerGameAlert
+            if (activePaymentAlert != null || activeGameAlert != null) {
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .align(Alignment.TopCenter)
                 ) {
-                    PaymentRingtoneLiveBanner(
-                        event = activePaymentAlert,
-                        isPlaying = isRingtonePlaying,
-                        onStopAndDismiss = {
-                            PaymentRingtonePlayer.stop()
-                            repository.dismissLatestPaymentAlert()
-                        }
-                    )
+                    if (activePaymentAlert != null) {
+                        PaymentRingtoneLiveBanner(
+                            event = activePaymentAlert,
+                            isPlaying = isRingtonePlaying,
+                            onStopAndDismiss = {
+                                PaymentRingtonePlayer.stop()
+                                repository.dismissLatestPaymentAlert()
+                            }
+                        )
+                    }
+                    if (activeGameAlert != null) {
+                        PlayerGameAlertLiveBanner(
+                            event = activeGameAlert,
+                            isPlaying = isRingtonePlaying,
+                            onStopAndDismiss = {
+                                PaymentRingtonePlayer.stop()
+                                repository.dismissLatestPlayerGameAlert()
+                            }
+                        )
+                    }
                 }
             }
         }

@@ -161,6 +161,110 @@ class GameRepository private constructor(private val context: Context) {
         _approvedDepositPopup.value = null
     }
 
+    private val gameAlertLock = Any()
+    private val lastPlayerGameAlertAtByMobile = mutableMapOf<String, Long>()
+    private val alertedGameWaitingAtByMobile = mutableMapOf<String, Long>()
+
+    private val _playerGameAlertEvents = MutableSharedFlow<PlayerGameAlertEvent>(extraBufferCapacity = 16)
+    val playerGameAlertEvents: SharedFlow<PlayerGameAlertEvent> = _playerGameAlertEvents.asSharedFlow()
+
+    private val _latestPlayerGameAlert = MutableStateFlow<PlayerGameAlertEvent?>(null)
+    val latestPlayerGameAlert: StateFlow<PlayerGameAlertEvent?> = _latestPlayerGameAlert.asStateFlow()
+
+    fun dismissLatestPlayerGameAlert() {
+        _latestPlayerGameAlert.value = null
+    }
+
+    fun triggerTestPlayerGameAlert() {
+        val sample = PlayerGameAlertEvent(
+            eventId = "GAME-TEST-${System.currentTimeMillis()}",
+            userId = "SG-TEST",
+            userName = "Test Player",
+            userMobile = "9876543210",
+            gameName = "Spribe Aviator ✈️",
+            walletMrp = 1500.0,
+            alertType = "ENTERED_GAME",
+            amount = 0.0
+        )
+        _latestPlayerGameAlert.value = sample
+        _playerGameAlertEvents.tryEmit(sample)
+        scope.launch(Dispatchers.Main) {
+            runCatching {
+                com.example.util.PaymentRingtonePlayer.playPlayerGameAlertRingtone(
+                    context = context.applicationContext,
+                    forceTest = true,
+                    eventId = sample.eventId
+                )
+            }
+        }
+    }
+
+    private fun maybeEmitPlayerGameAlert(
+        userId: String,
+        userName: String,
+        userMobile: String,
+        gameName: String,
+        walletMrp: Double,
+        activityTimestampMs: Long,
+        alertType: String = "ENTERED_GAME",
+        amount: Double = 0.0,
+        fromCloudSnapshot: Boolean = false
+    ) {
+        if (!isAdminMonitorOnly) return
+        val cleanMobile = userMobile.trim()
+        val cleanName = userName.trim().ifBlank { "Player" }
+        val cleanGame = gameName.trim()
+        if (cleanMobile.isBlank() || cleanGame.isBlank() || cleanGame.equals("Home", ignoreCase = true)) return
+        if (
+            cleanName.contains("Parity Tester", ignoreCase = true) ||
+            cleanName.contains("Rahul Verma", ignoreCase = true) ||
+            cleanMobile == "9876502233" ||
+            cleanMobile == "0000000000"
+        ) {
+            return
+        }
+        val now = System.currentTimeMillis()
+        if (fromCloudSnapshot && activityTimestampMs < sessionStartTimeMs - 15_000L) return
+
+        val key = cleanMobile.takeLast(10).ifBlank { userId.ifBlank { cleanName } }
+        val event = synchronized(gameAlertLock) {
+            val prevAlertedAt = lastPlayerGameAlertAtByMobile[key] ?: 0L
+            val prevWaitingAt = alertedGameWaitingAtByMobile[key] ?: 0L
+            if (alertType == "ENTERED_GAME") {
+                if (activityTimestampMs <= prevWaitingAt) return@synchronized null
+                if (now - prevAlertedAt < 10_000L) return@synchronized null
+                alertedGameWaitingAtByMobile[key] = activityTimestampMs
+            } else {
+                if (activityTimestampMs <= prevWaitingAt && (now - prevAlertedAt) < 6_000L) return@synchronized null
+            }
+            val eventId = "GAME-$key-$alertType-$activityTimestampMs"
+            if (!emittedRingtoneKeys.add(eventId)) return@synchronized null
+            lastPlayerGameAlertAtByMobile[key] = now
+            PlayerGameAlertEvent(
+                eventId = eventId,
+                userId = userId.ifBlank { "SG-LIVE" },
+                userName = cleanName,
+                userMobile = cleanMobile,
+                gameName = cleanGame,
+                walletMrp = walletMrp,
+                alertType = alertType,
+                amount = amount,
+                timestamp = activityTimestampMs
+            )
+        } ?: return
+
+        _latestPlayerGameAlert.value = event
+        _playerGameAlertEvents.tryEmit(event)
+        scope.launch(Dispatchers.Main) {
+            runCatching {
+                com.example.util.PaymentRingtonePlayer.playPlayerGameAlertRingtone(
+                    context = context.applicationContext,
+                    eventId = event.eventId
+                )
+            }
+        }
+    }
+
     private fun isSameNormalizedMobile(first: String, second: String): Boolean {
         val a = first.filter { it.isDigit() }
         val b = second.filter { it.isDigit() }
@@ -1035,6 +1139,10 @@ class GameRepository private constructor(private val context: Context) {
     // Real Player Bets in Aviator (Admin Panel real-time tracking)
     private val _liveAviatorBets = MutableStateFlow<List<AviatorLiveBetRecord>>(emptyList())
     val liveAviatorBets: StateFlow<List<AviatorLiveBetRecord>> = _liveAviatorBets.asStateFlow()
+
+    // Admin-Controlled Cricket Match & Session Bets
+    private val _cricketMatchBets = MutableStateFlow<List<CricketMatchBetRecord>>(emptyList())
+    val cricketMatchBets: StateFlow<List<CricketMatchBetRecord>> = _cricketMatchBets.asStateFlow()
 
     // 3 Crash : 1 High Pattern Step (1 = Crash 1, 2 = Crash 2, 3 = Crash 3, 4 = High Run)
     private var aviator3Crash1HighCounter: Int = 0
@@ -2015,6 +2123,9 @@ class GameRepository private constructor(private val context: Context) {
         val customMiningPlans = DashboardPlanCatalog.deserializePlans(prefs.getString("custom_mining_plans_json", null))
         val eNachEnabled = prefs.getBoolean("enach_mandate_enabled", true)
         val eNachManualApprove = prefs.getBoolean("enach_manual_approval", false)
+        val savedCricketMatches = prefs.getString("cricket_matches_json", null)
+            ?.let { AdminCricketMatchCodec.deserialize(it) }
+            ?: AdminCricketMatchCodec.defaultMatches()
 
         _adminConfig.value = _adminConfig.value.copy(
             masterPin = masterPin,
@@ -2055,7 +2166,8 @@ class GameRepository private constructor(private val context: Context) {
             btcPoolDifficultyLabel = btcPoolDifficultyLabel,
             customMiningPlans = customMiningPlans,
             isENachMandateEnabled = eNachEnabled,
-            requireManualENachApproval = eNachManualApprove
+            requireManualENachApproval = eNachManualApprove,
+            cricketMatches = savedCricketMatches
         )
         restoreAdminConfigGameControlsLocal()
         loadInAppNotificationsLocal()
@@ -2341,6 +2453,7 @@ class GameRepository private constructor(private val context: Context) {
                     val maintenanceMsg = data["maintenanceMessage"] as? String ?: "System upgrade in progress."
 
                     val defRefBonus = (data["defaultReferralBonus"] as? Number)?.toDouble() ?: 100.0
+                    val isRefEnabled = data["isReferralEnabled"] as? Boolean ?: _adminConfig.value.isReferralEnabled
                     val welBonus = (data["welcomeBonusAmount"] as? Number)?.toDouble() ?: 100.0
                     val dailyBonus = (data["dailyLoginBonus"] as? Number)?.toDouble() ?: 10.0
                     val dailyCheckInAmt = (data["dailyCheckInAmount"] as? Number)?.toDouble() ?: 10.0
@@ -2541,6 +2654,7 @@ class GameRepository private constructor(private val context: Context) {
                         maintenanceMode = maintenanceMode,
                         maintenanceMessage = maintenanceMsg,
                         defaultReferralBonus = defRefBonus,
+                        isReferralEnabled = isRefEnabled,
                         welcomeBonusAmount = welBonus,
                         dailyLoginBonus = dailyBonus,
                         dailyCheckInAmount = dailyCheckInAmt,
@@ -2764,7 +2878,13 @@ class GameRepository private constructor(private val context: Context) {
                             _adminConfig.value.customMiningPlans
                         },
                         isENachMandateEnabled = data["isENachMandateEnabled"] as? Boolean ?: _adminConfig.value.isENachMandateEnabled,
-                        requireManualENachApproval = data["requireManualENachApproval"] as? Boolean ?: _adminConfig.value.requireManualENachApproval
+                        requireManualENachApproval = data["requireManualENachApproval"] as? Boolean ?: _adminConfig.value.requireManualENachApproval,
+                        cricketMatches = if (data.containsKey("cricketMatchesJson")) {
+                            val rawCricJson = data["cricketMatchesJson"] as? String
+                            AdminCricketMatchCodec.deserialize(rawCricJson) ?: emptyList()
+                        } else {
+                            _adminConfig.value.cricketMatches
+                        }
                     )
 
                     saveAdminConfigGameControlsLocal(_adminConfig.value)
@@ -2799,6 +2919,7 @@ class GameRepository private constructor(private val context: Context) {
                         .putString("custom_mining_plans_json", DashboardPlanCatalog.serializePlans(_adminConfig.value.customMiningPlans))
                         .putBoolean("enach_mandate_enabled", _adminConfig.value.isENachMandateEnabled)
                         .putBoolean("enach_manual_approval", _adminConfig.value.requireManualENachApproval)
+                        .putString("cricket_matches_json", AdminCricketMatchCodec.serialize(_adminConfig.value.cricketMatches))
                         .apply()
 
                     if (prevProvider != provider) {
@@ -3272,6 +3393,26 @@ class GameRepository private constructor(private val context: Context) {
                     if (sortedUsers != _allUsers.value) {
                         _allUsers.value = sortedUsers
                     }
+                    if (isAdminMonitorOnly && !snapshot.metadata.isFromCache) {
+                        sortedUsers.forEach { u ->
+                            if (!u.isInBackground &&
+                                u.waitingStartedAtMs > 0L &&
+                                u.currentScreenLabel.isNotBlank() &&
+                                !u.currentScreenLabel.equals("Home", ignoreCase = true)
+                            ) {
+                                maybeEmitPlayerGameAlert(
+                                    userId = u.id,
+                                    userName = u.name,
+                                    userMobile = u.mobileNumber,
+                                    gameName = u.currentScreenLabel,
+                                    walletMrp = u.wallet.totalBalance,
+                                    activityTimestampMs = u.waitingStartedAtMs,
+                                    alertType = "ENTERED_GAME",
+                                    fromCloudSnapshot = true
+                                )
+                            }
+                        }
+                    }
                     if (!isAdminMonitorOnly && cur != null) {
                         val updatedCur = sortedUsers.find { it.mobileNumber == cur.mobileNumber || it.id == cur.id }
                         if (updatedCur != null) {
@@ -3334,15 +3475,16 @@ class GameRepository private constructor(private val context: Context) {
             attachMiningCloudListeners(fs)
         }
 
-        // 5. Listen to live player Aviator & all games bets in Firestore (Strictly fresh real bets only)
+        // 5. Listen to live player Aviator, Cricket Match & all games bets in Firestore (Strictly fresh real bets only)
         aviatorBetsListener = fs.collection("aviatorBets")
             .orderBy("timestamp", com.google.firebase.firestore.Query.Direction.DESCENDING)
-            .limit(40)
+            .limit(80)
             .addSnapshotListener { snapshot, error ->
                 if (error != null || snapshot == null) return@addSnapshotListener
                 try {
                     val now = System.currentTimeMillis()
                     val maxLiveAgeMs = 90_000L
+                    val remoteCricketBets = mutableListOf<CricketMatchBetRecord>()
                     val remoteBets = snapshot.documents.mapNotNull { doc ->
                         val bId = doc.getString("betId") ?: doc.id
                         val uName = doc.getString("userName") ?: "Player"
@@ -3361,10 +3503,54 @@ class GameRepository private constructor(private val context: Context) {
                         }
                         val uId = doc.getString("userId") ?: ""
                         val amt = (doc.get("amount") as? Number)?.toDouble() ?: 0.0
+                        val ts = (doc.get("timestamp") as? Number)?.toLong() ?: now
+
+                        if (bId.startsWith("CRIC_M_") || doc.getBoolean("isCricketMatchBet") == true) {
+                            val mId = doc.getString("matchId") ?: ""
+                            val mTitle = doc.getString("matchTitle") ?: "Cricket Match"
+                            val optId = doc.getString("marketId") ?: ""
+                            val optLabel = doc.getString("marketLabel") ?: "Match Option"
+                            val odds = (doc.get("odds") as? Number)?.toDouble() ?: 1.90
+                            val potWin = (doc.get("potentialWin") as? Number)?.toDouble() ?: round2(amt * odds)
+                            val cStatus = doc.getString("status") ?: "OPEN"
+                            val cPayout = (doc.get("payout") as? Number)?.toDouble() ?: 0.0
+                            val wMrp = (doc.get("userWalletMrp") as? Number)?.toDouble() ?: 0.0
+                            val rec = CricketMatchBetRecord(
+                                betId = bId,
+                                matchId = mId,
+                                matchTitle = mTitle,
+                                marketId = optId,
+                                marketLabel = optLabel,
+                                odds = odds,
+                                amount = amt,
+                                potentialWin = potWin,
+                                userId = uId,
+                                userName = uName,
+                                userMobile = uMobile,
+                                status = cStatus,
+                                payout = cPayout,
+                                timestamp = ts
+                            )
+                            remoteCricketBets.add(rec)
+                            if (isAdminMonitorOnly && !snapshot.metadata.isFromCache && cStatus == "OPEN") {
+                                maybeEmitPlayerGameAlert(
+                                    userId = uId,
+                                    userName = uName,
+                                    userMobile = uMobile,
+                                    gameName = "🏏 $mTitle ($optLabel)",
+                                    walletMrp = wMrp,
+                                    activityTimestampMs = ts,
+                                    alertType = "PLACED_BET",
+                                    amount = amt,
+                                    fromCloudSnapshot = true
+                                )
+                            }
+                            return@mapNotNull null
+                        }
+
                         val mult = (doc.get("cashedOutMultiplier") as? Number)?.toDouble()
                         val winAmt = (doc.get("winAmount") as? Number)?.toDouble() ?: 0.0
                         val rawStatus = doc.getString("status") ?: "ACTIVE"
-                        val ts = (doc.get("timestamp") as? Number)?.toLong() ?: now
                         val isExpiredLive = (rawStatus == "ACTIVE" || rawStatus == "QUEUED") && (now - ts) > maxLiveAgeMs
                         val st = if (isExpiredLive) {
                             if (!snapshot.metadata.isFromCache) {
@@ -3380,6 +3566,21 @@ class GameRepository private constructor(private val context: Context) {
                         val autoCo = (doc.get("autoCashoutTarget") as? Number)?.toDouble()
                         val rndId = doc.getString("roundId") ?: ""
                         val wMrp = (doc.get("userWalletMrp") as? Number)?.toDouble() ?: 0.0
+
+                        if (isAdminMonitorOnly && !snapshot.metadata.isFromCache && isReal && (st == "ACTIVE" || st == "QUEUED")) {
+                            maybeEmitPlayerGameAlert(
+                                userId = uId,
+                                userName = uName,
+                                userMobile = uMobile,
+                                gameName = gName,
+                                walletMrp = wMrp,
+                                activityTimestampMs = ts,
+                                alertType = "PLACED_BET",
+                                amount = amt,
+                                fromCloudSnapshot = true
+                            )
+                        }
+
                         AviatorLiveBetRecord(
                             betId = bId,
                             userId = uId,
@@ -3403,6 +3604,15 @@ class GameRepository private constructor(private val context: Context) {
                                 (now - it.timestamp) < 3600000L
                             )
                     }
+
+                    val remoteCricketIds = remoteCricketBets.map { it.betId }.toSet()
+                    val pendingLocalCricket = _cricketMatchBets.value.filter {
+                        it.betId !in remoteCricketIds && (now - it.timestamp) < 12_000L
+                    }
+                    _cricketMatchBets.value = (pendingLocalCricket + remoteCricketBets)
+                        .distinctBy { it.betId }
+                        .sortedByDescending { it.timestamp }
+                        .take(100)
 
                     val remoteIds = remoteBets.map { it.betId }.toSet()
                     val activeLocalIds = providerRuntimes.values.flatMap { rt ->
@@ -3530,6 +3740,25 @@ class GameRepository private constructor(private val context: Context) {
                         if (ownerWaitingSinceMs != null && ownerWaitingSinceMs > 0L) _activeFlightUserWaitingSinceMs.value = ownerWaitingSinceMs
                         if (ownerLastBetAtMs != null && ownerLastBetAtMs > 0L) _activeFlightUserLastBetAtMs.value = ownerLastBetAtMs
                         if (!ownerScreenLabel.isNullOrBlank()) _activeFlightUserScreenLabel.value = ownerScreenLabel
+                        if (isAdminMonitorOnly &&
+                            !snapshot.metadata.isFromCache &&
+                            ownerInBg != true &&
+                            ownerWaitingSinceMs != null &&
+                            ownerWaitingSinceMs > 0L &&
+                            !ownerScreenLabel.isNullOrBlank() &&
+                            !ownerScreenLabel.equals("Home", ignoreCase = true)
+                        ) {
+                            maybeEmitPlayerGameAlert(
+                                userId = ownerUserId,
+                                userName = ownerUserName,
+                                userMobile = ownerMobile,
+                                gameName = ownerScreenLabel,
+                                walletMrp = ownerWalletMrp ?: 0.0,
+                                activityTimestampMs = ownerWaitingSinceMs,
+                                alertType = "ENTERED_GAME",
+                                fromCloudSnapshot = true
+                            )
+                        }
                     }
 
                     val remoteStateStr = snapshot.getString("state") ?: return@addSnapshotListener
@@ -4230,9 +4459,11 @@ class GameRepository private constructor(private val context: Context) {
         val cleanRef = extractReferralCode(referralCode)
         var welcomeBonus = 0.0
         var referredByMobile = ""
+        val refEnabled = _adminConfig.value.isReferralEnabled
+        val configuredRefBonus = _adminConfig.value.defaultReferralBonus.coerceAtLeast(0.0)
 
-        // Referral reward: 1 refer = 100 rupees for referrer + 100 rupees welcome bonus for new player!
-        val localReferrer = if (cleanRef.isNotBlank()) {
+        // Referral reward: uses Admin-configured referral bonus when enabled
+        val localReferrer = if (cleanRef.isNotBlank() && refEnabled) {
             val cleanRefDigits = cleanRef.filter { it.isDigit() }.takeLast(10)
             _allUsers.value.find {
                 it.referralCode.equals(cleanRef, ignoreCase = true) ||
@@ -4240,12 +4471,14 @@ class GameRepository private constructor(private val context: Context) {
             } ?: (if (cleanRefDigits.length == 10) loadUserFromPrefs(cleanRefDigits) else null)
         } else null
 
-        if (localReferrer != null && localReferrer.mobileNumber != cleanMobile) {
+        if (cleanRef.isNotBlank() && !refEnabled) {
+            referredByMobile = "FAILED"
+        } else if (localReferrer != null && localReferrer.mobileNumber != cleanMobile) {
             referredByMobile = localReferrer.mobileNumber
             val updatedReferrer = localReferrer.copy(
-                wallet = localReferrer.wallet.copy(bonusBalance = localReferrer.wallet.bonusBalance + 100.0),
+                wallet = localReferrer.wallet.copy(bonusBalance = localReferrer.wallet.bonusBalance + configuredRefBonus),
                 totalReferrals = localReferrer.totalReferrals + 1,
-                referralEarnings = localReferrer.referralEarnings + 100.0
+                referralEarnings = localReferrer.referralEarnings + configuredRefBonus
             )
             updateUserInList(updatedReferrer)
             syncUserToCloud(updatedReferrer, isAdminAction = true)
@@ -4256,13 +4489,13 @@ class GameRepository private constructor(private val context: Context) {
                     userName = localReferrer.name,
                     userMobile = localReferrer.mobileNumber,
                     type = TransactionType.GAME_WIN,
-                    amount = 100.0,
+                    amount = configuredRefBonus,
                     status = TransactionStatus.APPROVED,
                     paymentMethod = "Referral Bonus",
-                    remarks = "1 Refer = ₹100 reward for inviting $name ($cleanMobile)"
+                    remarks = "1 Refer = ₹${configuredRefBonus.toInt()} reward for inviting $name ($cleanMobile)"
                 )
             )
-            welcomeBonus = 100.0
+            welcomeBonus = configuredRefBonus
         }
 
         val newUser = User(
@@ -4290,17 +4523,31 @@ class GameRepository private constructor(private val context: Context) {
         _lastBiometricMobile.value = newUser.mobileNumber
         logAudit("USER_SIGNUP", newUser.mobileNumber, "New player registered. Game ID: ${newUser.id}, Gmail: ${cleanEmail.ifBlank { "None" }}, Referral Bonus: ₹$welcomeBonus")
 
-        if (welcomeBonus > 0) {
+        if (cleanRef.isNotBlank() && !refEnabled) {
+            addTransaction(
+                TransactionRecord(
+                    id = "REFFAIL-${System.currentTimeMillis() % 100000}",
+                    userName = newUser.name,
+                    userMobile = newUser.mobileNumber,
+                    type = TransactionType.WITHDRAWAL,
+                    amount = 0.0,
+                    status = TransactionStatus.REJECTED,
+                    paymentMethod = "Refer Failed ❌",
+                    remarks = "Refer code '$cleanRef' failed: Refer & Earn abhi Admin dwara band hai"
+                )
+            )
+            logAudit("REFER_FAILED_SIGNUP", newUser.mobileNumber, "Signup referral code $cleanRef marked FAILED (disabled by Admin)")
+        } else if (welcomeBonus > 0) {
             addTransaction(
                 TransactionRecord(
                     id = "WEL-${System.currentTimeMillis() % 100000}",
                     userName = newUser.name,
                     userMobile = newUser.mobileNumber,
                     type = TransactionType.GAME_WIN,
-                    amount = 100.0,
+                    amount = welcomeBonus,
                     status = TransactionStatus.APPROVED,
                     paymentMethod = "Welcome Bonus",
-                    remarks = "Welcome Referral Bonus ₹100 applied using code $cleanRef"
+                    remarks = "Welcome Referral Bonus ₹${welcomeBonus.toInt()} applied using code $cleanRef"
                 )
             )
         }
@@ -4309,7 +4556,7 @@ class GameRepository private constructor(private val context: Context) {
         setupUserDocListener(newUser.mobileNumber)
 
         // On a fresh device install, referrer may only exist in Firestore cloud: resolve & credit automatically
-        if (cleanRef.isNotBlank() && localReferrer == null) {
+        if (cleanRef.isNotBlank() && refEnabled && localReferrer == null) {
             applyReferralCodeInSettings(cleanRef) { }
         }
 
@@ -5416,9 +5663,17 @@ class GameRepository private constructor(private val context: Context) {
             onResult(Result.failure(Exception("Pehle account me login karein")))
             return
         }
+        if (!_adminConfig.value.isReferralEnabled) {
+            onResult(Result.failure(Exception("❌ Refer Failed: Refer & Earn abhi Admin dwara band kiya gaya hai.")))
+            return
+        }
         val cleanCode = extractReferralCode(rawCode)
         if (cleanCode.isBlank()) {
             onResult(Result.failure(Exception("Kripya sahi Refer Code, Refer Link ya Referrer Mobile Number dalein")))
+            return
+        }
+        if (cur.referredBy == "FAILED") {
+            onResult(Result.failure(Exception("❌ Refer Failed: Aapka refer Admin dwara fail/reject kiya ja chuka hai.")))
             return
         }
         if (cur.referredBy.isNotBlank()) {
@@ -5433,7 +5688,7 @@ class GameRepository private constructor(private val context: Context) {
             return
         }
 
-        val bonusReward = _adminConfig.value.defaultReferralBonus.coerceAtLeast(100.0)
+        val bonusReward = _adminConfig.value.defaultReferralBonus.coerceAtLeast(0.0)
 
         fun finalizeWithReferrer(referrerInput: User) {
             if (referrerInput.mobileNumber == cur.mobileNumber) {
@@ -8231,6 +8486,7 @@ class GameRepository private constructor(private val context: Context) {
             "maintenanceMode" to cfg.maintenanceMode,
             "maintenanceMessage" to cfg.maintenanceMessage,
             "defaultReferralBonus" to cfg.defaultReferralBonus,
+            "isReferralEnabled" to cfg.isReferralEnabled,
             "welcomeBonusAmount" to cfg.welcomeBonusAmount,
             "dailyLoginBonus" to cfg.dailyLoginBonus,
             "dailyCheckInAmount" to cfg.dailyCheckInAmount,
@@ -8429,7 +8685,8 @@ class GameRepository private constructor(private val context: Context) {
             "btcPoolDifficultyLabel" to cfg.btcPoolDifficultyLabel,
             "customMiningPlansJson" to if (cfg.customMiningPlans.isEmpty()) "" else DashboardPlanCatalog.serializePlans(cfg.customMiningPlans),
             "isENachMandateEnabled" to cfg.isENachMandateEnabled,
-            "requireManualENachApproval" to cfg.requireManualENachApproval
+            "requireManualENachApproval" to cfg.requireManualENachApproval,
+            "cricketMatchesJson" to AdminCricketMatchCodec.serialize(cfg.cricketMatches)
         )
         writeAdminConfigFields(map)
     }
@@ -10571,6 +10828,12 @@ class GameRepository private constructor(private val context: Context) {
         updateAllHomeBanners(current, onResult)
     }
 
+    fun adminSetReferralEnabled(enabled: Boolean) {
+        _adminConfig.value = _adminConfig.value.copy(isReferralEnabled = enabled)
+        writeAdminConfigFields(hashMapOf("isReferralEnabled" to enabled))
+        logAudit("REFERRAL_TOGGLE", "Admin", if (enabled) "Referral & Earn ENABLED" else "Referral & Earn FAILED / DISABLED")
+    }
+
     fun adminUpdateUserReferrals(userIdOrMobile: String, newReferralCount: Int, customEarnings: Double? = null) {
         val user = _allUsers.value.find { it.mobileNumber == userIdOrMobile || it.id == userIdOrMobile } ?: return
         val bonusPerRefer = _adminConfig.value.defaultReferralBonus
@@ -10585,6 +10848,86 @@ class GameRepository private constructor(private val context: Context) {
         }
         syncUserToCloud(updated, isAdminAction = true)
         logAudit("REFERRAL_COUNT_UPDATE", "Admin", "User: ${user.name} (${user.mobileNumber}), Refer Count: $newReferralCount, Earnings: ₹$earnings")
+    }
+
+    fun adminFailUserReferral(
+        userIdOrMobile: String,
+        reason: String = "Refer Failed / Rejected by Admin"
+    ): Result<String> {
+        val user = _allUsers.value.find { it.mobileNumber == userIdOrMobile || it.id == userIdOrMobile }
+            ?: return Result.failure(Exception("Player not found: $userIdOrMobile"))
+
+        val bonusPerRefer = _adminConfig.value.defaultReferralBonus.coerceAtLeast(0.0)
+        val prevReferrerKey = user.referredBy.trim()
+
+        if (prevReferrerKey.isNotBlank() && prevReferrerKey != "FAILED") {
+            val referrer = _allUsers.value.find {
+                it.mobileNumber == prevReferrerKey || it.referralCode.equals(prevReferrerKey, ignoreCase = true)
+            } ?: loadUserFromPrefs(prevReferrerKey)
+            if (referrer != null) {
+                val updatedReferrer = referrer.copy(
+                    totalReferrals = (referrer.totalReferrals - 1).coerceAtLeast(0),
+                    referralEarnings = (referrer.referralEarnings - bonusPerRefer).coerceAtLeast(0.0),
+                    wallet = referrer.wallet.copy(
+                        bonusBalance = (referrer.wallet.bonusBalance - bonusPerRefer).coerceAtLeast(0.0)
+                    )
+                )
+                updateUserInList(updatedReferrer)
+                if (_currentUser.value?.mobileNumber == updatedReferrer.mobileNumber) {
+                    _currentUser.value = updatedReferrer
+                }
+                syncUserToCloud(updatedReferrer, isAdminAction = true)
+                addTransaction(
+                    TransactionRecord(
+                        id = "REFFAIL-${System.currentTimeMillis() % 100000}",
+                        userName = updatedReferrer.name,
+                        userMobile = updatedReferrer.mobileNumber,
+                        type = TransactionType.WITHDRAWAL,
+                        amount = bonusPerRefer,
+                        status = TransactionStatus.REJECTED,
+                        paymentMethod = "Refer Failed ❌",
+                        remarks = "Refer Failed (${user.name}): $reason"
+                    )
+                )
+            }
+        }
+
+        val shouldDeductUserBonus = prevReferrerKey.isNotBlank() && prevReferrerKey != "FAILED"
+        val updatedUser = user.copy(
+            referredBy = "FAILED",
+            totalReferrals = if (prevReferrerKey.isBlank()) 0 else user.totalReferrals,
+            referralEarnings = if (prevReferrerKey.isBlank()) 0.0 else user.referralEarnings,
+            wallet = user.wallet.copy(
+                bonusBalance = if (shouldDeductUserBonus) {
+                    (user.wallet.bonusBalance - bonusPerRefer).coerceAtLeast(0.0)
+                } else {
+                    user.wallet.bonusBalance
+                }
+            )
+        )
+        updateUserInList(updatedUser)
+        if (_currentUser.value?.mobileNumber == updatedUser.mobileNumber) {
+            _currentUser.value = updatedUser
+        }
+        syncUserToCloud(updatedUser, isAdminAction = true)
+        addTransaction(
+            TransactionRecord(
+                id = "REFFAILU-${System.currentTimeMillis() % 100000}",
+                userName = updatedUser.name,
+                userMobile = updatedUser.mobileNumber,
+                type = TransactionType.WITHDRAWAL,
+                amount = if (shouldDeductUserBonus) bonusPerRefer else 0.0,
+                status = TransactionStatus.REJECTED,
+                paymentMethod = "Refer Failed ❌",
+                remarks = reason
+            )
+        )
+        logAudit(
+            "REFER_FAILED",
+            updatedUser.mobileNumber,
+            "Refer marked FAILED by Admin for ${updatedUser.name} (Prev Referrer: ${prevReferrerKey.ifBlank { "None" }}). Reason: $reason"
+        )
+        return Result.success("❌ ${updatedUser.name} ka Refer Fail kar diya gaya!")
     }
 
     fun setTeenPattiMode(mode: TeenPattiRigMode) {
@@ -10644,6 +10987,216 @@ class GameRepository private constructor(private val context: Context) {
             )
         )
         logAudit("CRICKET_RIG", "Admin", "Ball: ${outcome?.label ?: "FAIR"}")
+    }
+
+    // =========================================================================
+    // ADMIN-CONTROLLED CRICKET MATCH & MARKET BETTING SYSTEM
+    // =========================================================================
+
+    private fun persistCricketMatches(matches: List<AdminCricketMatch>) {
+        val serialized = AdminCricketMatchCodec.serialize(matches)
+        _adminConfig.value = _adminConfig.value.copy(cricketMatches = matches)
+        prefs.edit().putString("cricket_matches_json", serialized).apply()
+        writeAdminConfigFields(hashMapOf("cricketMatchesJson" to serialized))
+    }
+
+    fun adminUpsertCricketMatch(match: AdminCricketMatch) {
+        val existing = _adminConfig.value.cricketMatches
+        val cleanMatch = match.copy(updatedAtMs = System.currentTimeMillis())
+        val updated = if (existing.any { it.id == cleanMatch.id }) {
+            existing.map { if (it.id == cleanMatch.id) cleanMatch else it }
+        } else {
+            listOf(cleanMatch) + existing
+        }
+        persistCricketMatches(updated)
+        logAudit("CRICKET_MATCH_SAVE", "Admin", "Saved match ${cleanMatch.teamA} vs ${cleanMatch.teamB} (${cleanMatch.markets.size} options)")
+    }
+
+    fun adminUpdateCricketMatchStatus(matchId: String, status: String) {
+        val updated = _adminConfig.value.cricketMatches.map { m ->
+            if (m.id == matchId) m.copy(status = status, updatedAtMs = System.currentTimeMillis()) else m
+        }
+        persistCricketMatches(updated)
+        logAudit("CRICKET_MATCH_STATUS", "Admin", "Match $matchId status -> $status")
+    }
+
+    fun adminToggleCricketMarketSuspended(matchId: String, marketId: String, suspended: Boolean) {
+        val updated = _adminConfig.value.cricketMatches.map { m ->
+            if (m.id == matchId) {
+                m.copy(
+                    markets = m.markets.map { opt ->
+                        if (opt.id == marketId) opt.copy(isSuspended = suspended) else opt
+                    },
+                    updatedAtMs = System.currentTimeMillis()
+                )
+            } else m
+        }
+        persistCricketMatches(updated)
+    }
+
+    fun adminDeleteCricketMatch(matchId: String) {
+        val updated = _adminConfig.value.cricketMatches.filterNot { it.id == matchId }
+        persistCricketMatches(updated)
+        logAudit("CRICKET_MATCH_DELETE", "Admin", "Deleted cricket match $matchId")
+    }
+
+    fun adminSettleCricketMatch(matchId: String, winningMarketId: String): Int {
+        val match = _adminConfig.value.cricketMatches.find { it.id == matchId } ?: return 0
+        val winOpt = match.markets.find { it.id == winningMarketId } ?: return 0
+        val updatedMatches = _adminConfig.value.cricketMatches.map { m ->
+            if (m.id == matchId) {
+                m.copy(
+                    status = "SETTLED",
+                    winningMarketId = winOpt.id,
+                    winningMarketLabel = winOpt.label,
+                    updatedAtMs = System.currentTimeMillis()
+                )
+            } else m
+        }
+        persistCricketMatches(updatedMatches)
+
+        var settledCount = 0
+        val updatedBets = _cricketMatchBets.value.map { bet ->
+            if (bet.matchId == matchId && bet.status == "OPEN") {
+                settledCount++
+                if (bet.marketId == winOpt.id) {
+                    val payout = round2(bet.amount * bet.odds)
+                    adminAdjustBalance(
+                        userIdOrMobile = bet.userMobile,
+                        amount = payout,
+                        isAdd = true,
+                        walletType = "WINNINGS",
+                        remark = "Cricket Win: ${match.teamA} vs ${match.teamB} (${winOpt.label})"
+                    )
+                    firestore?.collection("aviatorBets")?.document(bet.betId)?.update(
+                        mapOf("status" to "WON", "payout" to payout)
+                    )
+                    bet.copy(status = "WON", payout = payout)
+                } else {
+                    firestore?.collection("aviatorBets")?.document(bet.betId)?.update(
+                        mapOf("status" to "LOST", "payout" to 0.0)
+                    )
+                    bet.copy(status = "LOST", payout = 0.0)
+                }
+            } else bet
+        }
+        _cricketMatchBets.value = updatedBets
+        logAudit("CRICKET_MATCH_SETTLE", "Admin", "Settled ${match.teamA} vs ${match.teamB} • Winner: ${winOpt.label} ($settledCount bets)")
+        return settledCount
+    }
+
+    fun adminRefundCricketMatch(matchId: String): Int {
+        val match = _adminConfig.value.cricketMatches.find { it.id == matchId } ?: return 0
+        val updatedMatches = _adminConfig.value.cricketMatches.map { m ->
+            if (m.id == matchId) {
+                m.copy(
+                    status = "SETTLED",
+                    winningMarketId = "REFUNDED",
+                    winningMarketLabel = "CANCELLED • REFUNDED",
+                    updatedAtMs = System.currentTimeMillis()
+                )
+            } else m
+        }
+        persistCricketMatches(updatedMatches)
+
+        var refundedCount = 0
+        val updatedBets = _cricketMatchBets.value.map { bet ->
+            if (bet.matchId == matchId && bet.status == "OPEN") {
+                refundedCount++
+                adminAdjustBalance(
+                    userIdOrMobile = bet.userMobile,
+                    amount = bet.amount,
+                    isAdd = true,
+                    walletType = "DEPOSIT",
+                    remark = "Cricket Match Refund: ${match.teamA} vs ${match.teamB}"
+                )
+                firestore?.collection("aviatorBets")?.document(bet.betId)?.update(
+                    mapOf("status" to "REFUNDED", "payout" to bet.amount)
+                )
+                bet.copy(status = "REFUNDED", payout = bet.amount)
+            } else bet
+        }
+        _cricketMatchBets.value = updatedBets
+        logAudit("CRICKET_MATCH_REFUND", "Admin", "Refunded ${match.teamA} vs ${match.teamB} ($refundedCount bets)")
+        return refundedCount
+    }
+
+    fun placeCricketMatchBet(matchId: String, marketId: String, stake: Double): Result<CricketMatchBetRecord> {
+        val user = _currentUser.value ?: return Result.failure(Exception("Pehle login karein"))
+        if (!_adminConfig.value.isCricketBettingEnabled) {
+            return Result.failure(Exception("Cricket Betting abhi band hai"))
+        }
+        val cleanStake = round2(stake)
+        if (cleanStake < 10.0) {
+            return Result.failure(Exception("Minimum bet ₹10 hai"))
+        }
+        val match = _adminConfig.value.cricketMatches.find { it.id == matchId }
+            ?: return Result.failure(Exception("Match nahi mila"))
+        if (match.status != "OPEN") {
+            return Result.failure(Exception("Is match ki betting abhi ${match.status} hai"))
+        }
+        val market = match.markets.find { it.id == marketId }
+            ?: return Result.failure(Exception("Betting option nahi mila"))
+        if (market.isSuspended) {
+            return Result.failure(Exception("Yeh option abhi suspend/locked hai"))
+        }
+        val matchTitle = "${match.teamA} vs ${match.teamB}"
+        if (!deductBetAmount(cleanStake, "Cricket Match Bet: $matchTitle (${market.label})", recordLiveBet = false)) {
+            return Result.failure(Exception("Insufficient balance! Wallet recharge karein"))
+        }
+
+        val now = System.currentTimeMillis()
+        val updatedUser = (_currentUser.value ?: user).copy(
+            lastBetAtMs = now,
+            lastActiveAtMs = now,
+            isInBackground = false
+        )
+        _currentUser.value = updatedUser
+        updateUserInList(updatedUser)
+        _activeFlightUserLastBetAtMs.value = now
+
+        val potentialWin = round2(cleanStake * market.odds)
+        val betRecord = CricketMatchBetRecord(
+            betId = "CRIC_M_${now}_${user.id.takeLast(4)}",
+            matchId = match.id,
+            matchTitle = matchTitle,
+            marketId = market.id,
+            marketLabel = market.label,
+            odds = market.odds,
+            amount = cleanStake,
+            potentialWin = potentialWin,
+            userId = user.id,
+            userName = user.name,
+            userMobile = user.mobileNumber,
+            status = "OPEN",
+            payout = 0.0,
+            timestamp = now
+        )
+        _cricketMatchBets.value = (listOf(betRecord) + _cricketMatchBets.value).take(100)
+
+        val cloudDoc = hashMapOf<String, Any>(
+            "betId" to betRecord.betId,
+            "isCricketMatchBet" to true,
+            "matchId" to betRecord.matchId,
+            "matchTitle" to betRecord.matchTitle,
+            "marketId" to betRecord.marketId,
+            "marketLabel" to betRecord.marketLabel,
+            "odds" to betRecord.odds,
+            "amount" to betRecord.amount,
+            "potentialWin" to betRecord.potentialWin,
+            "userId" to betRecord.userId,
+            "userName" to betRecord.userName,
+            "userMobile" to betRecord.userMobile,
+            "status" to "OPEN",
+            "payout" to 0.0,
+            "isRealPlayer" to true,
+            "gameName" to "🏏 $matchTitle",
+            "betDetails" to "${betRecord.marketLabel} @ ${betRecord.odds}x",
+            "userWalletMrp" to updatedUser.wallet.totalBalance,
+            "timestamp" to now
+        )
+        firestore?.collection("aviatorBets")?.document(betRecord.betId)?.set(cloudDoc)
+        return Result.success(betRecord)
     }
 
     fun getAvailableUpiIds(cfg: AdminConfig = _adminConfig.value): List<String> {

@@ -533,6 +533,7 @@ data class AdminConfig(
 
     // Bonus Management System (एडमिन बोनस कंट्रोल)
     val defaultReferralBonus: Double = 100.0,
+    val isReferralEnabled: Boolean = true,
     val welcomeBonusAmount: Double = 100.0,
     val dailyLoginBonus: Double = 10.0,
     val dailyCheckInAmount: Double = 10.0,
@@ -606,7 +607,10 @@ data class AdminConfig(
 
     // NPCI e-NACH & Aadhaar e-Mandate Controls (ANGPT MINING)
     val isENachMandateEnabled: Boolean = true,
-    val requireManualENachApproval: Boolean = false
+    val requireManualENachApproval: Boolean = false,
+
+    // Admin-Controlled Cricket Betting Matches & Markets
+    val cricketMatches: List<AdminCricketMatch> = AdminCricketMatchCodec.defaultMatches()
 ) {
     val isDamanHiLoEnabled: Boolean get() = damanSuite.isDamanHiLoEnabled
     val damanHiLoPlayerWins: Boolean get() = damanSuite.damanHiLoPlayerWins
@@ -853,3 +857,171 @@ data class InAppNotificationItem(
     val badgeText: String = "LIVE",
     val targetRoute: String? = null
 )
+
+data class AdminCricketMarket(
+    val id: String,
+    val label: String,
+    val marketType: String = "MATCH_WINNER", // "MATCH_WINNER", "TOSS", "SESSION_FANCY", "CUSTOM"
+    val odds: Double = 1.90,
+    val isSuspended: Boolean = false
+)
+
+data class AdminCricketMatch(
+    val id: String,
+    val league: String,
+    val teamA: String,
+    val teamB: String,
+    val scoreA: String = "0/0 (0.0)",
+    val scoreB: String = "Yet to bat",
+    val status: String = "OPEN", // "OPEN", "LOCKED", "SETTLED"
+    val winningMarketId: String = "",
+    val winningMarketLabel: String = "",
+    val markets: List<AdminCricketMarket> = emptyList(),
+    val updatedAtMs: Long = System.currentTimeMillis()
+)
+
+data class CricketMatchBetRecord(
+    val betId: String,
+    val matchId: String,
+    val matchTitle: String,
+    val marketId: String,
+    val marketLabel: String,
+    val odds: Double,
+    val amount: Double,
+    val potentialWin: Double,
+    val userId: String,
+    val userName: String,
+    val userMobile: String,
+    val status: String = "OPEN", // "OPEN", "WON", "LOST", "REFUNDED"
+    val payout: Double = 0.0,
+    val timestamp: Long = System.currentTimeMillis()
+)
+
+data class PlayerGameAlertEvent(
+    val eventId: String,
+    val userId: String,
+    val userName: String,
+    val userMobile: String,
+    val gameName: String,
+    val walletMrp: Double,
+    val alertType: String = "ENTERED_GAME", // "ENTERED_GAME", "PLACED_BET"
+    val amount: Double = 0.0,
+    val timestamp: Long = System.currentTimeMillis()
+)
+
+object AdminCricketMatchCodec {
+    fun defaultMatches(): List<AdminCricketMatch> = listOf(
+        AdminCricketMatch(
+            id = "CRIC_IND_AUS",
+            league = "T20 International • Live",
+            teamA = "India",
+            teamB = "Australia",
+            scoreA = "168/3 (17.2)",
+            scoreB = "Target 182",
+            status = "OPEN",
+            markets = listOf(
+                AdminCricketMarket("opt_ind_win", "India Win", "MATCH_WINNER", 1.85),
+                AdminCricketMarket("opt_aus_win", "Australia Win", "MATCH_WINNER", 2.10),
+                AdminCricketMarket("opt_over_12", "Next Over 12+ Runs YES", "SESSION_FANCY", 2.20),
+                AdminCricketMarket("opt_wicket_over", "Next Over Wicket YES", "SESSION_FANCY", 2.65)
+            )
+        ),
+        AdminCricketMatch(
+            id = "CRIC_MI_CSK",
+            league = "IPL 2026 • El Clasico",
+            teamA = "Mumbai Indians",
+            teamB = "Chennai Super Kings",
+            scoreA = "142/4 (15.0)",
+            scoreB = "Yet to bat",
+            status = "OPEN",
+            markets = listOf(
+                AdminCricketMarket("opt_mi_win", "Mumbai Indians Win", "MATCH_WINNER", 1.92),
+                AdminCricketMarket("opt_csk_win", "CSK Win", "MATCH_WINNER", 1.98),
+                AdminCricketMarket("opt_180_yes", "180+ Total Runs YES", "SESSION_FANCY", 2.05)
+            )
+        )
+    )
+
+    fun serialize(matches: List<AdminCricketMatch>): String {
+        val arr = org.json.JSONArray()
+        matches.forEach { m ->
+            val obj = org.json.JSONObject().apply {
+                put("id", m.id)
+                put("league", m.league)
+                put("teamA", m.teamA)
+                put("teamB", m.teamB)
+                put("scoreA", m.scoreA)
+                put("scoreB", m.scoreB)
+                put("status", m.status)
+                put("winningMarketId", m.winningMarketId)
+                put("winningMarketLabel", m.winningMarketLabel)
+                put("updatedAtMs", m.updatedAtMs)
+                val mArr = org.json.JSONArray()
+                m.markets.forEach { opt ->
+                    mArr.put(
+                        org.json.JSONObject().apply {
+                            put("id", opt.id)
+                            put("label", opt.label)
+                            put("marketType", opt.marketType)
+                            put("odds", opt.odds)
+                            put("isSuspended", opt.isSuspended)
+                        }
+                    )
+                }
+                put("markets", mArr)
+            }
+            arr.put(obj)
+        }
+        return arr.toString()
+    }
+
+    fun deserialize(raw: String?): List<AdminCricketMatch>? {
+        val trimmed = raw?.trim().orEmpty()
+        if (trimmed.isEmpty()) return null
+        return try {
+            val arr = org.json.JSONArray(trimmed)
+            val result = mutableListOf<AdminCricketMatch>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val id = obj.optString("id").trim().ifBlank { continue }
+                val mArr = obj.optJSONArray("markets")
+                val markets = mutableListOf<AdminCricketMarket>()
+                if (mArr != null) {
+                    for (j in 0 until mArr.length()) {
+                        val mObj = mArr.optJSONObject(j) ?: continue
+                        val optId = mObj.optString("id").trim().ifBlank { "opt_${i}_$j" }
+                        val optLabel = mObj.optString("label").trim().ifBlank { continue }
+                        markets.add(
+                            AdminCricketMarket(
+                                id = optId,
+                                label = optLabel,
+                                marketType = mObj.optString("marketType", "MATCH_WINNER").ifBlank { "MATCH_WINNER" },
+                                odds = mObj.optDouble("odds", 1.90).coerceIn(1.05, 100.0),
+                                isSuspended = mObj.optBoolean("isSuspended", false)
+                            )
+                        )
+                    }
+                }
+                result.add(
+                    AdminCricketMatch(
+                        id = id,
+                        league = obj.optString("league", "T20 Live"),
+                        teamA = obj.optString("teamA", "Team A"),
+                        teamB = obj.optString("teamB", "Team B"),
+                        scoreA = obj.optString("scoreA", "0/0 (0.0)"),
+                        scoreB = obj.optString("scoreB", "Yet to bat"),
+                        status = obj.optString("status", "OPEN").ifBlank { "OPEN" },
+                        winningMarketId = obj.optString("winningMarketId", ""),
+                        winningMarketLabel = obj.optString("winningMarketLabel", ""),
+                        markets = markets,
+                        updatedAtMs = obj.optLong("updatedAtMs", System.currentTimeMillis())
+                    )
+                )
+            }
+            result
+        } catch (_: Exception) {
+            null
+        }
+    }
+}
+

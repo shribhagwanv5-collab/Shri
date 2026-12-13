@@ -24,8 +24,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.annotation.DrawableRes
 import com.example.data.GameRepository
 import com.example.model.AdminConfig
+import com.example.model.FiftyGamesCatalog
 import com.example.ui.components.GameLogoBadge
 import com.example.ui.components.GameLogoType
 import com.example.ui.theme.*
@@ -35,7 +37,9 @@ private data class GameSwitchItem(
     val title: String,
     val logoType: GameLogoType?,
     val category: String,
-    val isEnabled: Boolean
+    val isEnabled: Boolean,
+    @DrawableRes val customDrawableRes: Int? = null,
+    val isFiftyGame: Boolean = false
 )
 
 @Composable
@@ -51,7 +55,7 @@ fun GamesOnOffControlTab(
     val allGameItems = remember(config) {
         listOf(
             GameSwitchItem("aviator", "Aviator Crash Engine", GameLogoType.SPRIBE_AVIATOR, "CRASH", config.isAviatorEnabled),
-            GameSwitchItem("carRacing", "Nitro Car Crash (Aviator Style)", GameLogoType.CAR_RACING, "CRASH", config.isCarRacingEnabled),
+            GameSwitchItem("carRacing", "Car Racing Aviator", GameLogoType.CAR_RACING, "CRASH", config.isCarRacingEnabled),
             GameSwitchItem("liveCasino", "Royal Live Casino Suite", GameLogoType.LIVE_CASINO, "CASINO", config.isLiveCasinoEnabled),
             GameSwitchItem("colorParity", "Color Parity Wingo", GameLogoType.COLOR_PARITY, "PREDICTION", config.isColorParityEnabled),
             GameSwitchItem("bigSmall", "Big / Small Wingo", GameLogoType.BIG_SMALL_WINGO, "PREDICTION", config.isBigSmallEnabled),
@@ -109,7 +113,17 @@ fun GamesOnOffControlTab(
             GameSwitchItem("daman7UpDown", "7 Up Down Lucky 7", null, "DAMAN", config.isDaman7UpDownEnabled),
             GameSwitchItem("damanJhandiMunda", "Jhandi Munda (Langur Burja)", null, "DAMAN", config.isDamanJhandiMundaEnabled),
             GameSwitchItem("damanCoinFlip", "Daman Coin Flip Streak", null, "DAMAN", config.isDamanCoinFlipEnabled)
-        )
+        ) + FiftyGamesCatalog.FIFTY_NEW_GAMES.map { def ->
+            GameSwitchItem(
+                key = def.id,
+                title = "${def.number}. ${def.name}",
+                logoType = null,
+                category = "50 NEW • ${def.category}",
+                isEnabled = def.id !in config.disabledFiftyGameIds,
+                customDrawableRes = def.logoResId,
+                isFiftyGame = true
+            )
+        }
     }
 
     val enabledCount = allGameItems.count { it.isEnabled }
@@ -333,7 +347,12 @@ fun GamesOnOffControlTab(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.weight(1f)
                     ) {
-                        if (game.logoType != null) {
+                        if (game.customDrawableRes != null) {
+                            GameLogoBadge(
+                                customDrawableRes = game.customDrawableRes,
+                                size = 46.dp
+                            )
+                        } else if (game.logoType != null) {
                             GameLogoBadge(
                                 type = game.logoType,
                                 size = 46.dp
@@ -397,7 +416,11 @@ fun GamesOnOffControlTab(
                     Switch(
                         checked = game.isEnabled,
                         onCheckedChange = { enabled ->
-                            repository.toggleNewGame(game.key, enabled)
+                            if (game.isFiftyGame) {
+                                repository.toggleFiftyGame(game.key, enabled)
+                            } else {
+                                repository.toggleNewGame(game.key, enabled)
+                            }
                             Toast.makeText(
                                 context,
                                 "${game.title}: ${if (enabled) "ON ✅" else "OFF 🔒"}",

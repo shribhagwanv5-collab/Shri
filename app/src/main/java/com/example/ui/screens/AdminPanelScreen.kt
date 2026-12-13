@@ -285,6 +285,54 @@ fun AdminPanelScreen(
             }
         }
 
+        if (!isMiningOnly) {
+            val masterMode = adminConfig.nonAviatorMasterMode.ifBlank { "NO" }
+            val (badgeText, badgeColor) = when (masterMode) {
+                "YES" -> "1. YES ✅ (Player Jiitega)" to NeonGreen
+                "RANDOM_STEALTH" -> "3. RANDOM 🎲 (Stealth Loss)" to GoldPrimary
+                else -> "2. NO ❌ (Player Harega)" to NeonRed
+            }
+            Surface(
+                color = Color(0xFF161D2F),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 48.dp)
+                    .clickable { selectedTab = AdminTab.ALL_GAMES }
+                    .testTag("admin_non_aviator_quick_banner")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "🎯 All Games (Aviator छोड़ के):",
+                        color = GoldLight,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Surface(
+                        color = badgeColor.copy(alpha = 0.16f),
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.7f))
+                    ) {
+                        Text(
+                            text = "$badgeText • Tap ▾",
+                            color = badgeColor,
+                            fontWeight = FontWeight.Black,
+                            fontSize = 10.sp,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
+        }
+
         val eNachMandates by repository.eNachMandates.collectAsState()
         val pendingMandateCount = eNachMandates.count {
             it.status == ENachMandateStatus.PENDING_ADMIN || it.status == ENachMandateStatus.PENDING_ESIGN
@@ -839,6 +887,212 @@ fun NewGamesControlTab(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
+        // 🎯 #1 UNIFIED MASTER CONTROL FOR ALL NON-AVIATOR GAMES (Aviator को छोड़कर सभी गेम एक जगह से)
+        item {
+            val activeMaster = config.nonAviatorMasterMode.ifBlank { "NO" }
+            val (statusLabel, statusColor, statusDesc) = when (activeMaster) {
+                "YES" -> Triple(
+                    "1. YES ✅ ACTIVE — Player Jiitega",
+                    NeonGreen,
+                    "Aviator को छोड़कर बाकी सभी 100+ गेम्स में Player जीतेगा। Aviator की सेटिंग अलग और सुरक्षित है।"
+                )
+                "RANDOM_STEALTH" -> Triple(
+                    "3. RANDOM STEALTH 🎲 ACTIVE — पता भी न चले और Player हारे",
+                    GoldPrimary,
+                    "हर राउंड में अलग-अलग वैरिएशन (1.1x–1.8x क्रैश, नियर-मिस कार्ड्स, 0.5x/0x स्पिन व छोटे ₹80 से कम दांव पर कभी-कभी छोटा 1x झांसा) ताकि कस्टमर को शक न हो और ओवरऑल Player हारे।"
+                )
+                else -> Triple(
+                    "2. NO ❌ ACTIVE — Player Harega",
+                    NeonRed,
+                    "Aviator को छोड़कर बाकी सभी 100+ गेम्स में House जीतेगा (Player हारेगा)। Aviator की सेटिंग सुरक्षित है।"
+                )
+            }
+            Card(
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF14182B)),
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(
+                    1.6.dp,
+                    Brush.horizontalGradient(listOf(GoldPrimary, statusColor))
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("admin_non_aviator_master_card")
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "🎯 ALL GAMES MASTER CONTROL (Aviator को छोड़कर)",
+                                color = GoldLight,
+                                fontWeight = FontWeight.Black,
+                                fontSize = 13.sp
+                            )
+                            Text(
+                                text = "50 New Games, Car Racing, Color, Ludo, Cricket, Casino, Slots — सब 1 जगह से कंट्रोल (Aviator को छोड़कर)",
+                                color = TextSecondary,
+                                fontSize = 11.sp
+                            )
+                        }
+                        Surface(
+                            color = Color(0xFF1E293B),
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, DarkBorder)
+                        ) {
+                            Text(
+                                text = "✈️ Aviator Safe",
+                                color = Color(0xFF38BDF8),
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 10.sp,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+
+                    Surface(
+                        color = statusColor.copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, statusColor.copy(alpha = 0.65f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(
+                                text = statusLabel,
+                                color = statusColor,
+                                fontWeight = FontWeight.Black,
+                                fontSize = 12.sp
+                            )
+                            Text(
+                                text = statusDesc,
+                                color = TextPrimary.copy(alpha = 0.88f),
+                                fontSize = 11.sp,
+                                lineHeight = 15.sp
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                repository.setAllNonAviatorGamesControl("YES")
+                                Toast.makeText(
+                                    context,
+                                    "1. YES ✅ Set: All Non-Aviator Games -> Player Wins!",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (activeMaster == "YES") NeonGreen else DarkSurfaceVariant
+                            ),
+                            shape = RoundedCornerShape(10.dp),
+                            border = if (activeMaster == "YES") BorderStroke(2.dp, Color.White) else BorderStroke(1.dp, DarkBorder),
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(56.dp)
+                                .testTag("admin_non_aviator_yes_btn")
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(
+                                    text = "1. YES ✅",
+                                    fontWeight = FontWeight.Black,
+                                    fontSize = 12.sp,
+                                    color = if (activeMaster == "YES") DarkBackground else TextPrimary
+                                )
+                                Text(
+                                    text = "Player Jiitega",
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (activeMaster == "YES") DarkBackground else TextSecondary
+                                )
+                            }
+                        }
+
+                        Button(
+                            onClick = {
+                                repository.setAllNonAviatorGamesControl("NO")
+                                Toast.makeText(
+                                    context,
+                                    "2. NO ❌ Set: All Non-Aviator Games -> Player Loses!",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (activeMaster == "NO") NeonRed else DarkSurfaceVariant
+                            ),
+                            shape = RoundedCornerShape(10.dp),
+                            border = if (activeMaster == "NO") BorderStroke(2.dp, Color.White) else BorderStroke(1.dp, DarkBorder),
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(56.dp)
+                                .testTag("admin_non_aviator_no_btn")
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(
+                                    text = "2. NO ❌",
+                                    fontWeight = FontWeight.Black,
+                                    fontSize = 12.sp,
+                                    color = if (activeMaster == "NO") Color.White else TextPrimary
+                                )
+                                Text(
+                                    text = "Player Harega",
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (activeMaster == "NO") Color.White.copy(alpha = 0.9f) else TextSecondary
+                                )
+                            }
+                        }
+
+                        Button(
+                            onClick = {
+                                repository.setAllNonAviatorGamesControl("RANDOM_STEALTH")
+                                Toast.makeText(
+                                    context,
+                                    "3. RANDOM 🎲 Set: Stealth Lose (पता न चले • Player हारे)!",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (activeMaster == "RANDOM_STEALTH") GoldPrimary else DarkSurfaceVariant
+                            ),
+                            shape = RoundedCornerShape(10.dp),
+                            border = if (activeMaster == "RANDOM_STEALTH") BorderStroke(2.dp, Color.White) else BorderStroke(1.dp, DarkBorder),
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(56.dp)
+                                .testTag("admin_non_aviator_random_btn")
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(
+                                    text = "3. RANDOM 🎲",
+                                    fontWeight = FontWeight.Black,
+                                    fontSize = 11.sp,
+                                    color = if (activeMaster == "RANDOM_STEALTH") DarkBackground else TextPrimary
+                                )
+                                Text(
+                                    text = "चुपके से हारे",
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (activeMaster == "RANDOM_STEALTH") DarkBackground else TextSecondary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // MASTER ALL GAMES MAINTENANCE / ON-OFF SWITCH (सभी गेम एक साथ बंद / चालू करें)
         item {
             Card(
@@ -1008,49 +1262,18 @@ fun NewGamesControlTab(
                         }
                     }
 
-                    Text(
-                        text = "1-Tap Master Outcome Control (All 46 Games — Aviator, Core & Extended):",
-                        color = GoldLight,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Button(
-                            onClick = {
-                                repository.setAllGamesOutcomeMode("HOUSE_WIN")
-                                Toast.makeText(context, "❌ All 46 Games set to NO (House Win)!", Toast.LENGTH_SHORT).show()
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = NeonRed),
-                            shape = RoundedCornerShape(8.dp),
-                            contentPadding = PaddingValues(horizontal = 6.dp),
-                            modifier = Modifier.weight(1f).height(42.dp).testTag("all_46_no_btn")
-                        ) {
-                            Text("ALL 46: NO ❌", color = Color.White, fontWeight = FontWeight.Black, fontSize = 10.sp)
-                        }
-                        Button(
-                            onClick = {
-                                repository.setAllGamesOutcomeMode("PLAYER_WIN")
-                                Toast.makeText(context, "✅ All 46 Games set to YES (Player Win)!", Toast.LENGTH_SHORT).show()
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = NeonGreen),
-                            shape = RoundedCornerShape(8.dp),
-                            contentPadding = PaddingValues(horizontal = 6.dp),
-                            modifier = Modifier.weight(1f).height(42.dp).testTag("all_46_yes_btn")
-                        ) {
-                            Text("ALL 46: YES ✅", color = DarkBackground, fontWeight = FontWeight.Black, fontSize = 10.sp)
-                        }
-                        Button(
-                            onClick = {
-                                repository.setAllGamesOutcomeMode("FAIR")
-                                Toast.makeText(context, "⚖️ All 46 Games set to FAIR RNG!", Toast.LENGTH_SHORT).show()
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = RoyalBlue),
-                            shape = RoundedCornerShape(8.dp),
-                            contentPadding = PaddingValues(horizontal = 6.dp),
-                            modifier = Modifier.weight(1f).height(42.dp).testTag("all_46_fair_btn")
-                        ) {
-                            Text("ALL 46: FAIR ⚖️", color = Color.White, fontWeight = FontWeight.Black, fontSize = 10.sp)
-                        }
+                    Surface(
+                        color = Color(0xFF0F172A),
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "💡 ऊपर दिए गए 'ALL GAMES MASTER CONTROL (Aviator को छोड़कर)' से 1 YES / 2 NO / 3 RANDOM एक क्लिक में सभी गेम्स पर लागू होता है। Aviator नीचे से या Aviator टैब से अलग कंट्रोल करें।",
+                            color = GoldLight,
+                            fontSize = 11.sp,
+                            modifier = Modifier.padding(10.dp)
+                        )
                     }
                 }
             }
@@ -1327,8 +1550,8 @@ fun NewGamesControlTab(
             }
         }
 
-        // Section: Car Racing Rigging & Switch
-        if (showCoreCard("Speed Car Racing Roulette कार रेसिंग")) item {
+        // Section: Car Racing Aviator Rigging & Switch
+        if (showCoreCard("Car Racing Aviator कार रेसिंग एविएटर")) item {
             Card(
                 colors = CardDefaults.cardColors(containerColor = DarkSurface),
                 shape = RoundedCornerShape(14.dp),
@@ -1341,7 +1564,7 @@ fun NewGamesControlTab(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("🏎️ SPEED CAR RACING ROULETTE", fontWeight = FontWeight.Black, color = RoyalBlue, fontSize = 14.sp)
+                        Text("🏎️ CAR RACING AVIATOR CONTROL", fontWeight = FontWeight.Black, color = RoyalBlue, fontSize = 14.sp)
                         Switch(
                             checked = config.isCarRacingEnabled,
                             onCheckedChange = { repository.toggleNewGame("carRacing", it) },
@@ -1350,7 +1573,7 @@ fun NewGamesControlTab(
                     }
 
                     Spacer(modifier = Modifier.height(10.dp))
-                    Text("खिलाड़ी जीतेगा कि हारेगा? (Car Racing Outcome):", color = GoldLight, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text("खिलाड़ी जीतेगा कि हारेगा? (Car Racing Aviator Outcome):", color = GoldLight, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     Spacer(modifier = Modifier.height(6.dp))
 
                     val carMode = config.carRacingOutcomeMode.ifBlank { if (config.carRacingPlayerWins) "PLAYER_WIN" else "HOUSE_WIN" }
@@ -1358,7 +1581,7 @@ fun NewGamesControlTab(
                         Button(
                             onClick = {
                                 repository.setCarRacingOutcomeMode("PLAYER_WIN")
-                                Toast.makeText(context, "✅ Car Racing: YES (High Race Win)", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(context, "✅ Car Racing Aviator: YES (High 4.5x–18.5x)", Toast.LENGTH_SHORT).show()
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = if (carMode == "PLAYER_WIN") NeonGreen else DarkSurfaceVariant),
                             shape = RoundedCornerShape(10.dp),
@@ -1371,7 +1594,7 @@ fun NewGamesControlTab(
                         Button(
                             onClick = {
                                 repository.setCarRacingOutcomeMode("HOUSE_WIN")
-                                Toast.makeText(context, "❌ Car Racing: NO (Early Crash)", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(context, "❌ Car Racing Aviator: NO (Early Crash)", Toast.LENGTH_SHORT).show()
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = if (carMode == "HOUSE_WIN") NeonRed else DarkSurfaceVariant),
                             shape = RoundedCornerShape(10.dp),
@@ -1384,7 +1607,7 @@ fun NewGamesControlTab(
                         Button(
                             onClick = {
                                 repository.setCarRacingOutcomeMode("FAIR")
-                                Toast.makeText(context, "⚖️ Car Racing: FAIR RNG", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(context, "⚖️ Car Racing Aviator: FAIR RNG", Toast.LENGTH_SHORT).show()
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = if (carMode == "FAIR") RoyalBlue else DarkSurfaceVariant),
                             shape = RoundedCornerShape(10.dp),
@@ -1396,38 +1619,43 @@ fun NewGamesControlTab(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Text("Select Guaranteed Winner Car:", color = TextSecondary, fontSize = 12.sp)
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    CarBrand.values().forEach { car ->
-                        val isSelected = config.carRacingOverride == car
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(if (isSelected) Color(car.colorHex).copy(alpha = 0.2f) else Color.Transparent)
-                                .clickable { repository.setCarRacingOverride(car) }
-                                .padding(horizontal = 8.dp, vertical = 6.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                RadioButton(selected = isSelected, onClick = { repository.setCarRacingOverride(car) })
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(car.brandName, color = Color(car.colorHex), fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text(
+                        text = "🎯 Forced Car Crash Target (${config.carRacingForcedCrash?.let { "${it}x" } ?: "AUTO"}):",
+                        color = TextSecondary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf<Double?>(null, 1.10, 1.50, 2.50, 5.00, 10.0).forEach { target ->
+                            val isSelected = config.carRacingForcedCrash == target
+                            Surface(
+                                color = if (isSelected) GoldPrimary else DarkSurfaceVariant,
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(1.dp, if (isSelected) Color.White else DarkBorder),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable {
+                                        repository.setCarRacingForcedCrash(target)
+                                        Toast.makeText(
+                                            context,
+                                            target?.let { "🏎️ Forced Crash @ ${it}x" } ?: "🏎️ Auto Crash Mode Restored",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                    .testTag("admin_car_crash_target_${target?.toString() ?: "auto"}")
+                            ) {
+                                Text(
+                                    text = target?.let { "${it}x" } ?: "AUTO",
+                                    color = if (isSelected) DarkBackground else TextPrimary,
+                                    fontWeight = FontWeight.Black,
+                                    fontSize = 10.sp,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(vertical = 8.dp)
+                                )
                             }
-                            Text("${car.multiplier.toInt()}X", color = GoldLight, fontWeight = FontWeight.Black, fontSize = 12.sp)
                         }
-                    }
-
-                    OutlinedButton(
-                        onClick = { repository.setCarRacingOverride(null) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 6.dp)
-                    ) {
-                        Text("Reset to Fair Unbiased Race", color = TextSecondary, fontSize = 11.sp)
                     }
                 }
             }

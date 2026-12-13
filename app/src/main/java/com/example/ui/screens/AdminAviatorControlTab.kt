@@ -1297,6 +1297,238 @@ fun AviatorControlTab(
             }
         }
 
+        // 3B. BET LIMIT AUTO-CRASH SHIELD (20 / 50 / 80 / 100 + ON/OFF)
+        item {
+            val isLimitOn = config.isAviatorAutoCrashAboveEnabled
+            val activeLimitAmt = config.aviatorAutoCrashAboveAmount.toInt()
+            val activeTarget = String.format(Locale.US, "%.2f", config.aviatorAutoCrashTargetValue)
+            Card(
+                colors = CardDefaults.cardColors(
+                    containerColor = if (isLimitOn) Color(0xFF10221C) else DarkSurface
+                ),
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(
+                    1.5.dp,
+                    if (isLimitOn) NeonGreen.copy(alpha = 0.85f) else DarkBorder
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("admin_aviator_bet_limit_card")
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "🛡️ BET LIMIT CRASH (20 / 50 / 80 / 100)",
+                                color = if (isLimitOn) NeonGreen else GoldLight,
+                                fontWeight = FontWeight.Black,
+                                fontSize = 13.sp
+                            )
+                            Text(
+                                text = "चुने गए अमाउंट से ज़्यादा बेट लगते ही Aviator तुरंत क्रैश हो जाएगा",
+                                color = TextSecondary,
+                                fontSize = 10.sp
+                            )
+                        }
+                        Switch(
+                            checked = isLimitOn,
+                            onCheckedChange = { enabled ->
+                                val amt = (autoCrashAmountInput.toDoubleOrNull() ?: config.aviatorAutoCrashAboveAmount).coerceAtLeast(1.0)
+                                val target = (autoCrashTargetInput.toDoubleOrNull() ?: config.aviatorAutoCrashTargetValue).coerceAtLeast(1.01)
+                                repository.setAviatorAutoCrashAbove(enabled, amt, target)
+                                Toast.makeText(
+                                    context,
+                                    if (enabled) "🛡️ Bet Limit Crash ON (>₹${amt.toInt()})" else "Bet Limit Crash OFF",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            },
+                            colors = SwitchDefaults.colors(checkedThumbColor = NeonGreen, uncheckedThumbColor = NeonRed),
+                            modifier = Modifier.testTag("admin_aviator_bet_limit_switch")
+                        )
+                    }
+
+                    // Explicit ON / OFF Buttons
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                val amt = (autoCrashAmountInput.toDoubleOrNull() ?: config.aviatorAutoCrashAboveAmount).coerceAtLeast(1.0)
+                                val target = (autoCrashTargetInput.toDoubleOrNull() ?: config.aviatorAutoCrashTargetValue).coerceAtLeast(1.01)
+                                repository.setAviatorAutoCrashAbove(true, amt, target)
+                                Toast.makeText(
+                                    context,
+                                    "🟢 ON: ₹${amt.toInt()} से ज़्यादा बेट पर Aviator ${target}x पर क्रैश होगा!",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (isLimitOn) NeonGreen else DarkSurfaceVariant
+                            ),
+                            border = if (isLimitOn) BorderStroke(2.dp, Color.White) else BorderStroke(1.dp, DarkBorder),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("admin_aviator_limit_on_btn")
+                        ) {
+                            Text(
+                                text = "ON ✅ (चालू)",
+                                color = if (isLimitOn) DarkBackground else TextPrimary,
+                                fontWeight = FontWeight.Black,
+                                fontSize = 12.sp
+                            )
+                        }
+
+                        Button(
+                            onClick = {
+                                val amt = (autoCrashAmountInput.toDoubleOrNull() ?: config.aviatorAutoCrashAboveAmount).coerceAtLeast(1.0)
+                                val target = (autoCrashTargetInput.toDoubleOrNull() ?: config.aviatorAutoCrashTargetValue).coerceAtLeast(1.01)
+                                repository.setAviatorAutoCrashAbove(false, amt, target)
+                                Toast.makeText(context, "🔴 OFF: Bet Limit Auto-Crash बंद", Toast.LENGTH_SHORT).show()
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (!isLimitOn) NeonRed else DarkSurfaceVariant
+                            ),
+                            border = if (!isLimitOn) BorderStroke(2.dp, Color.White) else BorderStroke(1.dp, DarkBorder),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("admin_aviator_limit_off_btn")
+                        ) {
+                            Text(
+                                text = "OFF ❌ (बंद)",
+                                color = if (!isLimitOn) Color.White else TextPrimary,
+                                fontWeight = FontWeight.Black,
+                                fontSize = 12.sp
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = "1-Tap Bet Limit Option चुनें (₹20 / ₹50 / ₹80 / ₹100):",
+                        color = GoldLight,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.sp
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(20, 50, 80, 100).forEach { limitVal ->
+                            val isSelected = isLimitOn && activeLimitAmt == limitVal
+                            Button(
+                                onClick = {
+                                    autoCrashAmountInput = limitVal.toString()
+                                    val target = (autoCrashTargetInput.toDoubleOrNull() ?: config.aviatorAutoCrashTargetValue).coerceAtLeast(1.01)
+                                    repository.setAviatorAutoCrashAbove(true, limitVal.toDouble(), target)
+                                    Toast.makeText(
+                                        context,
+                                        "🛡️ Limit ₹$limitVal ON — ₹$limitVal से ज़्यादा बेट पर क्रैश!",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (isSelected) GoldPrimary else DarkCardSurface
+                                ),
+                                border = BorderStroke(
+                                    if (isSelected) 2.dp else 1.dp,
+                                    if (isSelected) Color.White else GoldPrimary.copy(alpha = 0.55f)
+                                ),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(52.dp)
+                                    .testTag("admin_aviator_limit_${limitVal}_btn")
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text(
+                                        text = "₹$limitVal",
+                                        color = if (isSelected) DarkBackground else GoldLight,
+                                        fontWeight = FontWeight.Black,
+                                        fontSize = 14.sp
+                                    )
+                                    Text(
+                                        text = "से ज़्यादा",
+                                        color = if (isSelected) DarkBackground else TextSecondary,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 9.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Surface(
+                        color = if (isLimitOn) NeonGreen.copy(alpha = 0.12f) else DarkCardSurface,
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, if (isLimitOn) NeonGreen.copy(alpha = 0.5f) else DarkBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = if (isLimitOn) {
+                                "🟢 ACTIVE: ₹$activeLimitAmt से ज़्यादा (> ₹$activeLimitAmt) बेट लगाते ही Aviator ${activeTarget}x पर क्रैश हो जाएगा।"
+                            } else {
+                                "⚫ OFF: अभी बेट लिमिट क्रैश बंद है। चालू करने के लिए ON दबाएं या 20/50/80/100 चुनें।"
+                            },
+                            color = if (isLimitOn) NeonGreen else TextSecondary,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = autoCrashAmountInput,
+                            onValueChange = { autoCrashAmountInput = it.filter(Char::isDigit) },
+                            label = { Text("Limit Bet (₹)") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = autoCrashTargetInput,
+                            onValueChange = { autoCrashTargetInput = it.filter { ch -> ch.isDigit() || ch == '.' } },
+                            label = { Text("Crash At (x)") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    Button(
+                        onClick = {
+                            val amt = (autoCrashAmountInput.toDoubleOrNull() ?: 20.0).coerceAtLeast(1.0)
+                            val target = (autoCrashTargetInput.toDoubleOrNull() ?: 1.10).coerceAtLeast(1.01)
+                            repository.setAviatorAutoCrashAbove(true, amt, target)
+                            Toast.makeText(context, "Saved & ON: Crash at ${target}x above ₹${amt.toInt()}", Toast.LENGTH_SHORT).show()
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = DarkCardSurface),
+                        border = BorderStroke(1.dp, GoldPrimary),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("admin_aviator_limit_apply_btn")
+                    ) {
+                        Text("APPLY CUSTOM LIMIT & TURN ON", color = GoldLight, fontWeight = FontWeight.Black, fontSize = 11.sp)
+                    }
+                }
+            }
+        }
+
         // (Live Dav Monitoring Card is now positioned right below Card 1 for instant visibility)
 
         // 4. STEALTH LOSE & CASHOUT-TRAP MODE (पता न चले • Cashout से पहले या Tap पर Crash)
@@ -1584,61 +1816,6 @@ fun AviatorControlTab(
                                 Text("${count}:1", color = if (selected) GoldLight else TextPrimary, fontWeight = FontWeight.Bold, fontSize = 11.sp)
                             }
                         }
-                    }
-
-                    HorizontalDivider(color = DarkBorder)
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("🛡️ Auto-Crash Above Bet ₹", color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                            Text("बड़े बेट पर ऑटो क्रैश सुरक्षा", color = TextSecondary, fontSize = 10.sp)
-                        }
-                        Switch(
-                            checked = config.isAviatorAutoCrashAboveEnabled,
-                            onCheckedChange = { enabled ->
-                                val amt = autoCrashAmountInput.toDoubleOrNull() ?: config.aviatorAutoCrashAboveAmount
-                                val target = autoCrashTargetInput.toDoubleOrNull() ?: config.aviatorAutoCrashTargetValue
-                                repository.setAviatorAutoCrashAbove(enabled, amt, target)
-                            },
-                            colors = SwitchDefaults.colors(checkedThumbColor = NeonGreen)
-                        )
-                    }
-
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = autoCrashAmountInput,
-                            onValueChange = { autoCrashAmountInput = it.filter(Char::isDigit) },
-                            label = { Text("Min Bet (₹)") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            modifier = Modifier.weight(1f)
-                        )
-                        OutlinedTextField(
-                            value = autoCrashTargetInput,
-                            onValueChange = { autoCrashTargetInput = it.filter { ch -> ch.isDigit() || ch == '.' } },
-                            label = { Text("Crash At (x)") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                    Button(
-                        onClick = {
-                            val amt = (autoCrashAmountInput.toDoubleOrNull() ?: 20.0).coerceAtLeast(1.0)
-                            val target = (autoCrashTargetInput.toDoubleOrNull() ?: 1.10).coerceAtLeast(1.01)
-                            repository.setAviatorAutoCrashAbove(true, amt, target)
-                            Toast.makeText(context, "Saved: Crash at ${target}x above ₹${amt.toInt()}", Toast.LENGTH_SHORT).show()
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = DarkCardSurface),
-                        border = BorderStroke(1.dp, GoldPrimary),
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp)
-                    ) {
-                        Text("SAVE AUTO-CRASH RULE", color = GoldLight, fontWeight = FontWeight.Black, fontSize = 11.sp)
                     }
                 }
             }

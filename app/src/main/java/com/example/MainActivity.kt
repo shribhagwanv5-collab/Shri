@@ -102,6 +102,7 @@ fun MainAppRoot(repository: GameRepository) {
     val lockContext = LocalContext.current
 
     var currentScreen by remember { mutableStateOf(AppScreen.HOME) }
+    var selectedFiftyGameId by remember { mutableStateOf("g50_01") }
     var showSupportDialog by remember { mutableStateOf(false) }
     var supportInitialTab by remember { mutableIntStateOf(0) }
     var showNotificationsDialog by remember { mutableStateOf(false) }
@@ -125,7 +126,7 @@ fun MainAppRoot(repository: GameRepository) {
         }
     }
 
-    LaunchedEffect(currentScreen, currentUser?.mobileNumber) {
+    LaunchedEffect(currentScreen, selectedFiftyGameId, currentUser?.mobileNumber) {
         if (currentUser != null) {
             val nonGameScreens = setOf(
                 AppScreen.AUTH, AppScreen.HOME, AppScreen.WALLET_DEPOSIT,
@@ -136,8 +137,13 @@ fun MainAppRoot(repository: GameRepository) {
                 AppScreen.SETTINGS, AppScreen.LANGUAGE,
                 AppScreen.VIP_LEVEL, AppScreen.PROMOTION_AGENCY
             )
+            val label = if (currentScreen == AppScreen.FIFTY_GAME_ARENA) {
+                com.example.model.FiftyGamesCatalog.findById(selectedFiftyGameId).name
+            } else {
+                currentScreen.title
+            }
             repository.reportPlayerScreenState(
-                screenLabel = currentScreen.title,
+                screenLabel = label,
                 isWaitingInGame = currentScreen !in nonGameScreens
             )
         }
@@ -339,6 +345,10 @@ fun MainAppRoot(repository: GameRepository) {
                                 if (it == AppScreen.WALLET_DEPOSIT) prefillDepositAmount = null
                                 currentScreen = it
                             },
+                            onOpenFiftyGame = { gameDef ->
+                                selectedFiftyGameId = gameDef.id
+                                currentScreen = AppScreen.FIFTY_GAME_ARENA
+                            },
                             onOpenSupport = {
                                 supportInitialTab = 0
                                 showSupportDialog = true
@@ -434,6 +444,7 @@ fun MainAppRoot(repository: GameRepository) {
                     AppScreen.WINFIX_BACCARAT -> !adminConfig.isWinfixBaccaratEnabled
                     AppScreen.BLACKJACK_21 -> !adminConfig.isBlackjackEnabled
                     AppScreen.TEXAS_HOLDEM_POKER -> !adminConfig.isTexasPokerEnabled
+                    AppScreen.FIFTY_GAME_ARENA -> selectedFiftyGameId in adminConfig.disabledFiftyGameIds
                     else -> false
                 }
 
@@ -448,8 +459,11 @@ fun MainAppRoot(repository: GameRepository) {
                 )
 
                 if (isGameScreen && (adminConfig.maintenanceMode || isSpecificGameDisabled)) {
+                    val lockedTitle = if (currentScreen == AppScreen.FIFTY_GAME_ARENA) {
+                        com.example.model.FiftyGamesCatalog.findById(selectedFiftyGameId).name
+                    } else currentScreen.title
                     MaintenanceGameLockView(
-                        message = if (adminConfig.maintenanceMode) adminConfig.maintenanceMessage else "${currentScreen.title} is currently under maintenance by Admin.",
+                        message = if (adminConfig.maintenanceMode) adminConfig.maintenanceMessage else "$lockedTitle is currently under maintenance by Admin.",
                         onBackHome = { currentScreen = AppScreen.HOME }
                     )
                 } else CompositionLocalProvider(
@@ -1047,6 +1061,14 @@ fun MainAppRoot(repository: GameRepository) {
                     }
                     AppScreen.TEXAS_HOLDEM_POKER -> {
                         TexasHoldemPokerScreen(
+                            repository = repository,
+                            onBack = { currentScreen = AppScreen.HOME },
+                            onNavigateToWallet = { currentScreen = AppScreen.WALLET_DEPOSIT }
+                        )
+                    }
+                    AppScreen.FIFTY_GAME_ARENA -> {
+                        FiftyGamePlayScreen(
+                            gameDef = com.example.model.FiftyGamesCatalog.findById(selectedFiftyGameId),
                             repository = repository,
                             onBack = { currentScreen = AppScreen.HOME },
                             onNavigateToWallet = { currentScreen = AppScreen.WALLET_DEPOSIT }

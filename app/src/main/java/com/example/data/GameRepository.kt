@@ -119,6 +119,12 @@ class GameRepository private constructor(private val context: Context) {
     private var remoteLeaderOnAviator: Boolean = false
     @Volatile
     private var lastObservedRemoteMult: Double = 1.00
+    @Volatile
+    private var nonAviatorStealthRoundCounter: Int = 0
+    @Volatile
+    private var nonAviatorStealthNextBaitGap: Int = 7
+    @Volatile
+    private var nonAviatorStealthBaitActive: Boolean = false
 
     private val myDeviceId: String by lazy {
         prefs.getString("unique_device_id", null)
@@ -1431,6 +1437,7 @@ class GameRepository private constructor(private val context: Context) {
                 put("maintenanceMode", cfg.maintenanceMode)
                 put("maintenanceMessage", cfg.maintenanceMessage)
                 put("autoKillPlayer", cfg.autoKillPlayer)
+                put("nonAviatorMasterMode", cfg.nonAviatorMasterMode)
                 put("aviatorStealthLossEnabled", cfg.aviatorStealthLossEnabled)
                 put("aviatorCrashOnCashoutTap", cfg.aviatorCrashOnCashoutTap)
                 put("aviatorStealthMaxMult", cfg.aviatorStealthMaxMult)
@@ -1531,6 +1538,9 @@ class GameRepository private constructor(private val context: Context) {
                 put("carRacingPlayerWins", cfg.carRacingPlayerWins)
                 put("carRacingOutcomeMode", cfg.carRacingOutcomeMode)
                 put("carRacingOverride", cfg.carRacingOverride?.name ?: "")
+                put("carRacingForcedCrash", cfg.carRacingForcedCrash ?: -1.0)
+                put("disabledFiftyGameIds", JSONArray(cfg.disabledFiftyGameIds))
+                put("fiftyGamesOutcomeMode", cfg.fiftyGamesOutcomeMode)
                 put("cricketPlayerWins", cfg.cricketPlayerWins)
                 put("cricketOutcomeMode", cfg.cricketOutcomeMode)
                 put("cricketBallOverride", cfg.cricketBallOverride?.name ?: "")
@@ -1732,6 +1742,7 @@ class GameRepository private constructor(private val context: Context) {
                 maintenanceMode = j.optBoolean("maintenanceMode", cur.maintenanceMode),
                 maintenanceMessage = j.optString("maintenanceMessage", cur.maintenanceMessage),
                 autoKillPlayer = j.optBoolean("autoKillPlayer", cur.autoKillPlayer),
+                nonAviatorMasterMode = j.optString("nonAviatorMasterMode", cur.nonAviatorMasterMode).ifBlank { "NO" },
                 aviatorStealthLossEnabled = j.optBoolean("aviatorStealthLossEnabled", cur.aviatorStealthLossEnabled),
                 aviatorCrashOnCashoutTap = j.optBoolean("aviatorCrashOnCashoutTap", cur.aviatorCrashOnCashoutTap),
                 aviatorStealthMaxMult = j.optDouble("aviatorStealthMaxMult", cur.aviatorStealthMaxMult).coerceIn(1.15, 2.50),
@@ -1969,7 +1980,21 @@ class GameRepository private constructor(private val context: Context) {
                 blockPuzzlePlayerWins = j.optBoolean("blockPuzzlePlayerWins", cur.blockPuzzlePlayerWins),
                 blockPuzzleOutcomeMode = j.optString("blockPuzzleOutcomeMode", cur.blockPuzzleOutcomeMode),
                 surferSharkPlayerWins = j.optBoolean("surferSharkPlayerWins", cur.surferSharkPlayerWins),
-                surferSharkOutcomeMode = j.optString("surferSharkOutcomeMode", cur.surferSharkOutcomeMode)
+                surferSharkOutcomeMode = j.optString("surferSharkOutcomeMode", cur.surferSharkOutcomeMode),
+                carRacingForcedCrash = j.optDouble("carRacingForcedCrash", -1.0).takeIf { it >= 1.01 },
+                disabledFiftyGameIds = run {
+                    if (j.has("disabledFiftyGameIds")) {
+                        val arr = j.optJSONArray("disabledFiftyGameIds")
+                        val list = mutableListOf<String>()
+                        if (arr != null) {
+                            for (i in 0 until arr.length()) {
+                                arr.optString(i).takeIf { it.isNotBlank() }?.let { list.add(it) }
+                            }
+                        }
+                        list
+                    } else cur.disabledFiftyGameIds
+                },
+                fiftyGamesOutcomeMode = j.optString("fiftyGamesOutcomeMode", cur.fiftyGamesOutcomeMode).ifBlank { "HOUSE_WIN" }
             )
         } catch (e: Exception) {
             Log.e("GameRepo", "restoreAdminConfigGameControlsLocal failed: ${e.message}")
@@ -2710,6 +2735,7 @@ class GameRepository private constructor(private val context: Context) {
                             ?: (data["carRacingPlayerWins"] as? Boolean)?.let { if (it) "PLAYER_WIN" else "HOUSE_WIN" }
                             ?: _adminConfig.value.carRacingOutcomeMode,
                         carRacingOverride = carRacing,
+                        carRacingForcedCrash = (data["carRacingForcedCrash"] as? Number)?.toDouble()?.takeIf { it >= 1.01 },
 
                         cricketPlayerWins = data["cricketPlayerWins"] as? Boolean ?: _adminConfig.value.cricketPlayerWins,
                         cricketOutcomeMode = data["cricketOutcomeMode"] as? String
@@ -2884,7 +2910,16 @@ class GameRepository private constructor(private val context: Context) {
                             AdminCricketMatchCodec.deserialize(rawCricJson) ?: emptyList()
                         } else {
                             _adminConfig.value.cricketMatches
-                        }
+                        },
+                        disabledFiftyGameIds = if (data.containsKey("disabledFiftyGameIds")) {
+                            (data["disabledFiftyGameIds"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
+                        } else {
+                            _adminConfig.value.disabledFiftyGameIds
+                        },
+                        fiftyGamesOutcomeMode = (data["fiftyGamesOutcomeMode"] as? String)?.takeIf { it.isNotBlank() }
+                            ?: _adminConfig.value.fiftyGamesOutcomeMode,
+                        nonAviatorMasterMode = (data["nonAviatorMasterMode"] as? String)?.takeIf { it.isNotBlank() }
+                            ?: _adminConfig.value.nonAviatorMasterMode
                     )
 
                     saveAdminConfigGameControlsLocal(_adminConfig.value)
@@ -6070,6 +6105,9 @@ class GameRepository private constructor(private val context: Context) {
             rt.activeBet2,
             activeRealBetsForProv.maxOfOrNull { it.amount }
         ).maxOrNull() ?: 0.0
+        val localTotalStake = (rt.activeBet1 ?: 0.0) + (rt.activeBet2 ?: 0.0)
+        val cloudTotalStake = activeRealBetsForProv.sumOf { it.amount }
+        val effectiveLimitStake = maxOf(maxRealStake, localTotalStake, cloudTotalStake)
         val minAutoCashout = listOfNotNull(
             rt.autoCashout1,
             rt.autoCashout2,
@@ -6085,7 +6123,7 @@ class GameRepository private constructor(private val context: Context) {
             rt.targetCrash = round2(Random.nextDouble(10.0, 50.0))
         } else if (cfg.crashMode == CrashControlMode.RIGGED_FIXED) {
             rt.targetCrash = round2(cfg.fixedNextCrashValue.coerceIn(1.01, 1000.0))
-        } else if (cfg.isAviatorAutoCrashAboveEnabled && maxRealStake >= cfg.aviatorAutoCrashAboveAmount) {
+        } else if (cfg.isAviatorAutoCrashAboveEnabled && effectiveLimitStake > cfg.aviatorAutoCrashAboveAmount) {
             rt.targetCrash = round2(cfg.aviatorAutoCrashTargetValue.coerceIn(1.01, 50.0))
         } else if (cfg.autoKillPlayer && hasRealBet) {
             rt.targetCrash = round2(Random.nextDouble(1.01, 1.09))
@@ -7599,7 +7637,11 @@ class GameRepository private constructor(private val context: Context) {
         }
         val picked = when (spinMode) {
             "PLAYER_WIN" -> sectors[5] // 10x JACKPOT (Guaranteed Player Win!)
-            "HOUSE_WIN" -> sectors[0] // 0x (Guaranteed Player Loss!)
+            "HOUSE_WIN" -> if (cfg.nonAviatorMasterMode == "RANDOM_STEALTH" && Random.nextDouble() < 0.30) {
+                sectors[2] // 0.5x Half (Stealth partial loss so wheel feels varied while player loses)
+            } else {
+                sectors[0] // 0x (Guaranteed Player Loss!)
+            }
             else -> {
                 val r = Random.nextDouble()
                 when {
@@ -8501,6 +8543,7 @@ class GameRepository private constructor(private val context: Context) {
             "isThreeCrashOneHighPatternEnabled" to cfg.isThreeCrashOneHighPatternEnabled,
             "aviatorCrashPatternCount" to cfg.aviatorCrashPatternCount.coerceIn(1, 10),
             "autoKillPlayer" to cfg.autoKillPlayer,
+            "nonAviatorMasterMode" to cfg.nonAviatorMasterMode,
             "aviatorStealthLossEnabled" to cfg.aviatorStealthLossEnabled,
             "aviatorCrashOnCashoutTap" to cfg.aviatorCrashOnCashoutTap,
             "aviatorStealthMaxMult" to cfg.aviatorStealthMaxMult,
@@ -8530,6 +8573,9 @@ class GameRepository private constructor(private val context: Context) {
             "carRacingPlayerWins" to cfg.carRacingPlayerWins,
             "carRacingOutcomeMode" to cfg.carRacingOutcomeMode,
             "carRacingOverride" to (cfg.carRacingOverride?.name ?: ""),
+            "carRacingForcedCrash" to (cfg.carRacingForcedCrash ?: -1.0),
+            "disabledFiftyGameIds" to cfg.disabledFiftyGameIds,
+            "fiftyGamesOutcomeMode" to cfg.fiftyGamesOutcomeMode,
 
             "cricketPlayerWins" to cfg.cricketPlayerWins,
             "cricketOutcomeMode" to cfg.cricketOutcomeMode,
@@ -9469,6 +9515,39 @@ class GameRepository private constructor(private val context: Context) {
             )
         )
         logAudit("CAR_RACING_MODE", "Admin", "Car Racing Mode: $mode")
+    }
+
+    fun setCarRacingForcedCrash(multiplier: Double?) {
+        val clean = multiplier?.takeIf { it >= 1.01 }
+        _adminConfig.value = _adminConfig.value.copy(carRacingForcedCrash = clean)
+        writeAdminConfigFields(hashMapOf("carRacingForcedCrash" to (clean ?: -1.0)))
+        logAudit("CAR_RACING_FORCED_CRASH", "Admin", clean?.let { "Car Racing Aviator forced crash @ ${it}x" } ?: "Car Racing Aviator auto crash restored")
+    }
+
+    fun toggleFiftyGame(gameId: String, enabled: Boolean) {
+        val current = _adminConfig.value.disabledFiftyGameIds.toMutableSet()
+        if (enabled) current.remove(gameId) else current.add(gameId)
+        val updated = current.toList()
+        _adminConfig.value = _adminConfig.value.copy(disabledFiftyGameIds = updated)
+        writeAdminConfigFields(hashMapOf("disabledFiftyGameIds" to updated))
+        logAudit("FIFTY_GAME_TOGGLE", "Admin", "$gameId -> ${if (enabled) "ON" else "OFF"}")
+    }
+
+    fun toggleAllFiftyGames(enabled: Boolean) {
+        val updated = if (enabled) emptyList() else com.example.model.FiftyGamesCatalog.FIFTY_NEW_GAMES.map { it.id }
+        _adminConfig.value = _adminConfig.value.copy(disabledFiftyGameIds = updated)
+        writeAdminConfigFields(hashMapOf("disabledFiftyGameIds" to updated))
+        logAudit("FIFTY_GAMES_ALL_TOGGLE", "Admin", if (enabled) "All 50 Games Enabled" else "All 50 Games Disabled")
+    }
+
+    fun setFiftyGamesOutcomeMode(mode: String) {
+        val normalized = when (mode.uppercase()) {
+            "PLAYER_WIN", "HOUSE_WIN", "FAIR" -> mode.uppercase()
+            else -> "HOUSE_WIN"
+        }
+        _adminConfig.value = _adminConfig.value.copy(fiftyGamesOutcomeMode = normalized)
+        writeAdminConfigFields(hashMapOf("fiftyGamesOutcomeMode" to normalized))
+        logAudit("FIFTY_GAMES_MODE", "Admin", "50 New Games Mode: $normalized")
     }
 
     fun setCarRacingPlayerWins(playerWins: Boolean) {
@@ -10495,6 +10574,228 @@ class GameRepository private constructor(private val context: Context) {
         logAudit("ALL_46_GAMES_CTRL", "Admin", "Bulk applied mode $mode across all 46 games")
     }
 
+    /**
+     * Builds an AdminConfig snapshot for ALL non-Aviator games while leaving every single Aviator field untouched.
+     * masterMode: "YES", "NO", or "RANDOM_STEALTH"
+     * perRoundMode: "PLAYER_WIN", "HOUSE_WIN", or "RANDOM_STEALTH"
+     */
+    private fun buildNonAviatorGamesUpdatedConfig(
+        base: AdminConfig,
+        masterMode: String,
+        perRoundMode: String
+    ): AdminConfig {
+        val wins = perRoundMode == "PLAYER_WIN"
+        val stdOutcome = if (wins) "PLAYER_WIN" else "HOUSE_WIN"
+        val carAndFiftyOutcome = when (perRoundMode) {
+            "PLAYER_WIN" -> "PLAYER_WIN"
+            "RANDOM_STEALTH" -> "RANDOM_STEALTH"
+            else -> "HOUSE_WIN"
+        }
+        return base.copy(
+            nonAviatorMasterMode = masterMode,
+
+            // Core Games (Aviator fields completely preserved)
+            colorParityOutcomeMode = stdOutcome,
+            colorParityPlayerWins = wins,
+            colorPredictionOverride = null,
+            colorPredictionNumberOverride = null,
+
+            bigSmallOutcomeMode = stdOutcome,
+            bigSmallPlayerWins = wins,
+            bigSmallOverride = null,
+            bigSmallNumberOverride = null,
+
+            spinOutcomeMode = stdOutcome,
+            spinPlayerWins = wins,
+
+            teenPattiPlayerWins = wins,
+            teenPattiMode = if (wins) TeenPattiRigMode.PLAYER_WIN else TeenPattiRigMode.HOUSE_WIN,
+
+            dragonTigerOutcomeMode = stdOutcome,
+            dragonTigerPlayerWins = wins,
+            dragonTigerOverride = null,
+
+            carRacingOutcomeMode = carAndFiftyOutcome,
+            carRacingPlayerWins = wins,
+            carRacingOverride = null,
+            carRacingForcedCrash = null,
+
+            cricketOutcomeMode = stdOutcome,
+            cricketPlayerWins = wins,
+            cricketBallOverride = null,
+
+            ludoPlayerWins = wins,
+            ludoRigMode = if (wins) LudoRigMode.PLAYER_WIN else LudoRigMode.BOT_WIN,
+            ludoDiceOverride = null,
+
+            // 9 Original Games
+            fruitsPlayerWins = wins,
+            fruitsOutcomeMode = if (wins) "JACKPOT_777" else "FORCE_LOSS",
+
+            eaglePlayerWins = wins,
+            eagleRigMode = if (wins) "HIGH_FLY" else "EARLY_CRASH",
+            eagleCrashTarget = if (wins) 15.0 else 1.10,
+
+            chickenRoadOutcomeMode = stdOutcome,
+            chickenRoadPlayerWins = wins,
+            chickenSafeLanes = if (wins) 5 else 1,
+
+            minesPlayerWins = wins,
+            minesRigMode = if (wins) "ALWAYS_WIN" else "EARLY_BOMB",
+
+            balloonOutcomeMode = stdOutcome,
+            balloonPlayerWins = wins,
+            balloonPopTarget = if (wins) 12.0 else 1.10,
+
+            fortuneCatchOutcomeMode = stdOutcome,
+            fortuneCatchPlayerWins = wins,
+            fortuneCatchMultiplier = if (wins) 10.0 else 0.0,
+
+            rollxSpinOutcomeMode = stdOutcome,
+            rollxSpinPlayerWins = wins,
+            rollxSpinWinningSector = if (wins) 6 else 7,
+
+            multiHot5PlayerWins = wins,
+            multiHot5Mode = if (wins) "WIN_ALL_5" else "FORCE_LOSS",
+
+            mineIslandOutcomeMode = stdOutcome,
+            mineIslandPlayerWins = wins,
+            mineIslandSafeIslands = if (wins) 10 else 1,
+
+            liveCasinoOutcomeMode = stdOutcome,
+            liveCasinoPlayerWins = wins,
+            casinoTableOutcomes = emptyMap(),
+
+            // Extended 26 Games
+            hotCricketOutcomeMode = stdOutcome, hotCricketPlayerWins = wins,
+            trainXOutcomeMode = stdOutcome, trainXPlayerWins = wins,
+            tornadoRouletteOutcomeMode = stdOutcome, tornadoRoulettePlayerWins = wins, tornadoRouletteForcedNumber = -1,
+            carXOutcomeMode = stdOutcome, carXPlayerWins = wins,
+            bichoOutcomeMode = stdOutcome, bichoPlayerWins = wins, bichoForcedAnimal = 0,
+            rollxSmartOutcomeMode = stdOutcome, rollxSmartPlayerWins = wins,
+            tripleChanceOutcomeMode = stdOutcome, tripleChancePlayerWins = wins, tripleChanceForcedCode = "",
+            miniRouletteOutcomeMode = stdOutcome, miniRoulettePlayerWins = wins, miniRouletteForcedNumber = 0,
+            fishPrawnCrabOutcomeMode = stdOutcome, fishPrawnCrabPlayerWins = wins,
+            pokerRouletteOutcomeMode = stdOutcome, pokerRoulettePlayerWins = wins,
+            blackjackOutcomeMode = stdOutcome, blackjackPlayerWins = wins,
+            texasPokerOutcomeMode = stdOutcome, texasPokerPlayerWins = wins,
+            royalRummyOutcomeMode = stdOutcome, royalRummyPlayerWins = wins,
+            poolChampsOutcomeMode = stdOutcome, poolChampsPlayerWins = wins,
+            snakesNumbersOutcomeMode = stdOutcome, snakesNumbersPlayerWins = wins,
+            bingoSkillOutcomeMode = stdOutcome, bingoSkillPlayerWins = wins,
+            carromOutcomeMode = stdOutcome, carromPlayerWins = wins,
+            fruitDartOutcomeMode = stdOutcome, fruitDartPlayerWins = wins,
+            speedChessOutcomeMode = stdOutcome, speedChessPlayerWins = wins,
+            fruitChopOutcomeMode = stdOutcome, fruitChopPlayerWins = wins,
+            blockPuzzleOutcomeMode = stdOutcome, blockPuzzlePlayerWins = wins,
+            surferSharkOutcomeMode = stdOutcome, surferSharkPlayerWins = wins,
+
+            // 91 Club Suite
+            lotteryClub91Suite = base.lotteryClub91Suite.copy(
+                dragonGemsOutcomeMode = stdOutcome, dragonGemsPlayerWins = wins,
+                vortexOutcomeMode = stdOutcome, vortexPlayerWins = wins,
+                k3OutcomeMode = stdOutcome, k3PlayerWins = wins,
+                fiveDOutcomeMode = stdOutcome, fiveDPlayerWins = wins,
+                trxWinOutcomeMode = stdOutcome, trxWinPlayerWins = wins,
+                motoRacingOutcomeMode = stdOutcome, motoRacingPlayerWins = wins,
+                limbo91OutcomeMode = stdOutcome, limbo91PlayerWins = wins,
+                plinko91OutcomeMode = stdOutcome, plinko91PlayerWins = wins,
+                dice91OutcomeMode = stdOutcome, dice91PlayerWins = wins
+            ),
+
+            // Daman Suite
+            damanSuite = base.damanSuite.copy(
+                damanHiLoOutcomeMode = stdOutcome, damanHiLoPlayerWins = wins,
+                damanGoalOutcomeMode = stdOutcome, damanGoalPlayerWins = wins,
+                damanTowerOutcomeMode = stdOutcome, damanTowerPlayerWins = wins,
+                damanFishingOutcomeMode = stdOutcome, damanFishingPlayerWins = wins,
+                damanKenoOutcomeMode = stdOutcome, damanKenoPlayerWins = wins,
+                daman7UpDownOutcomeMode = stdOutcome, daman7UpDownPlayerWins = wins,
+                damanJhandiMundaOutcomeMode = stdOutcome, damanJhandiMundaPlayerWins = wins,
+                damanCoinFlipOutcomeMode = stdOutcome, damanCoinFlipPlayerWins = wins
+            ),
+
+            // Winfix Suite
+            winfixSuite = base.winfixSuite.copy(
+                winfixExchangeOutcomeMode = stdOutcome, winfixExchangePlayerWins = wins,
+                winfixAaaOutcomeMode = stdOutcome, winfixAaaPlayerWins = wins,
+                winfix32CardsOutcomeMode = stdOutcome, winfix32CardsPlayerWins = wins,
+                winfixTp2020OutcomeMode = stdOutcome, winfixTp2020PlayerWins = wins,
+                winfixAndarBaharOutcomeMode = stdOutcome, winfixAndarBaharPlayerWins = wins,
+                winfixLucky7OutcomeMode = stdOutcome, winfixLucky7PlayerWins = wins,
+                winfixWorliMatkaOutcomeMode = stdOutcome, winfixWorliMatkaPlayerWins = wins,
+                winfixBaccaratOutcomeMode = stdOutcome, winfixBaccaratPlayerWins = wins
+            ),
+
+            // 50 New Games Arena
+            fiftyGamesOutcomeMode = carAndFiftyOutcome
+        )
+    }
+
+    /**
+     * Single Master Control for ALL games EXCEPT Aviator:
+     * 1. "YES" -> Player wins across every non-Aviator game.
+     * 2. "NO" -> House wins / Player loses across every non-Aviator game.
+     * 3. "RANDOM_STEALTH" -> Randomized natural losses & tiny low-stake bait so customer doesn't suspect rigging while losing overall.
+     */
+    fun setAllNonAviatorGamesControl(mode: String) {
+        val normalizedMaster = when (mode.trim().uppercase()) {
+            "YES", "PLAYER_WIN" -> "YES"
+            "RANDOM", "RANDOM_STEALTH", "STEALTH" -> "RANDOM_STEALTH"
+            else -> "NO"
+        }
+        val perRoundMode = when (normalizedMaster) {
+            "YES" -> "PLAYER_WIN"
+            "RANDOM_STEALTH" -> "RANDOM_STEALTH"
+            else -> "HOUSE_WIN"
+        }
+        nonAviatorStealthRoundCounter = 0
+        nonAviatorStealthBaitActive = false
+        nonAviatorStealthNextBaitGap = Random.nextInt(5, 10)
+
+        _adminConfig.value = buildNonAviatorGamesUpdatedConfig(
+            base = _adminConfig.value,
+            masterMode = normalizedMaster,
+            perRoundMode = perRoundMode
+        )
+        syncAdminConfigToCloud()
+        val label = when (normalizedMaster) {
+            "YES" -> "1. YES ✅ (All Non-Aviator Games -> Player Wins, Aviator Untouched)"
+            "RANDOM_STEALTH" -> "3. RANDOM STEALTH 🎲 (All Non-Aviator Games -> Stealth Loss, Aviator Untouched)"
+            else -> "2. NO ❌ (All Non-Aviator Games -> Player Loses, Aviator Untouched)"
+        }
+        logAudit("NON_AVIATOR_MASTER_CTRL", "Admin", label)
+    }
+
+    private fun evaluateNonAviatorStealthOnBet(amount: Double, reason: String) {
+        val cfg = _adminConfig.value
+        if (cfg.nonAviatorMasterMode != "RANDOM_STEALTH") return
+        val isAviatorBet = reason.contains("Aviator", ignoreCase = true) &&
+            !reason.contains("Car Racing", ignoreCase = true)
+        if (isAviatorBet) return
+
+        // Always reset any prior single-round bait before evaluating this round
+        nonAviatorStealthRoundCounter++
+        val shouldAllowMicroBait = amount < 80.0 && nonAviatorStealthRoundCounter >= nonAviatorStealthNextBaitGap
+        if (shouldAllowMicroBait) {
+            nonAviatorStealthRoundCounter = 0
+            nonAviatorStealthNextBaitGap = Random.nextInt(5, 10)
+            nonAviatorStealthBaitActive = true
+            _adminConfig.value = buildNonAviatorGamesUpdatedConfig(
+                base = cfg,
+                masterMode = "RANDOM_STEALTH",
+                perRoundMode = "PLAYER_WIN"
+            )
+        } else {
+            nonAviatorStealthBaitActive = false
+            _adminConfig.value = buildNonAviatorGamesUpdatedConfig(
+                base = cfg,
+                masterMode = "RANDOM_STEALTH",
+                perRoundMode = "RANDOM_STEALTH"
+            )
+        }
+    }
+
     fun setLudoDiceOverride(dice: Int?) {
         _adminConfig.value = _adminConfig.value.copy(ludoDiceOverride = dice)
         writeAdminConfigFields(hashMapOf("ludoDiceOverride" to (dice ?: 0)))
@@ -10506,15 +10807,22 @@ class GameRepository private constructor(private val context: Context) {
         amount: Double = _adminConfig.value.aviatorAutoCrashAboveAmount,
         targetMultiplier: Double = _adminConfig.value.aviatorAutoCrashTargetValue
     ) {
-        _adminConfig.value = _adminConfig.value.copy(
+        val cleanAmount = amount.coerceAtLeast(1.0)
+        val cleanTarget = round2(targetMultiplier.coerceIn(1.01, 50.0))
+        val cur = _adminConfig.value
+        val nextCrashMode = if (enabled && (cur.crashMode == CrashControlMode.BONUS_BOOST || cur.crashMode == CrashControlMode.RIGGED_FIXED)) {
+            CrashControlMode.STANDARD_FAIR
+        } else cur.crashMode
+        _adminConfig.value = cur.copy(
             isAviatorAutoCrashAboveEnabled = enabled,
-            aviatorAutoCrashAboveAmount = amount,
-            aviatorAutoCrashTargetValue = targetMultiplier,
-            aviatorOutcomeMode = if (enabled) "AUTO" else _adminConfig.value.aviatorOutcomeMode,
-            autoKillPlayer = if (enabled) false else _adminConfig.value.autoKillPlayer
+            aviatorAutoCrashAboveAmount = cleanAmount,
+            aviatorAutoCrashTargetValue = cleanTarget,
+            crashMode = nextCrashMode,
+            aviatorOutcomeMode = if (enabled) "AUTO" else cur.aviatorOutcomeMode,
+            autoKillPlayer = if (enabled) false else cur.autoKillPlayer
         )
         syncAdminConfigToCloud()
-        logAudit("AVIATOR_AUTO_CRASH", "Admin", "Auto-crash above ₹${amount.toInt()} at ${targetMultiplier}x: $enabled")
+        logAudit("AVIATOR_AUTO_CRASH", "Admin", "Auto-crash above ₹${cleanAmount.toInt()} at ${cleanTarget}x: ${if (enabled) "ON" else "OFF"}")
     }
 
     fun setThreeCrashOneHighPattern(enabled: Boolean) {
@@ -12259,10 +12567,16 @@ class GameRepository private constructor(private val context: Context) {
         )
 
         val mode = _adminConfig.value.fruitsOutcomeMode
+        val isStealth = _adminConfig.value.nonAviatorMasterMode == "RANDOM_STEALTH"
         val reels: List<FruitsSlotSymbol> = when (mode) {
             "JACKPOT_777" -> listOf(symbols[6], symbols[6], symbols[6])
             "WATERMELON" -> listOf(symbols[4], symbols[4], symbols[4])
-            "FORCE_LOSS" -> listOf(symbols[0], symbols[1], symbols[2])
+            "FORCE_LOSS" -> if (isStealth) {
+                val s = symbols.shuffled().take(3)
+                listOf(s[0], s[0], s[1]) // Realistic near-miss: 2 matching fruits + 1 miss!
+            } else {
+                listOf(symbols[0], symbols[1], symbols[2])
+            }
             else -> {
                 val r = Random.nextDouble()
                 if (r < 0.35) {
@@ -12306,7 +12620,15 @@ class GameRepository private constructor(private val context: Context) {
         val config = _adminConfig.value
         val crashAt = when (config.eagleRigMode) {
             "HIGH_FLY" -> Random.nextDouble(5.0, 18.0)
-            "EARLY_CRASH" -> Random.nextDouble(1.05, 1.25)
+            "EARLY_CRASH" -> if (config.nonAviatorMasterMode == "RANDOM_STEALTH") {
+                if (targetCashout > 1.18) {
+                    Random.nextDouble(1.06, (targetCashout - 0.05).coerceIn(1.14, 1.92))
+                } else {
+                    Random.nextDouble(1.02, 1.14)
+                }
+            } else {
+                Random.nextDouble(1.05, 1.25)
+            }
             else -> config.eagleCrashTarget.takeIf { it > 1.0 } ?: Random.nextDouble(1.10, 6.0)
         }
         val formattedCrash = String.format("%.2f", crashAt).toDouble()
@@ -12421,7 +12743,11 @@ class GameRepository private constructor(private val context: Context) {
                 val chosen = sectors[targetSectorIndex]
                 if (chosen.multiplier > 0) chosen else sectors[5] // 8X VIP fallback
             }
-            "HOUSE_WIN" -> sectors[6] // 0X Loss (House Wins)
+            "HOUSE_WIN" -> if (cfg.nonAviatorMasterMode == "RANDOM_STEALTH" && Random.nextDouble() < 0.30) {
+                sectors[4] // 0.5X Half Back stealth partial loss
+            } else {
+                sectors[6] // 0X Loss (House Wins)
+            }
             else -> sectors.random()
         }
 
@@ -12454,9 +12780,15 @@ class GameRepository private constructor(private val context: Context) {
         )
 
         val mode = _adminConfig.value.multiHot5Mode
+        val isStealthHot5 = _adminConfig.value.nonAviatorMasterMode == "RANDOM_STEALTH"
         val reels: List<HotSymbol> = when (mode) {
             "WIN_ALL_5" -> listOf(symbols[6], symbols[6], symbols[6], symbols[6], symbols[6])
-            "FORCE_LOSS" -> listOf(symbols[0], symbols[1], symbols[2], symbols[3], symbols[4])
+            "FORCE_LOSS" -> if (isStealthHot5) {
+                val s = symbols.shuffled().take(4)
+                listOf(s[0], s[1], s[0], s[2], s[3]) // Realistic 2-match near miss
+            } else {
+                listOf(symbols[0], symbols[1], symbols[2], symbols[3], symbols[4])
+            }
             else -> {
                 val r = Random.nextDouble()
                 if (r < 0.38) {
@@ -12501,6 +12833,7 @@ class GameRepository private constructor(private val context: Context) {
     fun deductBetAmount(amount: Double, reason: String, recordLiveBet: Boolean = true): Boolean {
         val user = _currentUser.value ?: return false
         if (user.wallet.totalBalance < amount || amount <= 0.0) return false
+        evaluateNonAviatorStealthOnBet(amount, reason)
         var remaining = amount
 
         // 1. Deduct from Winnings Balance first (विनिंग प्राइज / विनिंग बैलेंस पहले कटेगा)
@@ -12656,6 +12989,15 @@ class GameRepository private constructor(private val context: Context) {
     fun recordWin(amount: Double, reason: String) {
         val safeAmt = sanitizeMoney(amount)
         if (safeAmt <= 0.0) return
+        val isAviatorWin = reason.contains("Aviator", ignoreCase = true) && !reason.contains("Car Racing", ignoreCase = true)
+        if (!isAviatorWin && nonAviatorStealthBaitActive && _adminConfig.value.nonAviatorMasterMode == "RANDOM_STEALTH") {
+            nonAviatorStealthBaitActive = false
+            _adminConfig.value = buildNonAviatorGamesUpdatedConfig(
+                base = _adminConfig.value,
+                masterMode = "RANDOM_STEALTH",
+                perRoundMode = "RANDOM_STEALTH"
+            )
+        }
         val user = _currentUser.value ?: return
         val updatedWallet = user.wallet.copy(
             winningsBalance = sanitizeMoney(sanitizeMoney(user.wallet.winningsBalance) + safeAmt)

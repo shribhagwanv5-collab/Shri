@@ -57,8 +57,11 @@ import com.example.ui.components.GameLogoBadge
 import com.example.ui.components.GameLogoType
 import com.example.AppScreen
 import com.example.BuildConfig
+import androidx.annotation.DrawableRes
 import com.example.model.AdminConfig
 import com.example.model.AviatorProvider
+import com.example.model.FiftyGameDef
+import com.example.model.FiftyGamesCatalog
 import com.example.model.User
 import com.example.ui.components.AdaptivePromoBannerCard
 import com.example.ui.components.LiveCricketScoreHomeSection
@@ -92,7 +95,9 @@ data class FeaturedGameItem(
     val logoType: GameLogoType? = null,
     val livePlayers: String,
     val enabled: Boolean,
-    val aviatorProvider: AviatorProvider? = null
+    val aviatorProvider: AviatorProvider? = null,
+    @DrawableRes val customDrawableRes: Int? = null,
+    val fiftyGameId: String? = null
 )
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -101,6 +106,7 @@ fun HomeScreen(
     user: User?,
     adminConfig: AdminConfig,
     onNavigate: (AppScreen) -> Unit,
+    onOpenFiftyGame: (FiftyGameDef) -> Unit = {},
     onOpenSupport: () -> Unit = {},
     onOpenSupportFaq: () -> Unit = onOpenSupport,
     onOpenFirstDepositPopup: () -> Unit = {},
@@ -132,6 +138,7 @@ fun HomeScreen(
         listOf(
             // Top SMART visual tiles (matching reference screenshot 3-column grid)
             FeaturedGameItem(AppScreen.AVIATOR_JETX, "CRASH", "Turbo JetX", "Supersonic Jet Fighter • Galaxy Boost Multiplier", "JETX ⚡", Color(0xFFFFB300), Icons.Default.FlightTakeoff, listOf(Color(0xFF795548), Color(0xFFFF8F00)), "game_aviator_jetx_card", GameLogoType.TURBO_JETX, "1,120 Players Live", adminConfig.isAviatorEnabled, AviatorProvider.TURBO_JETX),
+            FeaturedGameItem(AppScreen.CAR_RACING, "CRASH", "Car Racing Aviator", "Nitro Supercar Curve • Dual Bets & Auto Cashout", "AVIATOR 🏎️", NeonGreen, Icons.Default.DirectionsCar, listOf(Color(0xFFBF360C), Color(0xFFE64A19)), "game_car_racing_card", GameLogoType.CAR_RACING, "2,140 Players Live", adminConfig.isCarRacingEnabled),
             FeaturedGameItem(AppScreen.CHICKEN_ROAD, "CRASH", "Chicken Road", "Cross 5 Lanes of Traffic • 10x Max Cashout", "10X CROSS 🐔", Color(0xFFFF9100), Icons.Default.DirectionsCar, listOf(Color(0xFFE65100), Color(0xFFFF9100)), "game_chicken_road_card", GameLogoType.CHICKEN_ROAD, "740 Players Live", adminConfig.isChickenRoadEnabled),
             FeaturedGameItem(AppScreen.BALLOON_GAME, "CRASH", "Balloon", "Pump the Balloon Multiplier • Cashout Before POP!", "PUMP 🎈", Color(0xFFFFEB3B), Icons.Default.Bolt, listOf(Color(0xFFF57F17), Color(0xFFFFD54F)), "game_balloon_card", GameLogoType.BALLOON_GAME, "980 Players Live", adminConfig.isBalloonEnabled),
             FeaturedGameItem(AppScreen.HOT_CRICKET, "CRASH", "CricketX", "Fiery Cricket Ball Multiplier • Auto Cashout & Auto Bet", "100X HOT 🏏", Color(0xFFFF5722), Icons.Default.SportsCricket, listOf(Color(0xFFB71C1C), Color(0xFFFF5722)), "game_hot_cricket_card", GameLogoType.HOT_CRICKET, "1,520 Players Live", adminConfig.isHotCricketEnabled),
@@ -164,7 +171,6 @@ fun HomeScreen(
             FeaturedGameItem(AppScreen.SPIN, "CASINO", "51CLUB Lucky Spin", "Mega Multiplier Wheel • Up to 10x Instant Jackpot", "10X WIN", GoldPrimary, Icons.Default.Casino, listOf(Color(0xFF3E2723), Color(0xFF5D4037)), "game_spin_card", GameLogoType.GANESH_SPIN, "340 Players Live", adminConfig.isSpinEnabled),
             FeaturedGameItem(AppScreen.ROYAL_RUMMY, "CASINO", "Royal Rummy", "Indian Points Rummy • Pure Sequence, Jokers & 2.8x Pot", "2.8X 🃏", Color(0xFF00E676), Icons.Default.Style, listOf(Color(0xFF064E2B), Color(0xFF00C853)), "game_royal_rummy_card", GameLogoType.ROYAL_RUMMY, "2,410 Players Live", adminConfig.isRoyalRummyEnabled),
             FeaturedGameItem(AppScreen.LUDO, "SKILL", "Ludo Real Money", "Live 1v1 Authentic Matches • Safe Stars • Win ₹36 to ₹920", "POPULAR 🎲", Color(0xFFFF9100), Icons.Default.Casino, listOf(Color(0xFFE65100), Color(0xFFFF9100)), "game_ludo_card", GameLogoType.LUDO, "1,840 Players Live", adminConfig.isLudoEnabled),
-            FeaturedGameItem(AppScreen.CAR_RACING, "SKILL", "Speed Car Racing", "Supercar Speed Track • Ferrari 40x Jackpot", "40X MAX", NeonGreen, Icons.Default.DirectionsCar, listOf(Color(0xFFBF360C), Color(0xFFE64A19)), "game_car_racing_card", GameLogoType.CAR_RACING, "430 Players Live", adminConfig.isCarRacingEnabled),
             FeaturedGameItem(AppScreen.EAGLE_GAME, "CRASH", "Golden Eagle Soar", "Soaring Eagle Multiplier • Cashout before dive", "50X SOAR 🦅", Color(0xFFFFD700), Icons.Default.Bolt, listOf(Color(0xFF78350F), Color(0xFFD97706)), "game_golden_eagle_card", GameLogoType.EAGLE_GAME, "890 Players Live", adminConfig.isEagleEnabled),
             FeaturedGameItem(AppScreen.AVIATOR_BALLOON_X, "CRASH", "Balloon X Crash", "High-Altitude Hot-Air Balloon • Rapid Multiplier", "FLY 🎈", Color(0xFF00B0FF), Icons.Default.FlightTakeoff, listOf(Color(0xFF01579B), Color(0xFF0091EA)), "game_aviator_balloonx_card", GameLogoType.SMARTSOFT_BALLOON, "840 Players Live", adminConfig.isAviatorEnabled, AviatorProvider.SMARTSOFT_BALLOON),
             FeaturedGameItem(AppScreen.AVIATOR_BET_CRASH, "CRASH", "1xBet Crash", "High-Octane Rocket • Hyper-Speed Cashout Tables", "ROCKET 💎", NeonGreen, Icons.Default.FlightTakeoff, listOf(Color(0xFF004D40), Color(0xFF00C853)), "game_aviator_betcrash_card", GameLogoType.SPRIBE_AVIATOR, "1,290 Players Live", adminConfig.isAviatorEnabled, AviatorProvider.BET_CRASH),
@@ -203,15 +209,34 @@ fun HomeScreen(
             FeaturedGameItem(AppScreen.WINFIX_LUCKY7, "WINFIX", "Lucky 7 Card", "Winfix.one Fast • Low (A-6), Lucky 7 (11x) or High (8-K) + Red/Black", "11X 7️⃣", GoldPrimary, Icons.Default.Casino, listOf(Color(0xFF3E2723), Color(0xFFBF360C)), "game_winfix_lucky7_card", GameLogoType.WINFIX_LUCKY7, "1,970 Players Live", adminConfig.isWinfixLucky7Enabled),
             FeaturedGameItem(AppScreen.WINFIX_WORLI_MATKA, "WINFIX", "Worli Matka", "Winfix.one Matka • Single Digit 0-9 (9.5x) & Odd/Even Markets", "9.5X 🔮", Color(0xFFFF9100), Icons.Default.AutoAwesome, listOf(Color(0xFF311B92), Color(0xFF6A1B9A)), "game_winfix_matka_card", GameLogoType.WINFIX_WORLI_MATKA, "2,080 Players Live", adminConfig.isWinfixWorliMatkaEnabled),
             FeaturedGameItem(AppScreen.WINFIX_BACCARAT, "WINFIX", "Baccarat Pro", "Winfix.one VIP Table • Player, Banker, Tie (8x) & Pair Side Bets", "8X VIP 👑", Color(0xFF00B0FF), Icons.Default.Casino, listOf(Color(0xFF0D47A1), Color(0xFF006064)), "game_winfix_baccarat_card", GameLogoType.WINFIX_BACCARAT, "1,790 Players Live", adminConfig.isWinfixBaccaratEnabled)
-        )
+        ) + FiftyGamesCatalog.FIFTY_NEW_GAMES.map { def ->
+            FeaturedGameItem(
+                screen = AppScreen.FIFTY_GAME_ARENA,
+                category = def.category,
+                title = def.name,
+                subtitle = def.tagline,
+                tag = def.badgeTag,
+                tagColor = Color(def.accentHex),
+                icon = Icons.Default.Casino,
+                gradient = listOf(Color(def.gradStartHex), Color(def.gradEndHex)),
+                testTag = "game_50_${def.id}",
+                logoType = null,
+                livePlayers = def.livePlayers,
+                enabled = def.id !in adminConfig.disabledFiftyGameIds,
+                customDrawableRes = def.logoResId,
+                fiftyGameId = def.id
+            )
+        }
     }
 
     val filteredGames = remember(allFeaturedGames, searchQuery, selectedCategory, favoriteRoutes) {
         val queryTrimmed = searchQuery.trim()
         allFeaturedGames.filter { game ->
+            val favKey = game.fiftyGameId ?: game.screen.name
             game.enabled &&
                 (selectedCategory == "ALL" ||
-                    (selectedCategory == "FAV" && game.screen.name in favoriteRoutes) ||
+                    (selectedCategory == "50_NEW" && game.fiftyGameId != null) ||
+                    (selectedCategory == "FAV" && favKey in favoriteRoutes) ||
                     (selectedCategory == "CRICKET" && (game.category == "CRICKET" || game.screen == AppScreen.WINFIX_EXCHANGE_CRICKET || game.screen == AppScreen.FANTASY)) ||
                     game.category == selectedCategory) &&
                 (queryTrimmed.isBlank() ||
@@ -220,7 +245,7 @@ fun HomeScreen(
                     game.tag.contains(queryTrimmed, ignoreCase = true))
         }.let { list ->
             if (selectedCategory == "ALL" && queryTrimmed.isBlank() && favoriteRoutes.isNotEmpty()) {
-                val (favs, others) = list.partition { it.screen.name in favoriteRoutes }
+                val (favs, others) = list.partition { (it.fiftyGameId ?: it.screen.name) in favoriteRoutes }
                 favs + others
             } else {
                 list
@@ -485,6 +510,7 @@ fun HomeScreen(
                 val categories = remember(favoriteRoutes.size, strings) {
                     listOf(
                         "ALL" to "SMART",
+                        "50_NEW" to "50 NEW ⭐",
                         "CRICKET" to "CRICKET 🏏",
                         "CRASH" to "CRASH",
                         "CASINO" to "CASINO",
@@ -579,7 +605,7 @@ fun HomeScreen(
         } else {
             items(
                 items = chunkedGames,
-                key = { rowGames -> rowGames.joinToString("_") { "${it.screen.name}_${it.aviatorProvider?.id ?: "d"}" } },
+                key = { rowGames -> rowGames.joinToString("_") { "${it.screen.name}_${it.fiftyGameId ?: it.aviatorProvider?.id ?: "d"}" } },
                 contentType = { "game_grid_row_3" }
             ) { rowGames ->
                 Row(
@@ -589,13 +615,15 @@ fun HomeScreen(
                     for (col in 0 until 3) {
                         val game = rowGames.getOrNull(col)
                         if (game != null) {
-                            val isFav = game.screen.name in favoriteRoutes
+                            val favKey = game.fiftyGameId ?: game.screen.name
+                            val isFav = favKey in favoriteRoutes
                             val aviatorProvider = game.aviatorProvider
                             GameArtworkTile(
                                 type = game.logoType,
                                 title = game.title,
                                 fallbackIcon = game.icon,
                                 fallbackGradient = game.gradient,
+                                customDrawableRes = game.customDrawableRes,
                                 liveBadgeSlot = if (aviatorProvider != null && repository != null) {
                                     {
                                         AviatorTileLiveBadge(
@@ -613,14 +641,18 @@ fun HomeScreen(
                                     .combinedClickable(
                                         onClick = {
                                             if (hapticsEnabled) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            game.aviatorProvider?.let { repository?.setAviatorProvider(it) }
-                                            onNavigate(game.screen)
+                                            if (game.fiftyGameId != null) {
+                                                onOpenFiftyGame(FiftyGamesCatalog.findById(game.fiftyGameId))
+                                            } else {
+                                                game.aviatorProvider?.let { repository?.setAviatorProvider(it) }
+                                                onNavigate(game.screen)
+                                            }
                                         },
                                         onLongClick = if (repository != null) {
                                             {
                                                 if (hapticsEnabled) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                                 val nowFav = !isFav
-                                                repository.toggleFavoriteGame(game.screen.name)
+                                                repository.toggleFavoriteGame(favKey)
                                                 Toast.makeText(
                                                     context,
                                                     if (nowFav) "★ ${game.title} pinned to Favorites!" else "Removed from Favorites",

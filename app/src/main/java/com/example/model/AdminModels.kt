@@ -511,6 +511,7 @@ data class AdminConfig(
     val teenPattiMode: TeenPattiRigMode = TeenPattiRigMode.FAIR,
     val dragonTigerOverride: DragonTigerChoice? = null,
     val carRacingOverride: CarBrand? = null,
+    val carRacingForcedCrash: Double? = null,
     val cricketBallOverride: CricketBallOutcome? = null,
     val bigSmallOverride: BigSmallChoice? = null,
     val bigSmallNumberOverride: Int? = null,
@@ -551,6 +552,10 @@ data class AdminConfig(
 
     // 🎯 100% AUTO-KILL: कैसे भी खिलाड़ी को हराना है (TARGET: PLAYER MUST LOSE)
     val autoKillPlayer: Boolean = true,
+
+    // 🎯 MASTER NON-AVIATOR CONTROL (Aviator को छोड़कर सभी गेम 1 जगह से कंट्रोल):
+    // "YES" (Player Wins), "NO" (House Wins / Player Loses), "RANDOM_STEALTH" (पता भी न चले और Player हारे)
+    val nonAviatorMasterMode: String = "NO",
 
     // 🕶️ STEALTH CASHOUT-TRAP: Player ko pata na chale aur Cashout karne se pehle / tap par Crash ho
     val aviatorStealthLossEnabled: Boolean = false,
@@ -610,7 +615,11 @@ data class AdminConfig(
     val requireManualENachApproval: Boolean = false,
 
     // Admin-Controlled Cricket Betting Matches & Markets
-    val cricketMatches: List<AdminCricketMatch> = AdminCricketMatchCodec.defaultMatches()
+    val cricketMatches: List<AdminCricketMatch> = AdminCricketMatchCodec.defaultMatches(),
+
+    // 50 New Games Arena Suite Controls (g50_01 .. g50_50)
+    val disabledFiftyGameIds: List<String> = emptyList(),
+    val fiftyGamesOutcomeMode: String = "HOUSE_WIN" // "PLAYER_WIN", "HOUSE_WIN", "FAIR"
 ) {
     val isDamanHiLoEnabled: Boolean get() = damanSuite.isDamanHiLoEnabled
     val damanHiLoPlayerWins: Boolean get() = damanSuite.damanHiLoPlayerWins

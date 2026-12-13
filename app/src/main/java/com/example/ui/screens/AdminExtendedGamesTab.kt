@@ -1022,6 +1022,23 @@ fun LazyListScope.extendedGamesAdminItems(
             }
         )
     }
+
+    // 60. 50 NEW GAMES ARENA SUITE CONTROL
+    if (matchesExtendedFilter(60, "50 New Games Arena Suite 50 नए गेम्स Turbo Drift Mines Wheel", searchQuery, categoryFilter)) item {
+        val context = LocalContext.current
+        val enabledFiftyCount = 50 - config.disabledFiftyGameIds.size
+        ExtendedGameControlCard(
+            title = "🌟 60. 50 NEW GAMES ARENA ($enabledFiftyCount/50 ON)",
+            accentColor = Color(0xFF00E5FF),
+            isEnabled = config.disabledFiftyGameIds.size < 50,
+            outcomeMode = config.fiftyGamesOutcomeMode,
+            onToggleEnabled = { repository.toggleAllFiftyGames(it) },
+            onSelectMode = { mode ->
+                repository.setFiftyGamesOutcomeMode(mode)
+                Toast.makeText(context, "🌟 50 New Games Outcome: $mode", Toast.LENGTH_SHORT).show()
+            }
+        )
+    }
 }
 
 @Composable

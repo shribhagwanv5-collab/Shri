@@ -2391,4 +2391,218 @@ class ExampleRobolectricTest {
     repo.adminSetReferralEnabled(true)
     assertEquals(true, repo.adminConfig.value.isReferralEnabled)
   }
+
+  @Test
+  fun `verify Car Racing Aviator and 50 unique games catalog with distinct logos names and admin controls`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val repo = GameRepository.getInstance(context)
+
+    // 1. Car Racing Aviator title & forced crash admin control
+    assertEquals("Car Racing Aviator", AppScreen.CAR_RACING.title)
+    repo.setCarRacingForcedCrash(3.75)
+    assertEquals(3.75, repo.adminConfig.value.carRacingForcedCrash ?: 0.0, 0.001)
+    repo.setCarRacingForcedCrash(null)
+    assertEquals(null, repo.adminConfig.value.carRacingForcedCrash)
+
+    // 2. 50 unique games catalog invariants (count = 50, unique IDs, unique names, unique logos)
+    val games = com.example.model.FiftyGamesCatalog.FIFTY_NEW_GAMES
+    assertEquals(50, games.size)
+    assertEquals(50, games.map { it.id }.distinct().size)
+    assertEquals(50, games.map { it.name }.distinct().size)
+    assertEquals(50, games.map { it.logoResId }.distinct().size)
+    games.forEach { def ->
+      assert(def.name.isNotBlank())
+      assert(def.logoResId != 0)
+      assertEquals(def, com.example.model.FiftyGamesCatalog.findById(def.id))
+    }
+
+    // 3. Individual & bulk Admin controls for the 50 new games
+    repo.toggleFiftyGame("g50_07", enabled = false)
+    assert("g50_07" in repo.adminConfig.value.disabledFiftyGameIds)
+    repo.toggleFiftyGame("g50_07", enabled = true)
+    assert("g50_07" !in repo.adminConfig.value.disabledFiftyGameIds)
+
+    repo.toggleAllFiftyGames(enabled = false)
+    assertEquals(50, repo.adminConfig.value.disabledFiftyGameIds.size)
+    repo.toggleAllFiftyGames(enabled = true)
+    assertEquals(0, repo.adminConfig.value.disabledFiftyGameIds.size)
+
+    repo.setFiftyGamesOutcomeMode("PLAYER_WIN")
+    assertEquals("PLAYER_WIN", repo.adminConfig.value.fiftyGamesOutcomeMode)
+    repo.setFiftyGamesOutcomeMode("FAIR")
+    assertEquals("FAIR", repo.adminConfig.value.fiftyGamesOutcomeMode)
+    repo.setFiftyGamesOutcomeMode("HOUSE_WIN")
+    assertEquals("HOUSE_WIN", repo.adminConfig.value.fiftyGamesOutcomeMode)
+  }
+
+  @Test
+  fun `verify master non aviator YES NO and RANDOM STEALTH control leaves aviator untouched`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val instanceField = GameRepository::class.java.getDeclaredField("instance")
+    instanceField.isAccessible = true
+    instanceField.set(null, null)
+
+    val repo = GameRepository.getInstance(context)
+
+    // Configure custom Aviator state to verify it is NEVER overwritten
+    repo.toggleNewGame("aviator", true)
+    repo.setAviatorOutcomeMode("PLAYER_WIN")
+    repo.setCrashMode(com.example.model.CrashControlMode.RIGGED_FIXED, 7.25)
+    val avSnap = repo.adminConfig.value
+
+    // 1. Option 1: YES (Player Wins across all non-Aviator games)
+    repo.setAllNonAviatorGamesControl("YES")
+    val yesCfg = repo.adminConfig.value
+    assertEquals("YES", yesCfg.nonAviatorMasterMode)
+    assertEquals("PLAYER_WIN", yesCfg.colorParityOutcomeMode)
+    assertEquals(true, yesCfg.colorParityPlayerWins)
+    assertEquals("PLAYER_WIN", yesCfg.bigSmallOutcomeMode)
+    assertEquals("PLAYER_WIN", yesCfg.spinOutcomeMode)
+    assertEquals(com.example.model.TeenPattiRigMode.PLAYER_WIN, yesCfg.teenPattiMode)
+    assertEquals(com.example.model.LudoRigMode.PLAYER_WIN, yesCfg.ludoRigMode)
+    assertEquals("PLAYER_WIN", yesCfg.carRacingOutcomeMode)
+    assertEquals("PLAYER_WIN", yesCfg.cricketOutcomeMode)
+    assertEquals("JACKPOT_777", yesCfg.fruitsOutcomeMode)
+    assertEquals("HIGH_FLY", yesCfg.eagleRigMode)
+    assertEquals("ALWAYS_WIN", yesCfg.minesRigMode)
+    assertEquals("PLAYER_WIN", yesCfg.blackjackOutcomeMode)
+    assertEquals("PLAYER_WIN", yesCfg.lotteryClub91Suite.k3OutcomeMode)
+    assertEquals("PLAYER_WIN", yesCfg.damanSuite.damanHiLoOutcomeMode)
+    assertEquals("PLAYER_WIN", yesCfg.winfixSuite.winfixExchangeOutcomeMode)
+    assertEquals("PLAYER_WIN", yesCfg.fiftyGamesOutcomeMode)
+    // Aviator untouched!
+    assertEquals(avSnap.isAviatorEnabled, yesCfg.isAviatorEnabled)
+    assertEquals(avSnap.aviatorOutcomeMode, yesCfg.aviatorOutcomeMode)
+    assertEquals(avSnap.aviatorPlayerWins, yesCfg.aviatorPlayerWins)
+    assertEquals(avSnap.crashMode, yesCfg.crashMode)
+    assertEquals(avSnap.fixedNextCrashValue, yesCfg.fixedNextCrashValue, 0.001)
+    assertEquals(avSnap.autoKillPlayer, yesCfg.autoKillPlayer)
+
+    // 2. Option 2: NO (Player Loses across all non-Aviator games)
+    repo.setAllNonAviatorGamesControl("NO")
+    val noCfg = repo.adminConfig.value
+    assertEquals("NO", noCfg.nonAviatorMasterMode)
+    assertEquals("HOUSE_WIN", noCfg.colorParityOutcomeMode)
+    assertEquals(false, noCfg.colorParityPlayerWins)
+    assertEquals(com.example.model.LudoRigMode.BOT_WIN, noCfg.ludoRigMode)
+    assertEquals("FORCE_LOSS", noCfg.fruitsOutcomeMode)
+    assertEquals("EARLY_CRASH", noCfg.eagleRigMode)
+    assertEquals("EARLY_BOMB", noCfg.minesRigMode)
+    assertEquals("HOUSE_WIN", noCfg.carRacingOutcomeMode)
+    assertEquals("HOUSE_WIN", noCfg.fiftyGamesOutcomeMode)
+    assertEquals("HOUSE_WIN", noCfg.winfixSuite.winfixBaccaratOutcomeMode)
+    assertEquals(avSnap.crashMode, noCfg.crashMode)
+    assertEquals(avSnap.fixedNextCrashValue, noCfg.fixedNextCrashValue, 0.001)
+
+    // 3. Option 3: RANDOM_STEALTH (Customer suspects nothing, player loses overall)
+    repo.setAllNonAviatorGamesControl("RANDOM_STEALTH")
+    val stealthCfg = repo.adminConfig.value
+    assertEquals("RANDOM_STEALTH", stealthCfg.nonAviatorMasterMode)
+    assertEquals("RANDOM_STEALTH", stealthCfg.carRacingOutcomeMode)
+    assertEquals("RANDOM_STEALTH", stealthCfg.fiftyGamesOutcomeMode)
+    assertEquals("HOUSE_WIN", stealthCfg.colorParityOutcomeMode)
+    assertEquals("EARLY_BOMB", stealthCfg.minesRigMode)
+    assertEquals(avSnap.crashMode, stealthCfg.crashMode)
+    assertEquals(avSnap.fixedNextCrashValue, stealthCfg.fixedNextCrashValue, 0.001)
+
+    // High-stake bets (>= 80) never trigger bait win under RANDOM_STEALTH
+    val reg = repo.registerUser(name = "Stealth Tester", mobile = "9833300011", pin = "1234")
+    assertEquals(true, reg.isSuccess)
+    repo.adminAdjustBalance("9833300011", 5000.0, isAdd = true)
+    repeat(10) {
+      assertEquals(true, repo.deductBetAmount(150.0, "50 New Game High Bet"))
+      assertEquals("RANDOM_STEALTH", repo.adminConfig.value.fiftyGamesOutcomeMode)
+      assertEquals(false, repo.adminConfig.value.colorParityPlayerWins)
+    }
+
+    // Small bets (< 80) stay overwhelmingly house-loss with occasional brief bait that resets
+    var smallBaitHits = 0
+    repeat(15) {
+      assertEquals(true, repo.deductBetAmount(20.0, "50 New Game Small Bet"))
+      if (repo.adminConfig.value.fiftyGamesOutcomeMode == "PLAYER_WIN") {
+        smallBaitHits++
+        repo.recordWin(30.0, "50 New Game Win")
+        assertEquals("RANDOM_STEALTH", repo.adminConfig.value.fiftyGamesOutcomeMode)
+      }
+    }
+    assert(smallBaitHits in 1..3) { "Expected rare subtle bait wins on small bets, got $smallBaitHits" }
+
+    // Persistence across repository reload
+    repo.setAllNonAviatorGamesControl("RANDOM_STEALTH")
+    instanceField.set(null, null)
+    val reloaded = GameRepository.getInstance(context)
+    assertEquals("RANDOM_STEALTH", reloaded.adminConfig.value.nonAviatorMasterMode)
+    assertEquals("RANDOM_STEALTH", reloaded.adminConfig.value.fiftyGamesOutcomeMode)
+  }
+
+  @Test
+  fun `verify aviator bet limit presets 20 50 80 100 and on off toggle`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val instanceField = GameRepository::class.java.getDeclaredField("instance")
+    instanceField.isAccessible = true
+    instanceField.set(null, null)
+
+    val repo = GameRepository.getInstance(context)
+    repo.setAdminMonitorMode(false)
+    val mobile = "9833399123"
+    assertEquals(true, repo.loginWithMobile(mobile, "Aviator Limit Tester").isSuccess)
+    repo.adminAdjustBalance(mobile, 5000.0, isAdd = true)
+
+    val provider = com.example.model.AviatorProvider.SPRIBE
+    repo.setAviatorProvider(provider)
+
+    // 1. Verify 20 / 50 / 80 / 100 presets enable the rule with exact limits
+    listOf(20.0, 50.0, 80.0, 100.0).forEach { preset ->
+      repo.setAviatorAutoCrashAbove(enabled = true, amount = preset, targetMultiplier = 1.10)
+      val cfg = repo.adminConfig.value
+      assertEquals(true, cfg.isAviatorAutoCrashAboveEnabled)
+      assertEquals(preset, cfg.aviatorAutoCrashAboveAmount, 0.001)
+      assertEquals(1.10, cfg.aviatorAutoCrashTargetValue, 0.001)
+      assertEquals("AUTO", cfg.aviatorOutcomeMode)
+      assertEquals(false, cfg.autoKillPlayer)
+    }
+
+    // 2. Verify persistence across repository reload
+    repo.setAviatorAutoCrashAbove(enabled = true, amount = 50.0, targetMultiplier = 1.02)
+    instanceField.set(null, null)
+    val reloaded = GameRepository.getInstance(context)
+    reloaded.setAdminMonitorMode(false)
+    assertEquals(true, reloaded.adminConfig.value.isAviatorAutoCrashAboveEnabled)
+    assertEquals(50.0, reloaded.adminConfig.value.aviatorAutoCrashAboveAmount, 0.001)
+    assertEquals(1.02, reloaded.adminConfig.value.aviatorAutoCrashTargetValue, 0.001)
+
+    assertEquals(true, reloaded.loginWithMobile(mobile, "Aviator Limit Tester").isSuccess)
+    reloaded.setAviatorProvider(provider)
+    reloaded.setAviatorStealthLoss(enabled = false)
+    reloaded.setCrashMode(com.example.model.CrashControlMode.HOUSE_PROFIT)
+    reloaded.setAviatorAutoCrashAbove(enabled = true, amount = 50.0, targetMultiplier = 1.02)
+
+    // 3. Bet equal to limit (<= 50) does NOT trigger bet-limit crash (falls through to HOUSE_PROFIT >= 1.04)
+    reloaded.resetAviatorToWaitingForTest(provider)
+    assertEquals(true, reloaded.placeAviatorBet(50.0, panelIndex = 1, targetProvider = provider))
+    reloaded.triggerAviatorTakeoffForTest(provider, multiplier = 1.01)
+    assertEquals(true, reloaded.aviatorTargetCrashDisplay.value >= 1.04)
+
+    // 4. Single bet strictly above limit (60 > 50) triggers bet-limit crash at configured target (1.02x)
+    reloaded.resetAviatorToWaitingForTest(provider)
+    assertEquals(true, reloaded.placeAviatorBet(60.0, panelIndex = 1, targetProvider = provider))
+    reloaded.triggerAviatorTakeoffForTest(provider, multiplier = 1.01)
+    assertEquals(1.02, reloaded.aviatorTargetCrashDisplay.value, 0.001)
+
+    // 5. Combined Panel 1 + Panel 2 bets strictly above limit (30 + 30 = 60 > 50) also trigger crash (1.10x)
+    reloaded.setAviatorAutoCrashAbove(enabled = true, amount = 50.0, targetMultiplier = 1.10)
+    reloaded.resetAviatorToWaitingForTest(provider)
+    assertEquals(true, reloaded.placeAviatorBet(30.0, panelIndex = 1, targetProvider = provider))
+    assertEquals(true, reloaded.placeAviatorBet(30.0, panelIndex = 2, targetProvider = provider))
+    reloaded.triggerAviatorTakeoffForTest(provider, multiplier = 1.01)
+    assertEquals(1.10, reloaded.aviatorTargetCrashDisplay.value, 0.001)
+
+    // 6. Explicit OFF disables bet-limit crash even for large bets (> 100)
+    reloaded.setAviatorAutoCrashAbove(enabled = false, amount = 50.0, targetMultiplier = 1.02)
+    assertEquals(false, reloaded.adminConfig.value.isAviatorAutoCrashAboveEnabled)
+    reloaded.resetAviatorToWaitingForTest(provider)
+    assertEquals(true, reloaded.placeAviatorBet(150.0, panelIndex = 1, targetProvider = provider))
+    reloaded.triggerAviatorTakeoffForTest(provider, multiplier = 1.01)
+    assertEquals(true, reloaded.aviatorTargetCrashDisplay.value >= 1.04)
+  }
 }

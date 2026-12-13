@@ -117,7 +117,7 @@ private fun getLogoDrawable(type: GameLogoType): Int {
         GameLogoType.TEEN_PATTI -> R.drawable.img_teenpatti_royal_logo
         GameLogoType.DRAGON_TIGER -> R.drawable.img_dragon_tiger_logo
         GameLogoType.COLOR_PARITY -> R.drawable.img_color_prediction_logo
-        GameLogoType.CAR_RACING -> R.drawable.img_car_racing_logo
+        GameLogoType.CAR_RACING -> R.drawable.img_car_racing_aviator_1797055157170
         GameLogoType.CRICKET_BETTING,
         GameLogoType.FANTASY_CRICKET -> R.drawable.img_cricket_fantasy_logo
         GameLogoType.GANESH_SPIN -> R.drawable.img_spin_wheel_logo
@@ -192,7 +192,7 @@ private fun getLogoDescription(type: GameLogoType): String {
         GameLogoType.TEEN_PATTI -> "Teen Patti Royal Logo"
         GameLogoType.DRAGON_TIGER -> "Dragon vs Tiger Logo"
         GameLogoType.COLOR_PARITY -> "Color Prediction Logo"
-        GameLogoType.CAR_RACING -> "Speed Car Racing Logo"
+        GameLogoType.CAR_RACING -> "Car Racing Aviator Logo"
         GameLogoType.CRICKET_BETTING -> "Live Cricket Betting Logo"
         GameLogoType.FANTASY_CRICKET -> "Fantasy Cricket Pro Logo"
         GameLogoType.GANESH_SPIN -> "51CLUB Royal Spin Logo"
@@ -266,24 +266,26 @@ private val luxuryLogoSheenBrush = Brush.linearGradient(
 
 @Composable
 fun GameLogoBadge(
-    type: GameLogoType,
+    type: GameLogoType = GameLogoType.CAR_RACING,
     size: Dp = 64.dp,
     showProviderTag: Boolean = false,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    @DrawableRes customDrawableRes: Int? = null,
+    customLabel: String? = null
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
     val sizePx = remember(size, density) {
         with(density) { size.roundToPx().coerceIn(72, 260) }
     }
-    val drawableRes = getLogoDrawable(type)
+    val drawableRes = customDrawableRes ?: getLogoDrawable(type)
     val imageRequest = remember(drawableRes, sizePx, context) {
         ImageRequest.Builder(context)
             .data(drawableRes)
             .size(sizePx, sizePx)
             .precision(Precision.INEXACT)
             .bitmapConfig(Bitmap.Config.RGB_565)
-            .memoryCacheKey("logo_${type.name}_$sizePx")
+            .memoryCacheKey("logo_${drawableRes}_$sizePx")
             .crossfade(false)
             .build()
     }
@@ -338,7 +340,7 @@ fun GameLogoBadge(
         ) {
             AsyncImage(
                 model = imageRequest,
-                contentDescription = getLogoDescription(type),
+                contentDescription = customLabel ?: getLogoDescription(type),
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )
@@ -358,7 +360,7 @@ fun GameLogoBadge(
                 modifier = Modifier.align(Alignment.BottomEnd)
             ) {
                 Text(
-                    text = getProviderName(type),
+                    text = customLabel ?: getProviderName(type),
                     color = GoldLight,
                     fontSize = 7.5.sp,
                     fontWeight = FontWeight.Black,
@@ -457,7 +459,7 @@ private fun getProviderName(type: GameLogoType): String {
         GameLogoType.SMARTSOFT_BALLOON, GameLogoType.BALLOON_GAME -> "SMARTSOFT"
         GameLogoType.EAGLE_AVIATOR -> "SKYKING"
         GameLogoType.COLOR_PARITY -> "CLUB"
-        GameLogoType.CAR_RACING -> "SPEED"
+        GameLogoType.CAR_RACING -> "AVIATOR"
         GameLogoType.CRICKET_BETTING -> "LIVE"
         GameLogoType.FANTASY_CRICKET -> "FANTASY"
         GameLogoType.GANESH_SPIN -> "51CLUB"
@@ -620,32 +622,33 @@ fun GameArtworkTile(
     liveBadge: String? = null,
     liveBadgeSlot: (@Composable BoxScope.() -> Unit)? = null,
     isFavorite: Boolean = false,
+    @DrawableRes customDrawableRes: Int? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val shape = remember { RoundedCornerShape(9.dp) }
+    val shape = remember { RoundedCornerShape(10.dp) }
+    val resolvedDrawableRes = customDrawableRes ?: type?.let { getLogoDrawable(it) }
 
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .aspectRatio(1.48f)
+            .aspectRatio(1.12f)
             .clip(shape)
-            .background(Color(0xFF141822))
+            .background(Color(0xFF101520))
             .border(
-                width = if (isFavorite) 1.4.dp else 0.75.dp,
-                color = if (isFavorite) GoldPrimary else Color.White.copy(alpha = 0.14f),
+                width = if (isFavorite) 1.4.dp else 0.9.dp,
+                color = if (isFavorite) GoldPrimary else Color.White.copy(alpha = 0.18f),
                 shape = shape
             )
     ) {
-        if (type != null) {
-            val drawableRes = getLogoDrawable(type)
-            val request = remember(drawableRes, context) {
+        if (resolvedDrawableRes != null) {
+            val request = remember(resolvedDrawableRes, context) {
                 ImageRequest.Builder(context)
-                    .data(drawableRes)
-                    .size(360, 240)
+                    .data(resolvedDrawableRes)
+                    .size(360, 260)
                     .precision(Precision.INEXACT)
                     .bitmapConfig(Bitmap.Config.RGB_565)
-                    .memoryCacheKey("tile_${type.name}_360x240")
+                    .memoryCacheKey("tile_${resolvedDrawableRes}_360x260")
                     .crossfade(false)
                     .build()
             }
@@ -653,12 +656,15 @@ fun GameArtworkTile(
                 model = request,
                 contentDescription = title,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(bottom = 22.dp)
             )
         } else {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .padding(bottom = 22.dp)
                     .background(Brush.linearGradient(fallbackGradient)),
                 contentAlignment = Alignment.Center
             ) {
@@ -675,22 +681,19 @@ fun GameArtworkTile(
             modifier = Modifier
                 .fillMaxWidth()
                 .align(Alignment.BottomCenter)
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            Color.Transparent,
-                            Color(0xCC0A0D14),
-                            Color(0xF5080A10)
-                        )
-                    )
+                .background(Color(0xF50B101B))
+                .border(
+                    width = 0.5.dp,
+                    color = GoldPrimary.copy(alpha = 0.25f)
                 )
-                .padding(horizontal = 6.dp, vertical = 4.dp)
+                .padding(horizontal = 6.dp, vertical = 4.dp),
+            contentAlignment = Alignment.Center
         ) {
             Text(
                 text = title,
                 color = Color.White,
-                fontWeight = FontWeight.Black,
-                fontSize = 10.sp,
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = 10.5.sp,
                 maxLines = 1,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
             )

@@ -226,11 +226,11 @@ fun HomeScreen(
                 logoType = null,
                 livePlayers = def.livePlayers,
                 enabled = def.id !in adminConfig.disabledFiftyGameIds,
-                customDrawableRes = def.logoResId,
+                customDrawableRes = def.luxuryBackdropResId,
                 fiftyGameId = def.id,
-                luxuryBackdropRes = def.luxuryBackdropResId,
-                isLuxuryCasino = true,
-                luxuryGlyph = def.crestGlyph
+                luxuryBackdropRes = null,
+                isLuxuryCasino = false,
+                luxuryGlyph = null
             )
         }
     }

@@ -90,9 +90,7 @@ fun FiftyGamePlayScreen(
                 }
 
                 GameLogoBadge(
-                    customDrawableRes = gameDef.logoResId,
-                    customLabel = "CASINO",
-                    luxuryBackdropRes = gameDef.luxuryBackdropResId,
+                    customDrawableRes = gameDef.luxuryBackdropResId,
                     size = 42.dp
                 )
 
@@ -161,9 +159,7 @@ fun FiftyGamePlayScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     GameLogoBadge(
-                        customDrawableRes = gameDef.logoResId,
-                        customLabel = "CASINO",
-                        luxuryBackdropRes = gameDef.luxuryBackdropResId,
+                        customDrawableRes = gameDef.luxuryBackdropResId,
                         size = 58.dp
                     )
                     Spacer(modifier = Modifier.width(12.dp))

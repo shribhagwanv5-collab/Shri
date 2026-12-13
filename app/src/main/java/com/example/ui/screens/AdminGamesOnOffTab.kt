@@ -121,9 +121,9 @@ fun GamesOnOffControlTab(
                 logoType = null,
                 category = "250 CASINO • ${def.category}",
                 isEnabled = def.id !in config.disabledFiftyGameIds,
-                customDrawableRes = def.logoResId,
+                customDrawableRes = def.luxuryBackdropResId,
                 isFiftyGame = true,
-                luxuryBackdropRes = def.luxuryBackdropResId
+                luxuryBackdropRes = null
             )
         }
     }

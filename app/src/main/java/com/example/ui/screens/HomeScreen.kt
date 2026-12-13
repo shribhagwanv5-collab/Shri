@@ -97,7 +97,10 @@ data class FeaturedGameItem(
     val enabled: Boolean,
     val aviatorProvider: AviatorProvider? = null,
     @DrawableRes val customDrawableRes: Int? = null,
-    val fiftyGameId: String? = null
+    val fiftyGameId: String? = null,
+    @DrawableRes val luxuryBackdropRes: Int? = null,
+    val isLuxuryCasino: Boolean = false,
+    val luxuryGlyph: String? = null
 )
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -224,7 +227,10 @@ fun HomeScreen(
                 livePlayers = def.livePlayers,
                 enabled = def.id !in adminConfig.disabledFiftyGameIds,
                 customDrawableRes = def.logoResId,
-                fiftyGameId = def.id
+                fiftyGameId = def.id,
+                luxuryBackdropRes = def.luxuryBackdropResId,
+                isLuxuryCasino = true,
+                luxuryGlyph = def.crestGlyph
             )
         }
     }
@@ -510,7 +516,7 @@ fun HomeScreen(
                 val categories = remember(favoriteRoutes.size, strings) {
                     listOf(
                         "ALL" to "SMART",
-                        "50_NEW" to "50 NEW ⭐",
+                        "50_NEW" to "250 CASINO 👑",
                         "CRICKET" to "CRICKET 🏏",
                         "CRASH" to "CRASH",
                         "CASINO" to "CASINO",
@@ -623,7 +629,11 @@ fun HomeScreen(
                                 title = game.title,
                                 fallbackIcon = game.icon,
                                 fallbackGradient = game.gradient,
+                                liveBadge = if (game.isLuxuryCasino) game.livePlayers else null,
                                 customDrawableRes = game.customDrawableRes,
+                                luxuryBackdropRes = game.luxuryBackdropRes,
+                                isLuxuryCasino = game.isLuxuryCasino,
+                                luxuryGlyph = game.luxuryGlyph,
                                 liveBadgeSlot = if (aviatorProvider != null && repository != null) {
                                     {
                                         AviatorTileLiveBadge(

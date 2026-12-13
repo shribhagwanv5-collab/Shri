@@ -6,6 +6,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -271,7 +272,8 @@ fun GameLogoBadge(
     showProviderTag: Boolean = false,
     modifier: Modifier = Modifier,
     @DrawableRes customDrawableRes: Int? = null,
-    customLabel: String? = null
+    customLabel: String? = null,
+    @DrawableRes luxuryBackdropRes: Int? = null
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -289,6 +291,18 @@ fun GameLogoBadge(
             .crossfade(false)
             .build()
     }
+    val backdropRequest = remember(luxuryBackdropRes, sizePx, context) {
+        luxuryBackdropRes?.let { res ->
+            ImageRequest.Builder(context)
+                .data(res)
+                .size(sizePx, sizePx)
+                .precision(Precision.INEXACT)
+                .bitmapConfig(Bitmap.Config.RGB_565)
+                .memoryCacheKey("luxbg_${res}_$sizePx")
+                .crossfade(false)
+                .build()
+        }
+    }
 
     val cornerRadius = when {
         size >= 60.dp -> 16.dp
@@ -300,8 +314,8 @@ fun GameLogoBadge(
     val innerShape = remember(innerRadius) { RoundedCornerShape(innerRadius) }
     val borderWidth = if (size >= 44.dp) 1.75.dp else 1.25.dp
 
-    val luxuryGoldBezel = remember(type) {
-        val accent = getBorderColor(type)
+    val luxuryGoldBezel = remember(type, luxuryBackdropRes) {
+        val accent = if (luxuryBackdropRes != null) GoldPrimary else getBorderColor(type)
         Brush.linearGradient(
             listOf(
                 GoldCream,
@@ -336,14 +350,54 @@ fun GameLogoBadge(
                     width = 0.8.dp,
                     color = ChampagneGold.copy(alpha = 0.55f),
                     shape = innerShape
-                )
+                ),
+            contentAlignment = Alignment.Center
         ) {
-            AsyncImage(
-                model = imageRequest,
-                contentDescription = customLabel ?: getLogoDescription(type),
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
+            if (backdropRequest != null) {
+                AsyncImage(
+                    model = backdropRequest,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.radialGradient(
+                                listOf(
+                                    Color(0xAA080B12),
+                                    Color(0x55080B12)
+                                )
+                            )
+                        )
+                )
+                Box(
+                    modifier = Modifier
+                        .size(size * 0.64f)
+                        .clip(CircleShape)
+                        .background(Color(0xE60B0E17))
+                        .border(1.2.dp, GoldPrimary, CircleShape)
+                        .padding(3.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    AsyncImage(
+                        model = imageRequest,
+                        contentDescription = customLabel ?: getLogoDescription(type),
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(CircleShape)
+                    )
+                }
+            } else {
+                AsyncImage(
+                    model = imageRequest,
+                    contentDescription = customLabel ?: getLogoDescription(type),
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
 
             Box(
                 modifier = Modifier
@@ -623,25 +677,148 @@ fun GameArtworkTile(
     liveBadgeSlot: (@Composable BoxScope.() -> Unit)? = null,
     isFavorite: Boolean = false,
     @DrawableRes customDrawableRes: Int? = null,
+    @DrawableRes luxuryBackdropRes: Int? = null,
+    isLuxuryCasino: Boolean = false,
+    luxuryGlyph: String? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val shape = remember { RoundedCornerShape(10.dp) }
+    val shape = remember { RoundedCornerShape(12.dp) }
     val resolvedDrawableRes = customDrawableRes ?: type?.let { getLogoDrawable(it) }
+    val luxuryFrameBrush = remember {
+        Brush.linearGradient(
+            listOf(
+                GoldCream,
+                GoldPrimary,
+                GoldBronze,
+                GoldLight,
+                GoldCream
+            )
+        )
+    }
+    val footerHeight = if (isLuxuryCasino) 28.dp else 22.dp
 
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .aspectRatio(1.12f)
+            .aspectRatio(1.08f)
             .clip(shape)
-            .background(Color(0xFF101520))
-            .border(
-                width = if (isFavorite) 1.4.dp else 0.9.dp,
-                color = if (isFavorite) GoldPrimary else Color.White.copy(alpha = 0.18f),
-                shape = shape
+            .background(Color(0xFF0A0D16))
+            .then(
+                if (isLuxuryCasino || isFavorite) {
+                    Modifier.border(
+                        width = if (isFavorite) 1.6.dp else 1.25.dp,
+                        brush = luxuryFrameBrush,
+                        shape = shape
+                    )
+                } else {
+                    Modifier.border(
+                        width = 0.9.dp,
+                        color = Color.White.copy(alpha = 0.18f),
+                        shape = shape
+                    )
+                }
             )
     ) {
-        if (resolvedDrawableRes != null) {
+        if (isLuxuryCasino && luxuryBackdropRes != null) {
+            val backdropRequest = remember(luxuryBackdropRes, context) {
+                ImageRequest.Builder(context)
+                    .data(luxuryBackdropRes)
+                    .size(360, 260)
+                    .precision(Precision.INEXACT)
+                    .bitmapConfig(Bitmap.Config.RGB_565)
+                    .memoryCacheKey("luxtile_${luxuryBackdropRes}_360x260")
+                    .crossfade(false)
+                    .build()
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(bottom = footerHeight),
+                contentAlignment = Alignment.Center
+            ) {
+                AsyncImage(
+                    model = backdropRequest,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    Color(0x44070910),
+                                    Color(0x66070910),
+                                    Color(0xC8080A12)
+                                )
+                            )
+                        )
+                )
+                // 24K Gold Luxury Crest Medallion in center
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(
+                            Brush.radialGradient(
+                                listOf(Color(0xF0181308), Color(0xF5090B12))
+                            )
+                        )
+                        .border(1.5.dp, luxuryFrameBrush, CircleShape)
+                        .padding(3.5.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (resolvedDrawableRes != null) {
+                        val crestRequest = remember(resolvedDrawableRes, context) {
+                            ImageRequest.Builder(context)
+                                .data(resolvedDrawableRes)
+                                .size(120, 120)
+                                .precision(Precision.INEXACT)
+                                .bitmapConfig(Bitmap.Config.RGB_565)
+                                .memoryCacheKey("crest_${resolvedDrawableRes}_120")
+                                .crossfade(false)
+                                .build()
+                        }
+                        AsyncImage(
+                            model = crestRequest,
+                            contentDescription = title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(CircleShape)
+                        )
+                    } else {
+                        androidx.compose.material3.Icon(
+                            imageVector = fallbackIcon,
+                            contentDescription = title,
+                            tint = GoldLight,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+
+                if (!luxuryGlyph.isNullOrBlank()) {
+                    Surface(
+                        color = Color(0xEA0B0D16),
+                        shape = CircleShape,
+                        border = BorderStroke(0.8.dp, GoldPrimary),
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .offset(x = 16.dp, y = 15.dp)
+                    ) {
+                        Text(
+                            text = luxuryGlyph,
+                            color = GoldLight,
+                            fontSize = 8.5.sp,
+                            fontWeight = FontWeight.Black,
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                        )
+                    }
+                }
+            }
+        } else if (resolvedDrawableRes != null) {
             val request = remember(resolvedDrawableRes, context) {
                 ImageRequest.Builder(context)
                     .data(resolvedDrawableRes)
@@ -658,13 +835,13 @@ fun GameArtworkTile(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(bottom = 22.dp)
+                    .padding(bottom = footerHeight)
             )
         } else {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(bottom = 22.dp)
+                    .padding(bottom = footerHeight)
                     .background(Brush.linearGradient(fallbackGradient)),
                 contentAlignment = Alignment.Center
             ) {
@@ -677,51 +854,119 @@ fun GameArtworkTile(
             }
         }
 
+        // Bottom Nameplate (Luxury Casino Nameplate when isLuxuryCasino = true)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
+                .height(footerHeight)
                 .align(Alignment.BottomCenter)
-                .background(Color(0xF50B101B))
-                .border(
-                    width = 0.5.dp,
-                    color = GoldPrimary.copy(alpha = 0.25f)
+                .background(
+                    if (isLuxuryCasino) {
+                        Brush.horizontalGradient(
+                            listOf(Color(0xFA090B12), Color(0xFA1B1407), Color(0xFA090B12))
+                        )
+                    } else {
+                        Brush.horizontalGradient(listOf(Color(0xF50B101B), Color(0xF50B101B)))
+                    }
                 )
-                .padding(horizontal = 6.dp, vertical = 4.dp),
-            contentAlignment = Alignment.Center
         ) {
-            Text(
-                text = title,
-                color = Color.White,
-                fontWeight = FontWeight.ExtraBold,
-                fontSize = 10.5.sp,
-                maxLines = 1,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(if (isLuxuryCasino) 0.9.dp else 0.5.dp)
+                    .align(Alignment.TopCenter)
+                    .background(
+                        if (isLuxuryCasino) luxuryFrameBrush
+                        else Brush.horizontalGradient(listOf(GoldPrimary.copy(alpha = 0.25f), GoldPrimary.copy(alpha = 0.25f)))
+                    )
             )
+            if (isLuxuryCasino) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 5.dp, vertical = 2.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Text(
+                        text = title,
+                        color = GoldCream,
+                        fontWeight = FontWeight.Black,
+                        fontSize = 9.8.sp,
+                        lineHeight = 11.sp,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "♛ CASINO VIP",
+                        color = GoldPrimary,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 7.sp,
+                        letterSpacing = 0.6.sp,
+                        lineHeight = 8.sp,
+                        maxLines = 1
+                    )
+                }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 6.dp, vertical = 3.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = title,
+                        color = Color.White,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 10.5.sp,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                    )
+                }
+            }
         }
 
         if (liveBadgeSlot != null) {
             liveBadgeSlot()
         } else if (!liveBadge.isNullOrBlank()) {
             Surface(
-                color = Color(0xCC0B101B),
-                shape = RoundedCornerShape(4.dp),
-                border = BorderStroke(0.6.dp, NeonGreen.copy(alpha = 0.75f)),
+                color = Color(0xD9090B12),
+                shape = RoundedCornerShape(5.dp),
+                border = BorderStroke(0.7.dp, if (isLuxuryCasino) GoldPrimary.copy(alpha = 0.8f) else NeonGreen.copy(alpha = 0.75f)),
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .padding(4.dp)
             ) {
                 Text(
                     text = liveBadge,
-                    color = NeonGreen,
+                    color = if (isLuxuryCasino) GoldLight else NeonGreen,
                     fontWeight = FontWeight.Black,
-                    fontSize = 8.sp,
+                    fontSize = 7.5.sp,
                     maxLines = 1,
                     modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
                 )
             }
         }
 
-        if (isFavorite) {
+        if (isLuxuryCasino) {
+            Surface(
+                color = Color(0xE60B0E17),
+                shape = RoundedCornerShape(5.dp),
+                border = BorderStroke(0.75.dp, GoldPrimary),
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(4.dp)
+            ) {
+                Text(
+                    text = if (isFavorite) "★ CASINO" else "CASINO",
+                    color = GoldPrimary,
+                    fontWeight = FontWeight.Black,
+                    fontSize = 7.sp,
+                    letterSpacing = 0.5.sp,
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                )
+            }
+        } else if (isFavorite) {
             Surface(
                 color = Color(0xCC0B101B),
                 shape = RoundedCornerShape(4.dp),

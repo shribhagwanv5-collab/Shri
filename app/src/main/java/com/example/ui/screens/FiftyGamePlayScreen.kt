@@ -91,22 +91,24 @@ fun FiftyGamePlayScreen(
 
                 GameLogoBadge(
                     customDrawableRes = gameDef.logoResId,
-                    customLabel = gameDef.category,
-                    size = 40.dp
+                    customLabel = "CASINO",
+                    luxuryBackdropRes = gameDef.luxuryBackdropResId,
+                    size = 42.dp
                 )
 
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = gameDef.name.uppercase(),
-                        color = accent,
+                        color = GoldCream,
                         fontWeight = FontWeight.Black,
                         fontSize = 14.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "${gameDef.engineType.displayLabel} • ${gameDef.livePlayers}",
-                        color = TextSecondary,
+                        text = "♛ CASINO VIP • ${gameDef.engineType.displayLabel} • ${gameDef.livePlayers}",
+                        color = GoldPrimary,
+                        fontWeight = FontWeight.Bold,
                         fontSize = 10.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -160,26 +162,29 @@ fun FiftyGamePlayScreen(
                 ) {
                     GameLogoBadge(
                         customDrawableRes = gameDef.logoResId,
-                        size = 56.dp
+                        customLabel = "CASINO",
+                        luxuryBackdropRes = gameDef.luxuryBackdropResId,
+                        size = 58.dp
                     )
                     Spacer(modifier = Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 text = gameDef.name,
-                                color = Color.White,
+                                color = GoldCream,
                                 fontWeight = FontWeight.Black,
-                                fontSize = 16.sp
+                                fontSize = 16.sp,
+                                modifier = Modifier.weight(1f, fill = false)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Surface(
-                                color = accent.copy(alpha = 0.22f),
+                                color = Color(0xCC0B0E17),
                                 shape = RoundedCornerShape(6.dp),
-                                border = BorderStroke(0.8.dp, accent.copy(alpha = 0.7f))
+                                border = BorderStroke(0.9.dp, GoldPrimary)
                             ) {
                                 Text(
-                                    text = gameDef.badgeTag,
-                                    color = accent,
+                                    text = "♛ CASINO #${gameDef.number}",
+                                    color = GoldPrimary,
                                     fontWeight = FontWeight.Black,
                                     fontSize = 9.sp,
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
@@ -189,7 +194,7 @@ fun FiftyGamePlayScreen(
                         Spacer(modifier = Modifier.height(3.dp))
                         Text(
                             text = gameDef.tagline,
-                            color = Color.White.copy(alpha = 0.85f),
+                            color = Color.White.copy(alpha = 0.88f),
                             fontSize = 11.sp,
                             lineHeight = 15.sp
                         )

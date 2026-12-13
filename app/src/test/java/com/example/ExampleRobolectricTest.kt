@@ -2404,26 +2404,30 @@ class ExampleRobolectricTest {
     repo.setCarRacingForcedCrash(null)
     assertEquals(null, repo.adminConfig.value.carRacingForcedCrash)
 
-    // 2. 50 unique games catalog invariants (count = 50, unique IDs, unique names, unique logos)
+    // 2. 250 unique luxury casino games catalog invariants (count = 250, unique IDs, unique names, luxury logos & backdrops)
     val games = com.example.model.FiftyGamesCatalog.FIFTY_NEW_GAMES
-    assertEquals(50, games.size)
-    assertEquals(50, games.map { it.id }.distinct().size)
-    assertEquals(50, games.map { it.name }.distinct().size)
+    assertEquals(250, games.size)
+    assertEquals(250, games.map { it.id }.distinct().size)
+    assertEquals(250, games.map { it.name }.distinct().size)
+    assertEquals(250, games.map { it.number }.distinct().size)
     assertEquals(50, games.map { it.logoResId }.distinct().size)
+    assert(games.map { it.luxuryBackdropResId }.distinct().size >= 10)
     games.forEach { def ->
       assert(def.name.isNotBlank())
       assert(def.logoResId != 0)
+      assert(def.luxuryBackdropResId != 0)
+      assert(def.crestGlyph.isNotBlank())
       assertEquals(def, com.example.model.FiftyGamesCatalog.findById(def.id))
     }
 
-    // 3. Individual & bulk Admin controls for the 50 new games
-    repo.toggleFiftyGame("g50_07", enabled = false)
-    assert("g50_07" in repo.adminConfig.value.disabledFiftyGameIds)
-    repo.toggleFiftyGame("g50_07", enabled = true)
-    assert("g50_07" !in repo.adminConfig.value.disabledFiftyGameIds)
+    // 3. Individual & bulk Admin controls for the 250 luxury casino games
+    repo.toggleFiftyGame("g250_150", enabled = false)
+    assert("g250_150" in repo.adminConfig.value.disabledFiftyGameIds)
+    repo.toggleFiftyGame("g250_150", enabled = true)
+    assert("g250_150" !in repo.adminConfig.value.disabledFiftyGameIds)
 
     repo.toggleAllFiftyGames(enabled = false)
-    assertEquals(50, repo.adminConfig.value.disabledFiftyGameIds.size)
+    assertEquals(250, repo.adminConfig.value.disabledFiftyGameIds.size)
     repo.toggleAllFiftyGames(enabled = true)
     assertEquals(0, repo.adminConfig.value.disabledFiftyGameIds.size)
 
@@ -2604,5 +2608,67 @@ class ExampleRobolectricTest {
     assertEquals(true, reloaded.placeAviatorBet(150.0, panelIndex = 1, targetProvider = provider))
     reloaded.triggerAviatorTakeoffForTest(provider, multiplier = 1.01)
     assertEquals(true, reloaded.aviatorTargetCrashDisplay.value >= 1.04)
+  }
+
+  @Test
+  fun `verify player receives system notification and in app alert when deposit approved`() {
+    val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+    org.robolectric.Shadows.shadowOf(app).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+    val nm = app.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+    val shadowNm = org.robolectric.Shadows.shadowOf(nm)
+    nm.cancelAll()
+
+    val instanceField = GameRepository::class.java.getDeclaredField("instance")
+    instanceField.isAccessible = true
+    instanceField.set(null, null)
+
+    val repo = GameRepository.getInstance(app)
+    repo.setAdminMonitorMode(false)
+
+    val mobile = "9833355577"
+    assertEquals(true, repo.loginWithMobile(mobile, "Deposit Notif Tester").isSuccess)
+    repo.dismissApprovedDepositPopup()
+
+    // 1. Player submits Add Money deposit request (status = PENDING)
+    val submitted = repo.depositViaGateway(
+      amount = 500.0,
+      utrNumber = "UTR8877665544",
+      paymentMethod = "PhonePe UPI"
+    )
+    assertEquals(true, submitted)
+
+    val pendingTxn = repo.transactions.value.firstOrNull {
+      it.userMobile == mobile &&
+        it.type == com.example.model.TransactionType.DEPOSIT &&
+        it.status == com.example.model.TransactionStatus.PENDING
+    }
+    assertNotNull(pendingTxn)
+    // Before approval: no approved popup and no approved system notification yet
+    assertEquals(null, repo.approvedDepositPopup.value)
+    assertEquals(0, shadowNm.allNotifications.size)
+
+    // 2. Deposit gets APPROVED -> Player must receive System Notification + In-App Alert + Popup
+    repo.approveTransaction(pendingTxn!!.id, agentRemark = "Success")
+
+    val popup = repo.approvedDepositPopup.value
+    assertNotNull(popup)
+    assertEquals(pendingTxn.id, popup?.txnId)
+    assertEquals(500.0, popup?.amount ?: 0.0, 0.001)
+
+    val approvedInApp = repo.inAppNotifications.value.firstOrNull {
+      it.badgeText == "APPROVED" && it.message.contains(pendingTxn.id)
+    }
+    assertNotNull(approvedInApp)
+    assertEquals(true, approvedInApp?.title?.contains("500.00") == true)
+    assertNotNull(repo.activeInAppBanner.value)
+
+    val sysNotifs = shadowNm.allNotifications
+    assertEquals(1, sysNotifs.size)
+    val sysTitle = sysNotifs.first().extras.getCharSequence(android.app.Notification.EXTRA_TITLE)?.toString() ?: ""
+    assertEquals(true, sysTitle.contains("500.00") && sysTitle.contains("Approved"))
+
+    // 3. Duplicate approval / re-reconcile does not re-fire system notification
+    repo.approveTransaction(pendingTxn.id, agentRemark = "Success")
+    assertEquals(1, shadowNm.allNotifications.size)
   }
 }

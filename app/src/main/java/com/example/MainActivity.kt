@@ -55,12 +55,17 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         LuxuryImageLoader.ensureInitialized(applicationContext)
+        com.example.util.PlayerDepositNotificationHelper.ensureChannel(applicationContext)
         configureAppCheck(this, intent)
         enableEdgeToEdge()
 
         val repository = GameRepository.getInstance(applicationContext)
         repository.setMiningOnlyMode(false)
         handleReferralIntent(intent, repository)
+        val openWalletHistoryOnLaunch = intent?.getBooleanExtra(
+            com.example.util.PlayerDepositNotificationHelper.EXTRA_OPEN_WALLET_HISTORY,
+            false
+        ) == true
 
         setContent {
             val darkThemeKey by repository.darkThemeKey.collectAsState()
@@ -69,7 +74,10 @@ class MainActivity : FragmentActivity() {
             val appStrings = remember(appLanguage) { AppLocalizer.forCode(appLanguage) }
             CompositionLocalProvider(LocalAppStrings provides appStrings) {
                 MyApplicationTheme(darkTheme = true, themeStyle = themeStyle) {
-                    MainAppRoot(repository = repository)
+                    MainAppRoot(
+                        repository = repository,
+                        openWalletHistoryOnLaunch = openWalletHistoryOnLaunch
+                    )
                 }
             }
         }
@@ -94,20 +102,26 @@ class MainActivity : FragmentActivity() {
 }
 
 @Composable
-fun MainAppRoot(repository: GameRepository) {
+fun MainAppRoot(
+    repository: GameRepository,
+    openWalletHistoryOnLaunch: Boolean = false
+) {
     val currentUser by repository.currentUser.collectAsState()
     val adminConfig by repository.adminConfig.collectAsState()
     val biometricAppLockEnabled by repository.biometricAppLockEnabled.collectAsState()
     val strings = LocalAppStrings.current
     val lockContext = LocalContext.current
 
-    var currentScreen by remember { mutableStateOf(AppScreen.HOME) }
+    var currentScreen by remember {
+        mutableStateOf(if (openWalletHistoryOnLaunch) AppScreen.WALLET_HISTORY else AppScreen.HOME)
+    }
     var selectedFiftyGameId by remember { mutableStateOf("g50_01") }
     var showSupportDialog by remember { mutableStateOf(false) }
     var supportInitialTab by remember { mutableIntStateOf(0) }
     var showNotificationsDialog by remember { mutableStateOf(false) }
     var showFirstDepositPopup by remember { mutableStateOf(false) }
     var hasAutoShownPopupThisSession by remember { mutableStateOf(false) }
+    var hasRequestedNotifPermThisSession by remember { mutableStateOf(false) }
     var prefillDepositAmount by remember { mutableStateOf<Double?>(null) }
     var isVaultLocked by remember { mutableStateOf(biometricAppLockEnabled && currentUser != null) }
 
@@ -118,6 +132,24 @@ fun MainAppRoot(repository: GameRepository) {
     val unreadNotificationCount = remember(inAppNotifications) { inAppNotifications.count { !it.isRead } }
 
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    val playerNotifPermissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            com.example.util.PlayerDepositNotificationHelper.ensureChannel(lockContext)
+        }
+    }
+
+    LaunchedEffect(currentUser?.mobileNumber) {
+        if (currentUser != null && !hasRequestedNotifPermThisSession &&
+            android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU
+        ) {
+            hasRequestedNotifPermThisSession = true
+            if (!com.example.util.PlayerDepositNotificationHelper.hasNotificationPermission(lockContext)) {
+                playerNotifPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
 
     LaunchedEffect(activeInAppBanner?.id) {
         if (activeInAppBanner != null) {

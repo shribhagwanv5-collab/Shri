@@ -319,6 +319,79 @@ class GameRepository private constructor(private val context: Context) {
         }
     }
 
+    private fun normalizedPhoneKey(mobile: String): String {
+        val digits = mobile.filter { it.isDigit() }.takeLast(10)
+        return if (digits.length >= 7) digits else mobile.trim()
+    }
+
+    private fun loadPrefsIdList(key: String): MutableList<String> {
+        val raw = prefs.getString(key, "") ?: ""
+        return raw.split(",").filter { it.isNotBlank() }.toMutableList()
+    }
+
+    private fun trackPlayerPendingDeposit(mobile: String, txnId: String) {
+        val norm = normalizedPhoneKey(mobile)
+        if (norm.isBlank() || txnId.isBlank()) return
+        synchronized(txnRingtoneLock) {
+            val key = "player_tracked_dep_$norm"
+            val list = loadPrefsIdList(key)
+            if (!list.contains(txnId)) {
+                list.add(txnId)
+                val trimmed = if (list.size > 120) list.takeLast(120) else list
+                prefs.edit().putString(key, trimmed.joinToString(",")).apply()
+            }
+        }
+    }
+
+    private fun isPlayerTrackedDeposit(mobile: String, txnId: String): Boolean {
+        val norm = normalizedPhoneKey(mobile)
+        if (norm.isBlank() || txnId.isBlank()) return false
+        return loadPrefsIdList("player_tracked_dep_$norm").contains(txnId)
+    }
+
+    private fun hasPlayerNotifiedApprovedTxn(mobile: String, txnId: String): Boolean {
+        val norm = normalizedPhoneKey(mobile)
+        if (norm.isBlank() || txnId.isBlank()) return false
+        return loadPrefsIdList("player_notified_approved_$norm").contains(txnId)
+    }
+
+    private fun markPlayerNotifiedApprovedTxn(mobile: String, txnId: String) {
+        val norm = normalizedPhoneKey(mobile)
+        if (norm.isBlank() || txnId.isBlank()) return
+        val notifKey = "player_notified_approved_$norm"
+        val notifiedList = loadPrefsIdList(notifKey)
+        if (!notifiedList.contains(txnId)) {
+            notifiedList.add(txnId)
+            val trimmed = if (notifiedList.size > 150) notifiedList.takeLast(150) else notifiedList
+            prefs.edit().putString(notifKey, trimmed.joinToString(",")).apply()
+        }
+        val trackKey = "player_tracked_dep_$norm"
+        val trackedList = loadPrefsIdList(trackKey)
+        if (trackedList.remove(txnId)) {
+            prefs.edit().putString(trackKey, trackedList.joinToString(",")).apply()
+        }
+    }
+
+    private fun reconcilePlayerApprovedDepositNotifications(user: User?) {
+        if (isAdminMonitorOnly || user == null) return
+        val mobile = user.mobileNumber
+        if (mobile.isBlank()) return
+        val matchingApproved = _transactions.value.filter { txn ->
+            txn.type == TransactionType.DEPOSIT &&
+                txn.status == TransactionStatus.APPROVED &&
+                isSameNormalizedMobile(txn.userMobile, mobile) &&
+                !hasPlayerNotifiedApprovedTxn(mobile, txn.id) &&
+                (isPlayerTrackedDeposit(mobile, txn.id) || txn.timestamp >= sessionStartTimeMs - 300_000L)
+        }
+        matchingApproved.forEach { txn ->
+            maybeEmitPaymentRingtoneForTxn(
+                txn = txn,
+                prevStatus = TransactionStatus.PENDING,
+                fromCloudSnapshot = true
+            )
+        }
+    }
+
     private fun maybeEmitPaymentRingtoneForTxn(
         txn: TransactionRecord,
         prevStatus: TransactionStatus?,
@@ -337,16 +410,18 @@ class GameRepository private constructor(private val context: Context) {
                 isRecentEnough &&
                 !hasAdminAlertedTxnLocked(txn.id)
         } else {
-            // Player / Game APK Congratulations popup when deposit is approved
+            // Player / Game APK notification + Congratulations popup when deposit is approved
             val belongsToActivePlayer = activeUserMobile.isNotBlank() &&
                 isSameNormalizedMobile(txn.userMobile, activeUserMobile)
+            val alreadyNotified = belongsToActivePlayer && hasPlayerNotifiedApprovedTxn(activeUserMobile, txn.id)
+            val wasTrackedPending = belongsToActivePlayer && isPlayerTrackedDeposit(activeUserMobile, txn.id)
             val isNewApprovedDeposit = prevStatus == null &&
                 txn.status == TransactionStatus.APPROVED &&
-                (!fromCloudSnapshot || txn.timestamp >= sessionStartTimeMs - 15_000L)
+                (!fromCloudSnapshot || wasTrackedPending || txn.timestamp >= sessionStartTimeMs - 300_000L)
             val transitionedToApproved = prevStatus != null &&
                 prevStatus != TransactionStatus.APPROVED &&
                 txn.status == TransactionStatus.APPROVED
-            belongsToActivePlayer && (isNewApprovedDeposit || transitionedToApproved)
+            belongsToActivePlayer && !alreadyNotified && (isNewApprovedDeposit || transitionedToApproved)
         }
 
         val event = synchronized(txnRingtoneLock) {
@@ -356,6 +431,8 @@ class GameRepository private constructor(private val context: Context) {
             if (!emittedRingtoneKeys.add(dedupKey)) return@synchronized null
             if (adminMode) {
                 recordAdminAlertedTxnLocked(txn.id)
+            } else {
+                markPlayerNotifiedApprovedTxn(activeUserMobile, txn.id)
             }
             PaymentRingtoneEvent(
                 eventId = "RING-${txn.id}-${txn.status.name}",
@@ -385,6 +462,21 @@ class GameRepository private constructor(private val context: Context) {
             }
         } else {
             _approvedDepositPopup.value = event
+            val amtLabel = String.format(java.util.Locale.US, "%.2f", event.amount)
+            pushInAppNotification(
+                title = "✅ ₹$amtLabel Add Money Approved!",
+                message = "Aapka deposit (${event.txnId}) approve ho gaya & Game Wallet me credit ho gaya hai.",
+                category = InAppNotificationCategory.WALLET,
+                badgeText = "APPROVED",
+                targetRoute = "WALLET_HISTORY"
+            )
+            com.example.util.PlayerDepositNotificationHelper.showDepositApprovedNotification(
+                context = context.applicationContext,
+                event = event
+            )
+            scope.launch(Dispatchers.Main) {
+                runCatching { com.example.util.CasinoSoundEffects.playBigWin() }
+            }
         }
     }
 
@@ -2315,6 +2407,7 @@ class GameRepository private constructor(private val context: Context) {
         if (restored != null && !restored.isFrozen) {
             _currentUser.value = restored
             setupUserDocListener(restored.mobileNumber)
+            reconcilePlayerApprovedDepositNotifications(restored)
         }
     }
 
@@ -4694,6 +4787,7 @@ class GameRepository private constructor(private val context: Context) {
             syncUserToCloud(loggedIn)
             setupUserDocListener(loggedIn.mobileNumber)
             saveUserLocal(loggedIn)
+            reconcilePlayerApprovedDepositNotifications(loggedIn)
             return Result.success(loggedIn)
         } else {
             // Auto register if user does not exist yet
@@ -4900,6 +4994,7 @@ class GameRepository private constructor(private val context: Context) {
         prefs.edit().putString("active_session_mobile", user.mobileNumber).commit()
         logAudit("USER_LOGIN", user.mobileNumber, "User logged in. Game ID ${user.id}, Balance ₹${user.wallet.totalBalance}")
         saveUserLocal(user)
+        reconcilePlayerApprovedDepositNotifications(user)
 
         if (isBrandNewLocal && firestore != null) {
             // Check Firestore first (by docId or mobileNumber field) so returning old users restore name, ID & balance
@@ -7847,6 +7942,7 @@ class GameRepository private constructor(private val context: Context) {
             agentRemark = "Awaiting Admin Verification"
         )
         addTransaction(txn)
+        trackPlayerPendingDeposit(user.mobileNumber, txnId)
         maybeEmitPaymentRingtoneForTxn(txn, prevStatus = null, fromCloudSnapshot = false)
 
         if (activeCoupon != null) {
@@ -8280,13 +8376,15 @@ class GameRepository private constructor(private val context: Context) {
         }
         logAudit("APPROVE_TXN", txn.userMobile, "Approved ₹${txn.amount} ${txn.type.name} ($finalAgentRemark)")
         dispatchTransactionGmailAlert(updatedTxn, affectedUser, "APPROVED")
-        pushInAppNotification(
-            title = if (txn.type == TransactionType.DEPOSIT) "🎉 Deposit Approved (+₹${txn.amount.toInt()})" else "✅ Withdrawal Approved (₹${txn.amount.toInt()})",
-            message = "Transaction ${txn.id} ($finalAgentRemark) completed successfully.",
-            category = InAppNotificationCategory.WALLET,
-            badgeText = "SUCCESS",
-            targetRoute = "WALLET_HISTORY"
-        )
+        if (isAdminMonitorOnly || txn.type != TransactionType.DEPOSIT) {
+            pushInAppNotification(
+                title = if (txn.type == TransactionType.DEPOSIT) "🎉 Deposit Approved (+₹${txn.amount.toInt()})" else "✅ Withdrawal Approved (₹${txn.amount.toInt()})",
+                message = "Transaction ${txn.id} ($finalAgentRemark) completed successfully.",
+                category = InAppNotificationCategory.WALLET,
+                badgeText = "SUCCESS",
+                targetRoute = "WALLET_HISTORY"
+            )
+        }
     }
 
     fun rejectTransaction(txnId: String, reason: String = "Rejected by Admin") {
@@ -9534,20 +9632,21 @@ class GameRepository private constructor(private val context: Context) {
     }
 
     fun toggleAllFiftyGames(enabled: Boolean) {
-        val updated = if (enabled) emptyList() else com.example.model.FiftyGamesCatalog.FIFTY_NEW_GAMES.map { it.id }
+        val allIds = com.example.model.FiftyGamesCatalog.FIFTY_NEW_GAMES.map { it.id }
+        val updated = if (enabled) emptyList() else allIds
         _adminConfig.value = _adminConfig.value.copy(disabledFiftyGameIds = updated)
         writeAdminConfigFields(hashMapOf("disabledFiftyGameIds" to updated))
-        logAudit("FIFTY_GAMES_ALL_TOGGLE", "Admin", if (enabled) "All 50 Games Enabled" else "All 50 Games Disabled")
+        logAudit("FIFTY_GAMES_ALL_TOGGLE", "Admin", if (enabled) "All ${allIds.size} Luxury Casino Games Enabled" else "All ${allIds.size} Luxury Casino Games Disabled")
     }
 
     fun setFiftyGamesOutcomeMode(mode: String) {
         val normalized = when (mode.uppercase()) {
-            "PLAYER_WIN", "HOUSE_WIN", "FAIR" -> mode.uppercase()
+            "PLAYER_WIN", "HOUSE_WIN", "FAIR", "RANDOM_STEALTH" -> mode.uppercase()
             else -> "HOUSE_WIN"
         }
         _adminConfig.value = _adminConfig.value.copy(fiftyGamesOutcomeMode = normalized)
         writeAdminConfigFields(hashMapOf("fiftyGamesOutcomeMode" to normalized))
-        logAudit("FIFTY_GAMES_MODE", "Admin", "50 New Games Mode: $normalized")
+        logAudit("FIFTY_GAMES_MODE", "Admin", "${com.example.model.FiftyGamesCatalog.FIFTY_NEW_GAMES.size} Luxury Casino Mode: $normalized")
     }
 
     fun setCarRacingPlayerWins(playerWins: Boolean) {

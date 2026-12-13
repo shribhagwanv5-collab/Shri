@@ -1023,19 +1023,22 @@ fun LazyListScope.extendedGamesAdminItems(
         )
     }
 
-    // 60. 50 NEW GAMES ARENA SUITE CONTROL
-    if (matchesExtendedFilter(60, "50 New Games Arena Suite 50 नए गेम्स Turbo Drift Mines Wheel", searchQuery, categoryFilter)) item {
+    // 60. 250 LUXURY CASINO GAMES ARENA SUITE CONTROL
+    if (matchesExtendedFilter(60, "250 Luxury Casino Games Arena Suite 250 नए गेम्स Turbo Drift Mines Wheel", searchQuery, categoryFilter)) item {
         val context = LocalContext.current
-        val enabledFiftyCount = 50 - config.disabledFiftyGameIds.size
+        val totalNewGames = com.example.model.FiftyGamesCatalog.FIFTY_NEW_GAMES.size
+        val enabledFiftyCount = totalNewGames - config.disabledFiftyGameIds.count { id ->
+            com.example.model.FiftyGamesCatalog.FIFTY_NEW_GAMES.any { it.id == id }
+        }
         ExtendedGameControlCard(
-            title = "🌟 60. 50 NEW GAMES ARENA ($enabledFiftyCount/50 ON)",
-            accentColor = Color(0xFF00E5FF),
-            isEnabled = config.disabledFiftyGameIds.size < 50,
+            title = "👑 60. $totalNewGames LUXURY CASINO ARENA ($enabledFiftyCount/$totalNewGames ON)",
+            accentColor = Color(0xFFFFD54F),
+            isEnabled = enabledFiftyCount > 0,
             outcomeMode = config.fiftyGamesOutcomeMode,
             onToggleEnabled = { repository.toggleAllFiftyGames(it) },
             onSelectMode = { mode ->
                 repository.setFiftyGamesOutcomeMode(mode)
-                Toast.makeText(context, "🌟 50 New Games Outcome: $mode", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, "👑 $totalNewGames Luxury Casino Outcome: $mode", Toast.LENGTH_SHORT).show()
             }
         )
     }

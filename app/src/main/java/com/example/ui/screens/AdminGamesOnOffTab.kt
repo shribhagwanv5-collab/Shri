@@ -39,7 +39,8 @@ private data class GameSwitchItem(
     val category: String,
     val isEnabled: Boolean,
     @DrawableRes val customDrawableRes: Int? = null,
-    val isFiftyGame: Boolean = false
+    val isFiftyGame: Boolean = false,
+    @DrawableRes val luxuryBackdropRes: Int? = null
 )
 
 @Composable
@@ -118,10 +119,11 @@ fun GamesOnOffControlTab(
                 key = def.id,
                 title = "${def.number}. ${def.name}",
                 logoType = null,
-                category = "50 NEW • ${def.category}",
+                category = "250 CASINO • ${def.category}",
                 isEnabled = def.id !in config.disabledFiftyGameIds,
                 customDrawableRes = def.logoResId,
-                isFiftyGame = true
+                isFiftyGame = true,
+                luxuryBackdropRes = def.luxuryBackdropResId
             )
         }
     }
@@ -350,6 +352,7 @@ fun GamesOnOffControlTab(
                         if (game.customDrawableRes != null) {
                             GameLogoBadge(
                                 customDrawableRes = game.customDrawableRes,
+                                luxuryBackdropRes = game.luxuryBackdropRes,
                                 size = 46.dp
                             )
                         } else if (game.logoType != null) {

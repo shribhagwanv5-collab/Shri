@@ -29,7 +29,7 @@ const GMAIL_SENDER_EMAIL = (process.env.GMAIL_SENDER_EMAIL || '').trim();
 const GMAIL_SENDER_APP_PASSWORD = (process.env.GMAIL_SENDER_APP_PASSWORD || '').replace(/\s+/g, '');
 
 const EMAIL_REGEX = /^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/;
-const OTP_CODE_REGEX = /^\d{4}$/;
+const OTP_CODE_REGEX = /^\d{4,6}$/;
 
 // In-memory TTL stores (swap with Redis/Firestore in multi-instance production)
 const otpStore = new Map();
@@ -281,13 +281,14 @@ app.post('/otp/send', rateLimitMiddleware, requireProxySecretIfConfigured, async
   try {
     const channel = sanitizeSingleLine(req.body?.channel || 'GMAIL', 16).toUpperCase();
     const recipient = sanitizeSingleLine(req.body?.recipient || '', 120).toLowerCase();
-    const purpose = sanitizeSingleLine(req.body?.purpose || 'LOGIN', 16).toUpperCase();
+    const purpose = sanitizeSingleLine(req.body?.purpose || 'LOGIN', 24).toUpperCase();
     const playerName = sanitizeSingleLine(req.body?.playerName || '', 60);
+    const otpDigits = Number(req.body?.otpDigits) === 6 ? 6 : 4;
 
     if (channel !== 'WHATSAPP' && channel !== 'GMAIL') {
       return res.status(400).json({ success: false, message: 'Unsupported OTP channel' });
     }
-    if (!['LOGIN', 'SIGNUP', 'TEST'].includes(purpose)) {
+    if (!['LOGIN', 'SIGNUP', 'TEST', 'FORGOT_PASSWORD'].includes(purpose)) {
       return res.status(400).json({ success: false, message: 'Unsupported OTP purpose' });
     }
     if (!recipient) {
@@ -307,7 +308,9 @@ app.post('/otp/send', rateLimitMiddleware, requireProxySecretIfConfigured, async
       return res.status(429).json({ success: false, message: `Kripya ${waitSec}s baad resend karein.` });
     }
 
-    const otp = String(crypto.randomInt(1000, 10000));
+    const otp = otpDigits === 6
+      ? String(crypto.randomInt(100000, 1000000))
+      : String(crypto.randomInt(1000, 10000));
     const deliveryMsg =
       channel === 'WHATSAPP'
         ? await sendWhatsAppOtp(recipient, otp, purpose, playerName)
@@ -330,11 +333,11 @@ app.post('/otp/send', rateLimitMiddleware, requireProxySecretIfConfigured, async
 app.post('/otp/verify', rateLimitMiddleware, requireProxySecretIfConfigured, (req, res) => {
   const channel = sanitizeSingleLine(req.body?.channel || 'GMAIL', 16).toUpperCase();
   const recipient = sanitizeSingleLine(req.body?.recipient || '', 120).toLowerCase();
-  const purpose = sanitizeSingleLine(req.body?.purpose || 'LOGIN', 16).toUpperCase();
+  const purpose = sanitizeSingleLine(req.body?.purpose || 'LOGIN', 24).toUpperCase();
   const otp = sanitizeSingleLine(req.body?.otp || '', 12);
 
   if (!OTP_CODE_REGEX.test(otp)) {
-    return res.status(400).json({ verified: false, success: false, message: 'Galat OTP! Kripya sahi 4-digit OTP dalein.' });
+    return res.status(400).json({ verified: false, success: false, message: 'Galat OTP! Kripya sahi 4 ya 6-digit OTP dalein.' });
   }
 
   const storeKey = `${channel}:${recipient}:${purpose}`;

@@ -328,6 +328,20 @@ data class LotteryClub91SuiteConfig(
     val dice91OutcomeMode: String = "HOUSE_WIN"
 )
 
+data class GmailOtpConfig(
+    val provider: String = "APPS_SCRIPT", // "EMAIL_API", "GMAIL_SMTP", "FIREBASE_AUTH", "APPS_SCRIPT"
+    val otpLength: Int = 6,               // 4 or 6 digits
+    val expiryMinutes: Int = 5,
+    val smtpHost: String = "smtp.gmail.com",
+    val smtpPort: Int = 465,              // 465 (SSL) or 587 (STARTTLS)
+    val smtpEmail: String = "",
+    val isSmtpPasswordSaved: Boolean = false,
+    val emailApiService: String = "RESEND", // "RESEND", "BREVO", "SENDGRID", "MAILGUN", "AMAZON_SES"
+    val emailApiSenderEmail: String = "",
+    val emailApiDomain: String = "",
+    val isEmailApiKeySaved: Boolean = false
+)
+
 data class AdminConfig(
     val masterPin: String = "8888",
     val maintenanceMode: Boolean = false,
@@ -583,6 +597,9 @@ data class AdminConfig(
     val sendGmailToAdmin: Boolean = true,
     val gmailWebhookUrl: String = "",
 
+    // Gmail OTP Methods (Matches Email API / Direct Gmail SMTP / Firebase Auth / Apps Script Proxy)
+    val gmailOtpConfig: GmailOtpConfig = GmailOtpConfig(),
+
     // WhatsApp & SMS OTP Settings (Password + OTP dual login/reset enabled)
     val isWhatsAppOtpEnabled: Boolean = true,
     val requireWhatsAppOtpOnLogin: Boolean = false,
@@ -621,6 +638,18 @@ data class AdminConfig(
     val disabledFiftyGameIds: List<String> = emptyList(),
     val fiftyGamesOutcomeMode: String = "HOUSE_WIN" // "PLAYER_WIN", "HOUSE_WIN", "FAIR"
 ) {
+    val gmailOtpProvider: String get() = gmailOtpConfig.provider
+    val gmailOtpLength: Int get() = gmailOtpConfig.otpLength
+    val gmailOtpExpiryMinutes: Int get() = gmailOtpConfig.expiryMinutes
+    val gmailSmtpHost: String get() = gmailOtpConfig.smtpHost
+    val gmailSmtpPort: Int get() = gmailOtpConfig.smtpPort
+    val gmailSmtpEmail: String get() = gmailOtpConfig.smtpEmail
+    val isGmailSmtpPasswordSaved: Boolean get() = gmailOtpConfig.isSmtpPasswordSaved
+    val emailApiService: String get() = gmailOtpConfig.emailApiService
+    val emailApiSenderEmail: String get() = gmailOtpConfig.emailApiSenderEmail
+    val emailApiDomain: String get() = gmailOtpConfig.emailApiDomain
+    val isEmailApiKeySaved: Boolean get() = gmailOtpConfig.isEmailApiKeySaved
+
     val isDamanHiLoEnabled: Boolean get() = damanSuite.isDamanHiLoEnabled
     val damanHiLoPlayerWins: Boolean get() = damanSuite.damanHiLoPlayerWins
     val damanHiLoOutcomeMode: String get() = damanSuite.damanHiLoOutcomeMode

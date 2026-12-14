@@ -110,7 +110,13 @@ object GmailAlertSender {
     }
 
     fun formatOtpSubject(purpose: String): String {
-        val purposeTitle = if (purpose.uppercase().contains("SIGNUP")) "New Account Sign Up" else "Account Login"
+        val upper = purpose.uppercase()
+        val purposeTitle = when {
+            upper.contains("SIGNUP") -> "New Account Sign Up"
+            upper.contains("FORGOT") || upper.contains("RESET") -> "Password Reset"
+            upper.contains("TEST") -> "Admin OTP Test"
+            else -> "Account Login"
+        }
         return "🔐 Real OTP Code for $purposeTitle - 51CLUB"
     }
 
@@ -118,9 +124,16 @@ object GmailAlertSender {
         otp: String,
         recipientGmail: String,
         purpose: String,
-        playerName: String = ""
+        playerName: String = "",
+        expiryMinutes: Int = 5
     ): String {
-        val purposeTitle = if (purpose.uppercase().contains("SIGNUP")) "New Account Sign Up" else "Account Login"
+        val upper = purpose.uppercase()
+        val purposeTitle = when {
+            upper.contains("SIGNUP") -> "New Account Sign Up"
+            upper.contains("FORGOT") || upper.contains("RESET") -> "Password Reset"
+            upper.contains("TEST") -> "Admin OTP Verification Test"
+            else -> "Account Login"
+        }
         val dateStr = SimpleDateFormat("dd MMM yyyy, hh:mm:ss a", Locale.getDefault()).format(Date())
         return buildString {
             appendLine("=====================================")
@@ -136,7 +149,7 @@ object GmailAlertSender {
             appendLine("    >>>  OTP CODE : $otp  <<<")
             appendLine()
             appendLine("Gmail ID   : $recipientGmail")
-            appendLine("Valid For  : 5 Minutes")
+            appendLine("Valid For  : $expiryMinutes Minutes")
             appendLine("Requested  : $dateStr")
             appendLine()
             appendLine("Security Notice: Yeh OTP kisi ke saath share na karein.")

@@ -2671,4 +2671,109 @@ class ExampleRobolectricTest {
     repo.approveTransaction(pendingTxn.id, agentRemark = "Success")
     assertEquals(1, shadowNm.allNotifications.size)
   }
+
+  @Test
+  fun `verify screenshot gmail otp options smtp normalization api providers and hashed otp challenges`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val instanceField = GameRepository::class.java.getDeclaredField("instance")
+    instanceField.isAccessible = true
+    instanceField.set(null, null)
+
+    val repo = GameRepository.getInstance(context)
+
+    // 1. SMTP host normalization & SSRF guard
+    assertEquals("smtp.gmail.com", com.example.util.GmailOtpDispatcher.normalizeSmtpHost("https://gmail.com"))
+    assertEquals("smtp.gmail.com", com.example.util.GmailOtpDispatcher.normalizeSmtpHost("gmail.com"))
+    assertEquals("smtp.gmail.com", com.example.util.GmailOtpDispatcher.normalizeSmtpHost(""))
+    assertEquals("", com.example.util.GmailOtpDispatcher.normalizeSmtpHost("127.0.0.1"))
+    assertEquals("", com.example.util.GmailOtpDispatcher.normalizeSmtpHost("localhost"))
+    assertEquals("", com.example.util.GmailOtpDispatcher.normalizeSmtpHost("169.254.169.254"))
+
+    // 2. Random 4-digit and 6-digit OTP generation
+    val otp4 = com.example.util.GmailOtpDispatcher.generateNumericOtp(4)
+    val otp6 = com.example.util.GmailOtpDispatcher.generateNumericOtp(6)
+    assertEquals(4, otp4.length)
+    assertEquals(true, otp4.all { it.isDigit() })
+    assertEquals(6, otp6.length)
+    assertEquals(true, otp6.all { it.isDigit() })
+
+    // 3. Invalid 16-digit App Password (<12 chars) is rejected cleanly
+    var rejectStatus = true
+    repo.updateGmailOtpMethodSettings(
+      isGmailOtpEnabled = true,
+      requireGmailOtpOnLogin = true,
+      providerId = "GMAIL_SMTP",
+      otpLength = 6,
+      smtpHost = "https://gmail.com",
+      smtpPort = 587,
+      smtpEmail = "sender.test@gmail.com",
+      smtpAppPasswordInput = "shortpwd",
+      emailApiService = "BREVO",
+      emailApiSenderEmail = "noreply@example.com",
+      emailApiDomain = "",
+      emailApiKeyInput = ""
+    ) { ok, _ -> rejectStatus = ok }
+    assertEquals(false, rejectStatus)
+
+    // 4. Valid Direct Gmail SMTP & Email API settings save encrypted secrets & persist non-secret fields across reload
+    var saveOk = false
+    repo.updateGmailOtpMethodSettings(
+      isGmailOtpEnabled = true,
+      requireGmailOtpOnLogin = true,
+      providerId = "GMAIL_SMTP",
+      otpLength = 6,
+      smtpHost = "https://gmail.com",
+      smtpPort = 587,
+      smtpEmail = "sender.test@gmail.com",
+      smtpAppPasswordInput = "abcd efgh ijkl mnop",
+      emailApiService = "BREVO",
+      emailApiSenderEmail = "noreply@example.com",
+      emailApiDomain = "",
+      emailApiKeyInput = "xkeysib-test-token-value"
+    ) { ok, _ -> saveOk = ok }
+
+    assertEquals(true, saveOk)
+    assertEquals("GMAIL_SMTP", repo.adminConfig.value.gmailOtpProvider)
+    assertEquals(6, repo.adminConfig.value.gmailOtpLength)
+    assertEquals("smtp.gmail.com", repo.adminConfig.value.gmailSmtpHost)
+    assertEquals(587, repo.adminConfig.value.gmailSmtpPort)
+    assertEquals("sender.test@gmail.com", repo.adminConfig.value.gmailSmtpEmail)
+    assertEquals(true, repo.adminConfig.value.isGmailSmtpPasswordSaved)
+    assertEquals(true, repo.adminConfig.value.isEmailApiKeySaved)
+
+    // Confirm raw secret is NEVER stored in plaintext SharedPreferences
+    val prefs = context.getSharedPreferences("ganesh_games_pref", Context.MODE_PRIVATE)
+    val storedSmtpEnc = prefs.getString("gmail_smtp_app_password_enc", "") ?: ""
+    val storedApiEnc = prefs.getString("email_api_key_enc", "") ?: ""
+    assertEquals(false, storedSmtpEnc.contains("abcdefghijklmnop"))
+    assertEquals(false, storedApiEnc.contains("xkeysib-test-token-value"))
+
+    // Reload repository & confirm persistence
+    instanceField.set(null, null)
+    val reloaded = GameRepository.getInstance(context)
+    assertEquals("GMAIL_SMTP", reloaded.adminConfig.value.gmailOtpProvider)
+    assertEquals(6, reloaded.adminConfig.value.gmailOtpLength)
+    assertEquals(587, reloaded.adminConfig.value.gmailSmtpPort)
+    assertEquals("BREVO", reloaded.adminConfig.value.emailApiService)
+    assertEquals(true, reloaded.hasSavedGmailSmtpPassword())
+    assertEquals(true, reloaded.hasSavedEmailApiKey())
+
+    // 5. Hashed OTP Challenge store -> verifies matching 6-digit OTP once, rejects wrong & reuse
+    val testOtp = "482910"
+    reloaded.storeHashedEmailOtpChallenge("player@gmail.com", "LOGIN", testOtp, 6, 5, "GMAIL_SMTP")
+
+    // Verify plaintext OTP is NOT anywhere in SharedPreferences
+    val allPrefValues = prefs.all.values.joinToString(" ") { it?.toString().orEmpty() }
+    assertEquals(false, allPrefValues.contains(testOtp))
+
+    val wrongRes = reloaded.verifyGmailOtpChallengeForTest("player@gmail.com", "LOGIN", "000000")
+    assertEquals(true, wrongRes.isFailure)
+
+    val okRes = reloaded.verifyGmailOtpChallengeForTest("player@gmail.com", "LOGIN", testOtp)
+    assertEquals(true, okRes.isSuccess)
+
+    // Single-use enforcement
+    val reuseRes = reloaded.verifyGmailOtpChallengeForTest("player@gmail.com", "LOGIN", testOtp)
+    assertEquals(true, reuseRes.isFailure)
+  }
 }

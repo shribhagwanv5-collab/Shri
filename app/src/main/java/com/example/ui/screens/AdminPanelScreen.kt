@@ -52,9 +52,12 @@ import com.example.ui.components.GameLogoBadge
 import com.example.ui.components.GameLogoType
 import com.example.ui.components.PaymentRingtoneAlertCard
 import com.example.ui.theme.*
+import com.example.util.EmailApiServiceOption
 import com.example.util.GmailAlertSender
+import com.example.util.GmailOtpProviderOption
 import com.example.util.ImageUtils
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import java.util.Locale
 
 enum class AdminTab {
@@ -6226,14 +6229,37 @@ fun SystemSettingsTab(
             }
         }
 
-        // 🔐 OTP Authentication Settings (SMS Firebase / WhatsApp / Gmail)
+        // 🔐 OTP Authentication Settings (Screenshot-matched Gmail OTP + SMS / WA)
         item {
             var otpProxyInput by remember(config.otpBackendProxyUrl) { mutableStateOf(config.otpBackendProxyUrl) }
             var waOtpSwitch by remember(config.isWhatsAppOtpEnabled) { mutableStateOf(config.isWhatsAppOtpEnabled) }
             var gmailOtpSwitch by remember(config.isGmailOtpEnabled) { mutableStateOf(config.isGmailOtpEnabled) }
+            var gmailOtpReqLoginSwitch by remember(config.requireGmailOtpOnLogin) { mutableStateOf(config.requireGmailOtpOnLogin) }
+            var selectedGmailProvider by remember(config.gmailOtpProvider) { mutableStateOf(config.gmailOtpProvider) }
+            var selectedOtpLength by remember(config.gmailOtpLength) { mutableStateOf(if (config.gmailOtpLength == 4) 4 else 6) }
+
+            // Direct Gmail SMTP fields
+            var smtpHostInput by remember(config.gmailSmtpHost) { mutableStateOf(config.gmailSmtpHost.ifBlank { "smtp.gmail.com" }) }
+            var smtpPortInput by remember(config.gmailSmtpPort) { mutableStateOf(if (config.gmailSmtpPort == 587) 587 else 465) }
+            var smtpEmailInput by remember(config.gmailSmtpEmail) { mutableStateOf(config.gmailSmtpEmail) }
+            var smtpAppPasswordInput by remember { mutableStateOf("") }
+            var showSmtpPassword by remember { mutableStateOf(false) }
+
+            // Professional Email API fields
+            var selectedEmailApiService by remember(config.emailApiService) { mutableStateOf(config.emailApiService) }
+            var emailApiSenderInput by remember(config.emailApiSenderEmail) { mutableStateOf(config.emailApiSenderEmail) }
+            var emailApiDomainInput by remember(config.emailApiDomain) { mutableStateOf(config.emailApiDomain) }
+            var emailApiKeyInput by remember { mutableStateOf("") }
+            var showEmailApiKey by remember { mutableStateOf(false) }
+
+            // Test inputs
+            var testGmailOtpInput by remember(config.adminAlertGmail) { mutableStateOf(config.adminAlertGmail) }
             var testOtpMobile by remember { mutableStateOf("") }
             var otpConfigStatus by remember { mutableStateOf<String?>(null) }
             var isSendingTestOtp by remember { mutableStateOf(false) }
+
+            val activeProviderOption = GmailOtpProviderOption.fromId(selectedGmailProvider)
+            val activeApiServiceOption = EmailApiServiceOption.fromId(selectedEmailApiService)
 
             Card(
                 colors = CardDefaults.cardColors(containerColor = DarkSurface),
@@ -6245,15 +6271,15 @@ fun SystemSettingsTab(
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Sms, contentDescription = null, tint = NeonGreen, modifier = Modifier.size(22.dp))
+                        Icon(Icons.Default.MarkEmailRead, contentDescription = null, tint = NeonGreen, modifier = Modifier.size(22.dp))
                         Spacer(modifier = Modifier.width(8.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "🔐 OTP AUTHENTICATION SETTINGS (SMS / WA / GMAIL)",
+                                text = "🔐 GMAIL OTP & AUTH SETTINGS",
                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Black, color = NeonGreen)
                             )
                             Text(
-                                text = "Firebase SMS OTP built-in hai; WhatsApp & Gmail OTP ke liye Backend URL set karein",
+                                text = "Email API (Resend/Brevo/SendGrid), Direct Gmail SMTP (465/587 + 16-digit App Password), Firebase Auth & Apps Script",
                                 color = TextSecondary,
                                 fontSize = 11.sp
                             )
@@ -6275,20 +6301,386 @@ fun SystemSettingsTab(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text("Gmail OTP Enable karein", color = TextPrimary, fontSize = 12.sp)
-                        Switch(checked = gmailOtpSwitch, onCheckedChange = { gmailOtpSwitch = it })
+                        Switch(
+                            checked = gmailOtpSwitch,
+                            onCheckedChange = { gmailOtpSwitch = it },
+                            modifier = Modifier.testTag("admin_gmail_otp_switch")
+                        )
                     }
 
-                    OutlinedTextField(
-                        value = otpProxyInput,
-                        onValueChange = { otpProxyInput = it.trim() },
-                        label = { Text("Secure OTP Backend URL (Apps Script / Server)") },
-                        placeholder = { Text("https://script.google.com/macros/s/.../exec") },
-                        singleLine = true,
-                        colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = NeonGreen),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("admin_otp_proxy_url_input")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Login par Gmail OTP Recommended/Active", color = TextPrimary, fontSize = 12.sp)
+                        Switch(
+                            checked = gmailOtpReqLoginSwitch,
+                            onCheckedChange = { gmailOtpReqLoginSwitch = it },
+                            modifier = Modifier.testTag("admin_gmail_otp_login_req_switch")
+                        )
+                    }
+
+                    HorizontalDivider(color = DarkBorder)
+
+                    Text(
+                        text = "📩 GMAIL OTP BHEJNE KA TARIKA CHUNEIN:",
+                        color = GoldLight,
+                        fontWeight = FontWeight.Black,
+                        fontSize = 11.sp
                     )
+
+                    // 2x2 Grid of 4 Gmail OTP Providers matching Screenshot
+                    GmailOtpProviderOption.entries.chunked(2).forEach { pair ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            pair.forEach { option ->
+                                val isSelected = activeProviderOption == option
+                                Surface(
+                                    color = if (isSelected) GoldPrimary.copy(alpha = 0.2f) else DarkBackground,
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(1.2.dp, if (isSelected) GoldPrimary else DarkBorder),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable { selectedGmailProvider = option.id }
+                                        .testTag("gmail_otp_provider_${option.id.lowercase()}")
+                                ) {
+                                    Column(modifier = Modifier.padding(10.dp)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = option.title,
+                                                color = if (isSelected) GoldLight else TextPrimary,
+                                                fontWeight = FontWeight.Black,
+                                                fontSize = 11.sp,
+                                                maxLines = 1
+                                            )
+                                            if (option == GmailOtpProviderOption.EMAIL_API) {
+                                                Text(
+                                                    text = "BEST",
+                                                    color = NeonGreen,
+                                                    fontWeight = FontWeight.Black,
+                                                    fontSize = 9.sp
+                                                )
+                                            }
+                                        }
+                                        Spacer(modifier = Modifier.height(3.dp))
+                                        Text(
+                                            text = option.subtitle,
+                                            color = TextSecondary,
+                                            fontSize = 9.sp,
+                                            lineHeight = 12.sp,
+                                            maxLines = 2
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Contextual Configuration Form per Selected Provider
+                    when (activeProviderOption) {
+                        GmailOtpProviderOption.EMAIL_API -> {
+                            Surface(
+                                color = DarkBackground,
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, NeonGreen.copy(alpha = 0.35f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = "1. Professional Email API Service (Spam me nahi jaata, fast delivery)",
+                                        color = NeonGreen,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 11.sp
+                                    )
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        items(EmailApiServiceOption.entries) { svc ->
+                                            val sel = activeApiServiceOption == svc
+                                            FilterChip(
+                                                selected = sel,
+                                                onClick = { selectedEmailApiService = svc.id },
+                                                label = {
+                                                    Text(
+                                                        svc.label,
+                                                        fontWeight = FontWeight.Bold,
+                                                        fontSize = 11.sp
+                                                    )
+                                                },
+                                                modifier = Modifier.testTag("email_api_service_${svc.id.lowercase()}")
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = "ℹ️ ${activeApiServiceOption.helperHint}",
+                                        color = GoldLight,
+                                        fontSize = 10.sp
+                                    )
+                                    OutlinedTextField(
+                                        value = emailApiSenderInput,
+                                        onValueChange = { emailApiSenderInput = it.trim() },
+                                        label = { Text("Verified Sender Email ID") },
+                                        placeholder = { Text("no-reply@yourdomain.com") },
+                                        singleLine = true,
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("admin_email_api_sender_input")
+                                    )
+                                    if (activeApiServiceOption == EmailApiServiceOption.MAILGUN ||
+                                        activeApiServiceOption == EmailApiServiceOption.AMAZON_SES
+                                    ) {
+                                        OutlinedTextField(
+                                            value = emailApiDomainInput,
+                                            onValueChange = { emailApiDomainInput = it.trim() },
+                                            label = {
+                                                Text(
+                                                    if (activeApiServiceOption == EmailApiServiceOption.MAILGUN) {
+                                                        "Mailgun Sending Domain"
+                                                    } else {
+                                                        "Amazon SES SMTP Endpoint"
+                                                    }
+                                                )
+                                            },
+                                            placeholder = {
+                                                Text(
+                                                    if (activeApiServiceOption == EmailApiServiceOption.MAILGUN) {
+                                                        "mg.yourdomain.com"
+                                                    } else {
+                                                        "email-smtp.ap-south-1.amazonaws.com"
+                                                    }
+                                                )
+                                            },
+                                            singleLine = true,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("admin_email_api_domain_input")
+                                        )
+                                    }
+                                    OutlinedTextField(
+                                        value = emailApiKeyInput,
+                                        onValueChange = { emailApiKeyInput = it },
+                                        label = {
+                                            Text(
+                                                if (config.isEmailApiKeySaved) {
+                                                    "${activeApiServiceOption.label} API Key (Saved ✅ • Blank chhod sakte hain)"
+                                                } else {
+                                                    "${activeApiServiceOption.label} API Key"
+                                                }
+                                            )
+                                        },
+                                        placeholder = { Text("re_xxx / xkeysib-xxx / SG.xxx") },
+                                        visualTransformation = if (showEmailApiKey) VisualTransformation.None else PasswordVisualTransformation(),
+                                        trailingIcon = {
+                                            IconButton(onClick = { showEmailApiKey = !showEmailApiKey }) {
+                                                Icon(
+                                                    if (showEmailApiKey) Icons.Default.Visibility else Icons.Default.VisibilityOff,
+                                                    contentDescription = "Toggle API Key visibility"
+                                                )
+                                            }
+                                        },
+                                        singleLine = true,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("admin_email_api_key_input")
+                                    )
+                                }
+                            }
+                        }
+
+                        GmailOtpProviderOption.GMAIL_SMTP -> {
+                            Surface(
+                                color = DarkBackground,
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.45f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = "2. Direct Gmail SMTP Setup (2-Step Verification + 16-Digit App Password)",
+                                        color = GoldLight,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 11.sp
+                                    )
+                                    Text(
+                                        text = "• Google Account Security -> 2-Step Verification ON karein\n• App Passwords me 16-digit password generate karein (normal Gmail password kaam nahi karega)",
+                                        color = TextSecondary,
+                                        fontSize = 10.sp,
+                                        lineHeight = 14.sp
+                                    )
+                                    OutlinedTextField(
+                                        value = smtpHostInput,
+                                        onValueChange = { smtpHostInput = it.trim() },
+                                        label = { Text("Gmail SMTP Host") },
+                                        placeholder = { Text("smtp.gmail.com") },
+                                        singleLine = true,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("admin_gmail_smtp_host_input")
+                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        listOf(465 to "Port 465 (SSL)", 587 to "Port 587 (STARTTLS)").forEach { (portVal, label) ->
+                                            val selPort = smtpPortInput == portVal
+                                            Surface(
+                                                color = if (selPort) NeonGreen.copy(alpha = 0.2f) else DarkSurface,
+                                                shape = RoundedCornerShape(8.dp),
+                                                border = BorderStroke(1.dp, if (selPort) NeonGreen else DarkBorder),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .heightIn(min = 44.dp)
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .clickable { smtpPortInput = portVal }
+                                                    .testTag("admin_gmail_smtp_port_$portVal")
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(8.dp)) {
+                                                    Text(
+                                                        text = label,
+                                                        color = if (selPort) NeonGreen else TextSecondary,
+                                                        fontWeight = FontWeight.Bold,
+                                                        fontSize = 11.sp
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                    OutlinedTextField(
+                                        value = smtpEmailInput,
+                                        onValueChange = { smtpEmailInput = it.trim() },
+                                        label = { Text("Aapki Sender Gmail ID") },
+                                        placeholder = { Text("yourname@gmail.com") },
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                                        singleLine = true,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("admin_gmail_smtp_email_input")
+                                    )
+                                    OutlinedTextField(
+                                        value = smtpAppPasswordInput,
+                                        onValueChange = { smtpAppPasswordInput = it },
+                                        label = {
+                                            Text(
+                                                if (config.isGmailSmtpPasswordSaved) {
+                                                    "16-Digit Google App Password (Saved ✅)"
+                                                } else {
+                                                    "16-Digit Google App Password"
+                                                }
+                                            )
+                                        },
+                                        placeholder = { Text("xxxx xxxx xxxx xxxx") },
+                                        visualTransformation = if (showSmtpPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                                        trailingIcon = {
+                                            IconButton(onClick = { showSmtpPassword = !showSmtpPassword }) {
+                                                Icon(
+                                                    if (showSmtpPassword) Icons.Default.Visibility else Icons.Default.VisibilityOff,
+                                                    contentDescription = "Toggle App Password visibility"
+                                                )
+                                            }
+                                        },
+                                        singleLine = true,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("admin_gmail_smtp_app_password_input")
+                                    )
+                                }
+                            }
+                        }
+
+                        GmailOtpProviderOption.FIREBASE_AUTH -> {
+                            Surface(
+                                color = DarkBackground,
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, RoyalBlue.copy(alpha = 0.55f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = "3. Google Firebase Authentication (In-Built System)",
+                                        color = GoldLight,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 11.sp
+                                    )
+                                    Text(
+                                        text = "• Kisi third-party API ya SMTP password ki zaroorat nahi.\n• Firebase Auth direct Email Verification link (Signup/Login) aur Password Reset email bhejega.\n• Firebase Console -> Authentication -> Sign-in Method me Email/Password ON rakhein.",
+                                        color = TextSecondary,
+                                        fontSize = 10.sp,
+                                        lineHeight = 14.sp
+                                    )
+                                }
+                            }
+                        }
+
+                        GmailOtpProviderOption.APPS_SCRIPT -> {
+                            OutlinedTextField(
+                                value = otpProxyInput,
+                                onValueChange = { otpProxyInput = it.trim() },
+                                label = { Text("Secure OTP Backend URL (Apps Script / Server)") },
+                                placeholder = { Text("https://script.google.com/macros/s/.../exec") },
+                                singleLine = true,
+                                colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = NeonGreen),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("admin_otp_proxy_url_input")
+                            )
+                        }
+                    }
+
+                    // 4-Digit vs 6-Digit OTP Length Selector (Screenshot Step 3)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("OTP Digits:", color = TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        listOf(4 to "4-Digit OTP", 6 to "6-Digit OTP").forEach { (lenVal, lenLabel) ->
+                            val selLen = selectedOtpLength == lenVal
+                            Surface(
+                                color = if (selLen) GoldPrimary.copy(alpha = 0.22f) else DarkBackground,
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(1.dp, if (selLen) GoldPrimary else DarkBorder),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 40.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { selectedOtpLength = lenVal }
+                                    .testTag("admin_gmail_otp_len_$lenVal")
+                            ) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(6.dp)) {
+                                    Text(
+                                        text = lenLabel,
+                                        color = if (selLen) GoldLight else TextSecondary,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 11.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (activeProviderOption == GmailOtpProviderOption.GMAIL_SMTP || activeProviderOption == GmailOtpProviderOption.EMAIL_API) {
+                        Text(
+                            text = "🔒 Credentials device par AES-encrypted store hote hain (Firestore/APK me plain expose nahi hote).",
+                            color = TextSecondary,
+                            fontSize = 9.sp
+                        )
+                    }
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -6296,28 +6688,40 @@ fun SystemSettingsTab(
                     ) {
                         Button(
                             onClick = {
-                                repository.updateOtpBackendProxyUrl(otpProxyInput) { _, msg ->
-                                    repository.updateWhatsAppOtpSettings(
-                                        isEnabled = waOtpSwitch,
-                                        requireOnLogin = config.requireWhatsAppOtpOnLogin,
-                                        requireOnSignup = config.requireWhatsAppOtpOnSignup,
-                                        adminWhatsAppNumber = config.adminWhatsAppNumber
-                                    )
-                                    repository.updateGmailAlertSettings(
-                                        isEnabled = config.isGmailAlertEnabled,
-                                        adminGmail = config.adminAlertGmail,
-                                        sendToPlayer = config.sendGmailToPlayer,
-                                        sendToAdmin = config.sendGmailToAdmin,
-                                        webhookUrl = config.gmailWebhookUrl,
-                                        isGmailOtpEnabled = gmailOtpSwitch,
-                                        requireGmailOtpOnLogin = config.requireGmailOtpOnLogin
-                                    )
+                                repository.updateWhatsAppOtpSettings(
+                                    isEnabled = waOtpSwitch,
+                                    requireOnLogin = config.requireWhatsAppOtpOnLogin,
+                                    requireOnSignup = config.requireWhatsAppOtpOnSignup,
+                                    adminWhatsAppNumber = config.adminWhatsAppNumber
+                                )
+                                repository.updateGmailOtpMethodSettings(
+                                    isGmailOtpEnabled = gmailOtpSwitch,
+                                    requireGmailOtpOnLogin = gmailOtpReqLoginSwitch,
+                                    providerId = selectedGmailProvider,
+                                    otpLength = selectedOtpLength,
+                                    smtpHost = smtpHostInput,
+                                    smtpPort = smtpPortInput,
+                                    smtpEmail = smtpEmailInput,
+                                    smtpAppPasswordInput = smtpAppPasswordInput,
+                                    emailApiService = selectedEmailApiService,
+                                    emailApiSenderEmail = emailApiSenderInput,
+                                    emailApiDomain = emailApiDomainInput,
+                                    emailApiKeyInput = emailApiKeyInput,
+                                    proxyUrl = otpProxyInput
+                                ) { ok, msg ->
                                     otpConfigStatus = msg
+                                    if (ok) {
+                                        smtpAppPasswordInput = ""
+                                        emailApiKeyInput = ""
+                                    }
                                 }
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = NeonGreen),
                             shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.weight(1f).height(48.dp)
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("admin_save_otp_settings_btn")
                         ) {
                             Text("SAVE OTP SETTINGS", color = DarkBackground, fontWeight = FontWeight.Black, fontSize = 11.sp)
                         }
@@ -6337,6 +6741,43 @@ fun SystemSettingsTab(
                         }
                     }
 
+                    // Test Gmail OTP Row
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = testGmailOtpInput,
+                            onValueChange = { testGmailOtpInput = it.trim() },
+                            label = { Text("Test Gmail OTP ID") },
+                            placeholder = { Text("name@gmail.com") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                            singleLine = true,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("admin_test_gmail_otp_input")
+                        )
+                        OutlinedButton(
+                            enabled = !isSendingTestOtp && GmailAlertSender.isValidEmail(testGmailOtpInput),
+                            onClick = {
+                                isSendingTestOtp = true
+                                otpConfigStatus = "⏳ Sending Test Gmail OTP (${activeProviderOption.title})..."
+                                repository.sendTestGmailOtp(testGmailOtpInput) { _, msg ->
+                                    isSendingTestOtp = false
+                                    otpConfigStatus = msg
+                                }
+                            },
+                            border = BorderStroke(1.dp, NeonGreen),
+                            modifier = Modifier
+                                .height(52.dp)
+                                .testTag("admin_test_gmail_otp_btn")
+                        ) {
+                            Text("TEST GMAIL OTP", color = NeonGreen, fontWeight = FontWeight.Bold, fontSize = 10.sp)
+                        }
+                    }
+
+                    // Test WhatsApp Mobile OTP Row
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -6363,7 +6804,7 @@ fun SystemSettingsTab(
                             border = BorderStroke(1.dp, GoldPrimary),
                             modifier = Modifier.height(52.dp)
                         ) {
-                            Text("TEST OTP", color = GoldLight, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                            Text("TEST WA OTP", color = GoldLight, fontWeight = FontWeight.Bold, fontSize = 10.sp)
                         }
                     }
 

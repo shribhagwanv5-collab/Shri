@@ -45,7 +45,23 @@ service cloud.firestore {
       allow create, update: if docId == 'adminConfig' &&
         (!('otpBackendProxyUrl' in request.resource.data) || isValidHttpsOrEmpty(request.resource.data.otpBackendProxyUrl)) &&
         (!('gmailWebhookUrl' in request.resource.data) || isValidHttpsOrEmpty(request.resource.data.gmailWebhookUrl)) &&
-        (!('btcLiveStreamUrl' in request.resource.data) || isValidHttpsOrEmpty(request.resource.data.btcLiveStreamUrl));
+        (!('btcLiveStreamUrl' in request.resource.data) || isValidHttpsOrEmpty(request.resource.data.btcLiveStreamUrl)) &&
+        (!('gmailOtpLength' in request.resource.data) || request.resource.data.gmailOtpLength in [4, 6]) &&
+        (!('gmailSmtpPort' in request.resource.data) || request.resource.data.gmailSmtpPort in [465, 587]) &&
+        (!('gmailSmtpAppPassword' in request.resource.data)) &&
+        (!('emailApiKey' in request.resource.data));
+      allow delete: if false;
+    }
+
+    match /otp_challenges/{challengeId} {
+      allow read: if challengeId.size() >= 8 && challengeId.size() <= 128;
+      allow create, update: if challengeId.size() >= 8 && challengeId.size() <= 128 &&
+        !('otp' in request.resource.data) &&
+        !('otpCode' in request.resource.data) &&
+        ('otpHash' in request.resource.data && request.resource.data.otpHash is string && request.resource.data.otpHash.size() >= 20) &&
+        ('expiresAt' in request.resource.data && request.resource.data.expiresAt is int) &&
+        ('attempts' in request.resource.data && request.resource.data.attempts is int && request.resource.data.attempts >= 0 && request.resource.data.attempts <= 10) &&
+        ('used' in request.resource.data && request.resource.data.used is bool);
       allow delete: if false;
     }
 

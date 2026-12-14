@@ -52,7 +52,8 @@ object SecureOtpProxyClient {
         channel: String, // "WHATSAPP" | "GMAIL"
         recipient: String,
         purpose: String, // "LOGIN" | "SIGNUP" | "TEST"
-        playerName: String = ""
+        playerName: String = "",
+        otpDigits: Int = 4
     ): ProxyOtpResult = withContext(Dispatchers.IO) {
         val base = proxyBaseUrl.trim()
         if (!SecurityCryptoHelper.isSafeHttpsUrl(base)) {
@@ -63,6 +64,7 @@ object SecureOtpProxyClient {
             )
         }
 
+        val cleanDigits = if (otpDigits == 6) 6 else 4
         val url = resolveEndpoint(base, "/otp/send")
         val payload = JSONObject().apply {
             put("action", "sendOtp")
@@ -70,6 +72,7 @@ object SecureOtpProxyClient {
             put("recipient", recipient.trim())
             put("purpose", purpose.uppercase())
             put("playerName", playerName.trim())
+            put("otpDigits", cleanDigits)
         }
 
         try {
@@ -245,7 +248,10 @@ function doPost(e) {
     var channel = (data.channel || 'GMAIL').toUpperCase();
     var recipient = String(data.recipient || '').trim().toLowerCase();
     var purpose = (data.purpose || 'LOGIN').toUpperCase();
-    var otp = String(Math.floor(1000 + Math.random() * 9000));
+    var digits = Number(data.otpDigits) === 6 ? 6 : 4;
+    var otp = digits === 6
+      ? String(Math.floor(100000 + Math.random() * 900000))
+      : String(Math.floor(1000 + Math.random() * 9000));
     var key = 'otp:' + channel + ':' + recipient + ':' + purpose;
     cache.put(key, otp, 300); // 5 minutes expiry
 

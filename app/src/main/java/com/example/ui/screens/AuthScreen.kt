@@ -42,6 +42,7 @@ import com.example.util.AppLanguage
 import com.example.util.BiometricAuthHelper
 import com.example.util.FirebasePhoneOtpHelper
 import com.example.util.GmailAlertSender
+import com.example.util.GmailOtpProviderOption
 import com.example.util.LocalAppStrings
 import com.example.util.findActivity
 
@@ -528,8 +529,23 @@ fun AuthScreen(
                                 }
                             }
 
+                            val isFirebaseGmailMode = authAdminConfig.gmailOtpProvider == GmailOtpProviderOption.FIREBASE_AUTH.id
+                            val activeGmailOtpDigits = if (authAdminConfig.gmailOtpLength == 4) 4 else 6
+
                             if (loginOtpChannel == AuthOtpChannel.GMAIL) {
                                 Spacer(modifier = Modifier.height(8.dp))
+                                Text(
+                                    text = if (isFirebaseGmailMode) {
+                                        "🔥 Firebase Email Verification Active"
+                                    } else {
+                                        "📩 Active: ${GmailOtpProviderOption.fromId(authAdminConfig.gmailOtpProvider).title} • $activeGmailOtpDigits-Digit OTP"
+                                    },
+                                    color = GoldLight,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
                                 OutlinedTextField(
                                     value = loginOtpEmail,
                                     onValueChange = { loginOtpEmail = it.trim() },
@@ -599,7 +615,12 @@ fun AuthScreen(
 
                                         AuthOtpChannel.GMAIL -> {
                                             isSubmitting = true
-                                            repository.requestGmailOtp(loginOtpEmail, "LOGIN", mobileHint = loginMobile) { ok, msg ->
+                                            repository.requestGmailOtp(
+                                                email = loginOtpEmail,
+                                                purpose = "LOGIN",
+                                                mobileHint = loginMobile,
+                                                passwordHint = loginPassword
+                                            ) { ok, msg ->
                                                 isSubmitting = false
                                                 if (ok) loginOtpSentInfo = msg else errorMessage = msg
                                             }
@@ -617,7 +638,16 @@ fun AuthScreen(
                             ) {
                                 Icon(Icons.Default.Sms, contentDescription = null, tint = GoldPrimary, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text(strings.sendOtpBtn, color = GoldLight, fontWeight = FontWeight.Black, fontSize = 12.sp)
+                                Text(
+                                    text = if (loginOtpChannel == AuthOtpChannel.GMAIL && isFirebaseGmailMode) {
+                                        "SEND VERIFY LINK"
+                                    } else {
+                                        strings.sendOtpBtn
+                                    },
+                                    color = GoldLight,
+                                    fontWeight = FontWeight.Black,
+                                    fontSize = 12.sp
+                                )
                             }
 
                             if (!loginOtpSentInfo.isNullOrBlank()) {
@@ -627,23 +657,33 @@ fun AuthScreen(
 
                             Spacer(modifier = Modifier.height(10.dp))
 
-                            OutlinedTextField(
-                                value = loginOtpCode,
-                                onValueChange = { if (it.length <= 6) loginOtpCode = it.filter { c -> c.isDigit() } },
-                                label = { Text(strings.enterOtpLabel) },
-                                leadingIcon = { Icon(Icons.Default.Pin, contentDescription = null, tint = NeonGreen) },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                                singleLine = true,
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = NeonGreen,
-                                    focusedLabelColor = NeonGreen
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("login_otp_input")
-                            )
+                            if (!(loginOtpChannel == AuthOtpChannel.GMAIL && isFirebaseGmailMode)) {
+                                OutlinedTextField(
+                                    value = loginOtpCode,
+                                    onValueChange = { if (it.length <= 6) loginOtpCode = it.filter { c -> c.isDigit() } },
+                                    label = {
+                                        Text(
+                                            if (loginOtpChannel == AuthOtpChannel.GMAIL) {
+                                                "Enter $activeGmailOtpDigits-Digit Gmail OTP"
+                                            } else {
+                                                strings.enterOtpLabel
+                                            }
+                                        )
+                                    },
+                                    leadingIcon = { Icon(Icons.Default.Pin, contentDescription = null, tint = NeonGreen) },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                                    singleLine = true,
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedBorderColor = NeonGreen,
+                                        focusedLabelColor = NeonGreen
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("login_otp_input")
+                                )
 
-                            Spacer(modifier = Modifier.height(12.dp))
+                                Spacer(modifier = Modifier.height(12.dp))
+                            }
 
                             Button(
                                 enabled = !isSubmitting,
@@ -695,7 +735,16 @@ fun AuthScreen(
                             ) {
                                 Icon(Icons.Default.VerifiedUser, contentDescription = null, tint = DarkBackground)
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Text(strings.verifyOtpBtn, color = DarkBackground, fontWeight = FontWeight.Black, fontSize = 13.sp)
+                                Text(
+                                    text = if (loginOtpChannel == AuthOtpChannel.GMAIL && isFirebaseGmailMode) {
+                                        "CHECK VERIFIED GMAIL & LOGIN"
+                                    } else {
+                                        strings.verifyOtpBtn
+                                    },
+                                    color = DarkBackground,
+                                    fontWeight = FontWeight.Black,
+                                    fontSize = 13.sp
+                                )
                             }
                         }
 
@@ -1021,22 +1070,50 @@ fun AuthScreen(
                         }
 
                         if (signupOtpChannel != AuthOtpChannel.NONE) {
+                            val isSignupFirebaseGmail = signupOtpChannel == AuthOtpChannel.GMAIL &&
+                                authAdminConfig.gmailOtpProvider == GmailOtpProviderOption.FIREBASE_AUTH.id
+                            val signupGmailDigits = if (authAdminConfig.gmailOtpLength == 4) 4 else 6
+
                             Spacer(modifier = Modifier.height(8.dp))
+                            if (signupOtpChannel == AuthOtpChannel.GMAIL) {
+                                Text(
+                                    text = if (isSignupFirebaseGmail) {
+                                        "🔥 Firebase Email Verification link Gmail par bheja jayega"
+                                    } else {
+                                        "📩 Gmail OTP Mode: ${GmailOtpProviderOption.fromId(authAdminConfig.gmailOtpProvider).title} ($signupGmailDigits-Digit)"
+                                    },
+                                    color = GoldLight,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                            }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                OutlinedTextField(
-                                    value = signupOtpCode,
-                                    onValueChange = { if (it.length <= 6) signupOtpCode = it.filter { c -> c.isDigit() } },
-                                    label = { Text(strings.enterOtpLabel) },
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                                    singleLine = true,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("signup_otp_input")
-                                )
+                                if (!isSignupFirebaseGmail) {
+                                    OutlinedTextField(
+                                        value = signupOtpCode,
+                                        onValueChange = { if (it.length <= 6) signupOtpCode = it.filter { c -> c.isDigit() } },
+                                        label = {
+                                            Text(
+                                                if (signupOtpChannel == AuthOtpChannel.GMAIL) {
+                                                    "Enter $signupGmailDigits-Digit OTP"
+                                                } else {
+                                                    strings.enterOtpLabel
+                                                }
+                                            )
+                                        },
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                                        singleLine = true,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("signup_otp_input")
+                                    )
+                                }
                                 OutlinedButton(
                                     enabled = !isSubmitting,
                                     onClick = {
@@ -1081,7 +1158,13 @@ fun AuthScreen(
                                             }
                                             AuthOtpChannel.GMAIL -> {
                                                 isSubmitting = true
-                                                repository.requestGmailOtp(signupEmail, "SIGNUP", signupName, signupMobile) { ok, msg ->
+                                                repository.requestGmailOtp(
+                                                    email = signupEmail,
+                                                    purpose = "SIGNUP",
+                                                    playerName = signupName,
+                                                    mobileHint = signupMobile,
+                                                    passwordHint = signupPassword
+                                                ) { ok, msg ->
                                                     isSubmitting = false
                                                     if (ok) signupOtpSentInfo = msg else errorMessage = msg
                                                 }
@@ -1090,11 +1173,18 @@ fun AuthScreen(
                                         }
                                     },
                                     border = BorderStroke(1.dp, GoldPrimary),
-                                    modifier = Modifier
-                                        .height(52.dp)
-                                        .testTag("signup_send_otp_btn")
+                                    modifier = if (isSignupFirebaseGmail) {
+                                        Modifier.fillMaxWidth().height(52.dp).testTag("signup_send_otp_btn")
+                                    } else {
+                                        Modifier.height(52.dp).testTag("signup_send_otp_btn")
+                                    }
                                 ) {
-                                    Text(strings.sendOtpBtn, color = GoldLight, fontWeight = FontWeight.Black, fontSize = 11.sp)
+                                    Text(
+                                        text = if (isSignupFirebaseGmail) "SEND VERIFY LINK" else strings.sendOtpBtn,
+                                        color = GoldLight,
+                                        fontWeight = FontWeight.Black,
+                                        fontSize = 11.sp
+                                    )
                                 }
                             }
                             if (!signupOtpSentInfo.isNullOrBlank()) {

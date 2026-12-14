@@ -5938,6 +5938,7 @@ fun SystemSettingsTab(
     var showAdminVersionDialog by remember { mutableStateOf(false) }
     val darkThemeKey by repository.darkThemeKey.collectAsState()
     val currentThemeStyle = DarkThemeStyle.fromKey(darkThemeKey)
+    val otpLogs by repository.whatsAppOtpLogs.collectAsState()
 
     LazyColumn(
         modifier = Modifier
@@ -6286,6 +6287,53 @@ fun SystemSettingsTab(
                         }
                     }
 
+                    val savedProvider = GmailOtpProviderOption.fromId(config.gmailOtpProvider)
+                    val readinessStatus: Pair<Boolean, String> = remember(config, activeProviderOption) {
+                        when (savedProvider) {
+                            GmailOtpProviderOption.GMAIL_SMTP -> {
+                                val sender = config.gmailSmtpEmail.trim().ifBlank { config.adminAlertGmail.trim() }
+                                if (config.isGmailSmtpPasswordSaved && GmailAlertSender.isValidEmail(sender)) {
+                                    true to "✅ Direct Gmail SMTP Ready ($sender). Doosre Player phones ke liye Option 4 (Apps Script Proxy URL) bhi set karein."
+                                } else {
+                                    false to "⚠️ Direct Gmail SMTP incomplete: Sender Gmail aur 16-digit Google App Password dalkar SAVE dabayein."
+                                }
+                            }
+                            GmailOtpProviderOption.EMAIL_API -> {
+                                if (config.isEmailApiKeySaved) {
+                                    true to "✅ ${EmailApiServiceOption.fromId(config.emailApiService).label} API Ready. Doosre Player phones ke liye Option 4 (Apps Script Proxy URL) bhi set karein."
+                                } else {
+                                    false to "⚠️ ${EmailApiServiceOption.fromId(config.emailApiService).label} API Key save nahi hai — neeche paste karke SAVE dabayein."
+                                }
+                            }
+                            GmailOtpProviderOption.FIREBASE_AUTH -> {
+                                true to "✅ Firebase Auth Active (Firebase Console -> Authentication -> Sign-in -> Email/Password ON rakhein)."
+                            }
+                            GmailOtpProviderOption.APPS_SCRIPT -> {
+                                val proxy = config.otpBackendProxyUrl.trim().ifBlank { config.gmailWebhookUrl.trim() }
+                                if (proxy.startsWith("https://")) {
+                                    true to "✅ Apps Script / Secure Proxy Ready! Admin aur Player dono apps par Gmail OTP chalega."
+                                } else {
+                                    false to "⚠️ Abhi OTP Backend URL set nahi hai — isliye Gmail OTP nahi ja raha! Neeche Option 4 me Apps Script '/exec' URL dalein (ya Option 1 / Option 2 chunein)."
+                                }
+                            }
+                        }
+                    }
+
+                    Surface(
+                        color = if (readinessStatus.first) NeonGreen.copy(alpha = 0.12f) else NeonRed.copy(alpha = 0.12f),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, if (readinessStatus.first) NeonGreen.copy(alpha = 0.45f) else NeonRed.copy(alpha = 0.55f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = readinessStatus.second,
+                            color = if (readinessStatus.first) NeonGreen else NeonRed,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -6628,11 +6676,21 @@ fun SystemSettingsTab(
                         }
 
                         GmailOtpProviderOption.APPS_SCRIPT -> {
+                            val badAppsScriptHint = com.example.util.SecureOtpProxyClient.validateAppsScriptExecUrl(otpProxyInput)
                             OutlinedTextField(
                                 value = otpProxyInput,
                                 onValueChange = { otpProxyInput = it.trim() },
-                                label = { Text("Secure OTP Backend URL (Apps Script / Server)") },
+                                label = { Text("Secure OTP Backend URL (Apps Script '/exec' / Server)") },
                                 placeholder = { Text("https://script.google.com/macros/s/.../exec") },
+                                isError = badAppsScriptHint != null,
+                                supportingText = {
+                                    Text(
+                                        text = badAppsScriptHint
+                                            ?: "SCRIPT button se code copy karein -> script.google.com -> Deploy -> New deployment -> Web app (Who has access: Anyone) -> '/exec' URL yahan paste karein.",
+                                        color = if (badAppsScriptHint != null) NeonRed else TextSecondary,
+                                        fontSize = 10.sp
+                                    )
+                                },
                                 singleLine = true,
                                 colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = NeonGreen),
                                 modifier = Modifier
@@ -6750,7 +6808,7 @@ fun SystemSettingsTab(
                         OutlinedTextField(
                             value = testGmailOtpInput,
                             onValueChange = { testGmailOtpInput = it.trim() },
-                            label = { Text("Test Gmail OTP ID") },
+                            label = { Text("Test Gmail OTP ID (Apni Gmail dalein)") },
                             placeholder = { Text("name@gmail.com") },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                             singleLine = true,
@@ -6761,11 +6819,37 @@ fun SystemSettingsTab(
                         OutlinedButton(
                             enabled = !isSendingTestOtp && GmailAlertSender.isValidEmail(testGmailOtpInput),
                             onClick = {
-                                isSendingTestOtp = true
-                                otpConfigStatus = "⏳ Sending Test Gmail OTP (${activeProviderOption.title})..."
-                                repository.sendTestGmailOtp(testGmailOtpInput) { _, msg ->
-                                    isSendingTestOtp = false
-                                    otpConfigStatus = msg
+                                if (!gmailOtpSwitch) {
+                                    otpConfigStatus = "❌ Pehle upar 'Gmail OTP Enable karein' switch ON karein."
+                                    return@OutlinedButton
+                                }
+                                repository.updateGmailOtpMethodSettings(
+                                    isGmailOtpEnabled = gmailOtpSwitch,
+                                    requireGmailOtpOnLogin = gmailOtpReqLoginSwitch,
+                                    providerId = selectedGmailProvider,
+                                    otpLength = selectedOtpLength,
+                                    smtpHost = smtpHostInput,
+                                    smtpPort = smtpPortInput,
+                                    smtpEmail = smtpEmailInput,
+                                    smtpAppPasswordInput = smtpAppPasswordInput,
+                                    emailApiService = selectedEmailApiService,
+                                    emailApiSenderEmail = emailApiSenderInput,
+                                    emailApiDomain = emailApiDomainInput,
+                                    emailApiKeyInput = emailApiKeyInput,
+                                    proxyUrl = otpProxyInput
+                                ) { saveOk, saveMsg ->
+                                    if (!saveOk) {
+                                        otpConfigStatus = "❌ $saveMsg"
+                                        return@updateGmailOtpMethodSettings
+                                    }
+                                    smtpAppPasswordInput = ""
+                                    emailApiKeyInput = ""
+                                    isSendingTestOtp = true
+                                    otpConfigStatus = "⏳ Sending Test Gmail OTP (${activeProviderOption.title}) to $testGmailOtpInput..."
+                                    repository.sendTestGmailOtp(testGmailOtpInput) { _, msg ->
+                                        isSendingTestOtp = false
+                                        otpConfigStatus = msg
+                                    }
                                 }
                             },
                             border = BorderStroke(1.dp, NeonGreen),
@@ -6809,12 +6893,72 @@ fun SystemSettingsTab(
                     }
 
                     if (otpConfigStatus != null) {
+                        val statusText = otpConfigStatus ?: ""
+                        val statusColor = when {
+                            statusText.startsWith("❌") || statusText.startsWith("⚠️") || statusText.contains("Error", ignoreCase = true) -> NeonRed
+                            statusText.startsWith("✅") -> NeonGreen
+                            else -> GoldLight
+                        }
                         Text(
-                            text = otpConfigStatus ?: "",
-                            color = GoldLight,
+                            text = statusText,
+                            color = statusColor,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold
                         )
+                    }
+
+                    val recentGmailOtpLogs = remember(otpLogs) {
+                        otpLogs.filter { it.channel.equals("GMAIL", ignoreCase = true) }.take(5)
+                    }
+                    if (recentGmailOtpLogs.isNotEmpty()) {
+                        HorizontalDivider(color = DarkBorder)
+                        Text(
+                            text = "📋 RECENT GMAIL OTP LOGS (${recentGmailOtpLogs.size})",
+                            color = GoldLight,
+                            fontWeight = FontWeight.Black,
+                            fontSize = 10.sp
+                        )
+                        recentGmailOtpLogs.forEach { entry ->
+                            val badgeColor = when {
+                                entry.deliveryStatus.startsWith("SENT_") -> NeonGreen
+                                entry.deliveryStatus == "SENDING" -> GoldLight
+                                else -> NeonRed
+                            }
+                            Surface(
+                                color = DarkBackground,
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.35f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = "${entry.purpose}: ${entry.recipient}",
+                                            color = TextPrimary,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 10.sp
+                                        )
+                                        Text(
+                                            text = entry.deliveryStatus,
+                                            color = badgeColor,
+                                            fontWeight = FontWeight.Black,
+                                            fontSize = 9.sp
+                                        )
+                                    }
+                                    if (entry.detailMessage.isNotBlank()) {
+                                        Text(
+                                            text = entry.detailMessage,
+                                            color = if (badgeColor == NeonRed) NeonRed else TextSecondary,
+                                            fontSize = 9.sp,
+                                            lineHeight = 12.sp
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

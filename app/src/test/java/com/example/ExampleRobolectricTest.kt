@@ -2775,5 +2775,98 @@ class ExampleRobolectricTest {
     // Single-use enforcement
     val reuseRes = reloaded.verifyGmailOtpChallengeForTest("player@gmail.com", "LOGIN", testOtp)
     assertEquals(true, reuseRes.isFailure)
+
+    // 6. Email API error extraction (Resend/Brevo/SendGrid formats) & Apps Script redirect safety
+    assertEquals(
+      "You can only send testing emails to your own email address.",
+      com.example.util.GmailOtpDispatcher.extractApiErrorMessage(
+        """{"statusCode":403,"name":"validation_error","message":"You can only send testing emails to your own email address."}"""
+      )
+    )
+    assertEquals(
+      "The from address does not match a verified Sender Identity",
+      com.example.util.GmailOtpDispatcher.extractApiErrorMessage(
+        """{"errors":[{"message":"The from address does not match a verified Sender Identity","field":"from"}]}"""
+      )
+    )
+    assertEquals(
+      true,
+      com.example.util.SecurityCryptoHelper.isSafeHttpsUrl("https://script.google.com/macros/s/AKfycbxTest/exec")
+    )
+    assertEquals(
+      true,
+      com.example.util.SecurityCryptoHelper.isSafeHttpsUrl("https://script.googleusercontent.com/macros/echo?user_content_key=abc")
+    )
+    assertEquals(
+      false,
+      com.example.util.SecurityCryptoHelper.isSafeHttpsUrl("http://script.google.com/macros/s/AKfycbxTest/exec")
+    )
+    assertEquals(
+      false,
+      com.example.util.SecurityCryptoHelper.isSafeHttpsUrl("https://192.168.1.10/otp/send")
+    )
+
+    // 7. Apps Script /dev & editor URL rejection + template hardening + SMTP RFC-5322 Base64 headers
+    assertEquals(
+      true,
+      com.example.util.SecureOtpProxyClient.validateAppsScriptExecUrl("https://script.google.com/macros/s/AKfycbxTest/dev") != null
+    )
+    assertEquals(
+      true,
+      com.example.util.SecureOtpProxyClient.validateAppsScriptExecUrl("https://script.google.com/home/projects/abc/edit") != null
+    )
+    assertEquals(
+      null,
+      com.example.util.SecureOtpProxyClient.validateAppsScriptExecUrl("https://script.google.com/macros/s/AKfycbxTest/exec")
+    )
+    assertEquals(true, com.example.util.SecureOtpProxyClient.APPS_SCRIPT_SECURE_OTP_PROXY.contains("function doGet"))
+    assertEquals(true, com.example.util.SecureOtpProxyClient.APPS_SCRIPT_SECURE_OTP_PROXY.contains("catch (err)"))
+
+    var badDevUrlRejected = true
+    reloaded.updateGmailOtpMethodSettings(
+      isGmailOtpEnabled = true,
+      requireGmailOtpOnLogin = false,
+      providerId = "APPS_SCRIPT",
+      otpLength = 6,
+      smtpHost = "smtp.gmail.com",
+      smtpPort = 465,
+      smtpEmail = "",
+      smtpAppPasswordInput = "",
+      emailApiService = "RESEND",
+      emailApiSenderEmail = "",
+      emailApiDomain = "",
+      emailApiKeyInput = "",
+      proxyUrl = "https://script.google.com/macros/s/AKfycbxTest/dev"
+    ) { ok, _ -> badDevUrlRejected = ok }
+    assertEquals(false, badDevUrlRejected)
+
+    var clearProxyOk = false
+    reloaded.updateGmailOtpMethodSettings(
+      isGmailOtpEnabled = true,
+      requireGmailOtpOnLogin = false,
+      providerId = "APPS_SCRIPT",
+      otpLength = 6,
+      smtpHost = "smtp.gmail.com",
+      smtpPort = 465,
+      smtpEmail = "",
+      smtpAppPasswordInput = "",
+      emailApiService = "RESEND",
+      emailApiSenderEmail = "",
+      emailApiDomain = "",
+      emailApiKeyInput = "",
+      proxyUrl = ""
+    ) { ok, _ -> clearProxyOk = ok }
+    assertEquals(true, clearProxyOk)
+    assertEquals("", reloaded.adminConfig.value.otpBackendProxyUrl)
+
+    val smtpPayload = com.example.util.GmailOtpDispatcher.buildSmtpMessagePayload(
+      cleanSender = "sender@gmail.com",
+      cleanRecipient = "player@gmail.com",
+      cleanSubject = "🔐 Real OTP Code - 51CLUB",
+      body = "OTP CODE : 482910"
+    )
+    assertEquals(true, smtpPayload.contains("Date: "))
+    assertEquals(true, smtpPayload.contains("Message-ID: <otp."))
+    assertEquals(true, smtpPayload.contains("Content-Transfer-Encoding: base64"))
   }
 }

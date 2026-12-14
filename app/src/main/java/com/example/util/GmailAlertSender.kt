@@ -41,7 +41,7 @@ object GmailAlertSender {
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
             .writeTimeout(15, TimeUnit.SECONDS)
-            .followRedirects(false)
+            .followRedirects(true)
             .followSslRedirects(true)
             .addNetworkInterceptor { chain ->
                 if (!SecurityCryptoHelper.isSafeHttpsUrl(chain.request().url.toString())) {

@@ -77,6 +77,7 @@ fun AuthScreen(
     var useOtpLogin by remember { mutableStateOf(false) }
     var loginOtpChannel by remember { mutableStateOf(AuthOtpChannel.SMS) }
     var loginOtpEmail by remember { mutableStateOf("") }
+    var loginFirebaseOtpPassword by remember { mutableStateOf("") }
     var loginOtpCode by remember { mutableStateOf("") }
     var loginSmsVerificationId by remember { mutableStateOf("") }
     var loginOtpSentInfo by remember { mutableStateOf<String?>(null) }
@@ -562,6 +563,26 @@ fun AuthScreen(
                                         .fillMaxWidth()
                                         .testTag("login_otp_email_input")
                                 )
+                                if (isFirebaseGmailMode) {
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    OutlinedTextField(
+                                        value = loginFirebaseOtpPassword,
+                                        onValueChange = { loginFirebaseOtpPassword = it },
+                                        label = { Text("Account Password (Min 6 chars for Firebase Auth)") },
+                                        placeholder = { Text("6+ character password") },
+                                        leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null, tint = GoldPrimary) },
+                                        visualTransformation = PasswordVisualTransformation(),
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                                        singleLine = true,
+                                        colors = OutlinedTextFieldDefaults.colors(
+                                            focusedBorderColor = GoldPrimary,
+                                            focusedLabelColor = GoldPrimary
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("login_otp_firebase_password_input")
+                                    )
+                                }
                             }
 
                             Spacer(modifier = Modifier.height(10.dp))
@@ -619,7 +640,7 @@ fun AuthScreen(
                                                 email = loginOtpEmail,
                                                 purpose = "LOGIN",
                                                 mobileHint = loginMobile,
-                                                passwordHint = loginPassword
+                                                passwordHint = loginFirebaseOtpPassword
                                             ) { ok, msg ->
                                                 isSubmitting = false
                                                 if (ok) loginOtpSentInfo = msg else errorMessage = msg
@@ -640,9 +661,9 @@ fun AuthScreen(
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
                                     text = if (loginOtpChannel == AuthOtpChannel.GMAIL && isFirebaseGmailMode) {
-                                        "SEND VERIFY LINK"
+                                        if (isSubmitting) "SENDING..." else "SEND VERIFY LINK"
                                     } else {
-                                        strings.sendOtpBtn
+                                        if (isSubmitting) "SENDING OTP..." else strings.sendOtpBtn
                                     },
                                     color = GoldLight,
                                     fontWeight = FontWeight.Black,
@@ -650,9 +671,23 @@ fun AuthScreen(
                                 )
                             }
 
+                            if (isSubmitting) {
+                                Spacer(modifier = Modifier.height(6.dp))
+                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = GoldPrimary)
+                            }
                             if (!loginOtpSentInfo.isNullOrBlank()) {
                                 Spacer(modifier = Modifier.height(6.dp))
                                 Text(loginOtpSentInfo!!, color = NeonGreen, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
+                            if (!errorMessage.isNullOrBlank()) {
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = errorMessage!!,
+                                    color = NeonRed,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
                             }
 
                             Spacer(modifier = Modifier.height(10.dp))
@@ -1180,16 +1215,34 @@ fun AuthScreen(
                                     }
                                 ) {
                                     Text(
-                                        text = if (isSignupFirebaseGmail) "SEND VERIFY LINK" else strings.sendOtpBtn,
+                                        text = if (isSignupFirebaseGmail) {
+                                            if (isSubmitting) "SENDING..." else "SEND VERIFY LINK"
+                                        } else {
+                                            if (isSubmitting) "SENDING..." else strings.sendOtpBtn
+                                        },
                                         color = GoldLight,
                                         fontWeight = FontWeight.Black,
                                         fontSize = 11.sp
                                     )
                                 }
                             }
+                            if (isSubmitting) {
+                                Spacer(modifier = Modifier.height(4.dp))
+                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = GoldPrimary)
+                            }
                             if (!signupOtpSentInfo.isNullOrBlank()) {
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Text(signupOtpSentInfo!!, color = NeonGreen, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            }
+                            if (!errorMessage.isNullOrBlank()) {
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = errorMessage!!,
+                                    color = NeonRed,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
                             }
                         }
 
@@ -1716,6 +1769,7 @@ private fun ForgotPasswordDialog(
                                     Text("WhatsApp", fontSize = 10.sp, color = NeonGreen, fontWeight = FontWeight.Bold, maxLines = 1)
                                 }
                                 if (acct.email.isNotBlank()) {
+                                    val isForgotFirebaseGmail = adminConfig.gmailOtpProvider == GmailOtpProviderOption.FIREBASE_AUTH.id
                                     OutlinedButton(
                                         enabled = !isLoading,
                                         onClick = {
@@ -1724,7 +1778,7 @@ private fun ForgotPasswordDialog(
                                             repository.requestGmailOtp(acct.email, "FORGOT_PASSWORD", acct.name, acct.mobileNumber) { ok, msg ->
                                                 isLoading = false
                                                 if (ok) {
-                                                    otpChannel = "GMAIL"
+                                                    otpChannel = if (isForgotFirebaseGmail) "FIREBASE_RESET" else "GMAIL"
                                                     otpInfoMsg = msg
                                                 } else {
                                                     dialogError = msg
@@ -1736,7 +1790,13 @@ private fun ForgotPasswordDialog(
                                             .height(48.dp)
                                             .testTag("forgot_send_gmail_otp_btn")
                                     ) {
-                                        Text("Gmail OTP", fontSize = 10.sp, color = GoldPrimary, fontWeight = FontWeight.Bold, maxLines = 1)
+                                        Text(
+                                            text = if (isForgotFirebaseGmail) "Reset Link" else "Gmail OTP",
+                                            fontSize = 10.sp,
+                                            color = GoldPrimary,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1
+                                        )
                                     }
                                 }
                             }
@@ -1744,52 +1804,60 @@ private fun ForgotPasswordDialog(
                                 if (otpInfoMsg != null) {
                                     Text(otpInfoMsg!!, color = NeonGreen, fontSize = 10.sp)
                                 }
-                                OutlinedTextField(
-                                    value = otpInput,
-                                    onValueChange = { if (it.length <= 6) otpInput = it.filter { c -> c.isDigit() } },
-                                    label = { Text("Enter $otpChannel OTP") },
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-                                    singleLine = true,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("forgot_otp_input")
-                                )
-                                Button(
-                                    enabled = !isLoading && otpInput.length >= 4,
-                                    onClick = {
-                                        isLoading = true
-                                        dialogError = null
-                                        when (otpChannel) {
-                                            "SMS" -> {
-                                                FirebasePhoneOtpHelper.verifySmsOtpCode(smsVerificationId, otpInput) { res ->
-                                                    isLoading = false
-                                                    res.onSuccess { step = ForgotPasswordStep.SET_NEW_PASSWORD }
-                                                        .onFailure { dialogError = it.message }
+                                if (otpChannel != "FIREBASE_RESET") {
+                                    val gmailDigits = if (adminConfig.gmailOtpLength == 4) 4 else 6
+                                    OutlinedTextField(
+                                        value = otpInput,
+                                        onValueChange = { if (it.length <= 6) otpInput = it.filter { c -> c.isDigit() } },
+                                        label = {
+                                            Text(
+                                                if (otpChannel == "GMAIL") "Enter $gmailDigits-Digit Gmail OTP"
+                                                else "Enter $otpChannel OTP"
+                                            )
+                                        },
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                                        singleLine = true,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("forgot_otp_input")
+                                    )
+                                    Button(
+                                        enabled = !isLoading && otpInput.length >= 4,
+                                        onClick = {
+                                            isLoading = true
+                                            dialogError = null
+                                            when (otpChannel) {
+                                                "SMS" -> {
+                                                    FirebasePhoneOtpHelper.verifySmsOtpCode(smsVerificationId, otpInput) { res ->
+                                                        isLoading = false
+                                                        res.onSuccess { step = ForgotPasswordStep.SET_NEW_PASSWORD }
+                                                            .onFailure { dialogError = it.message }
+                                                    }
+                                                }
+                                                "WHATSAPP" -> {
+                                                    repository.verifyWhatsAppOtp(acct.mobileNumber, "FORGOT_PASSWORD", otpInput) { res ->
+                                                        isLoading = false
+                                                        res.onSuccess { step = ForgotPasswordStep.SET_NEW_PASSWORD }
+                                                            .onFailure { dialogError = it.message }
+                                                    }
+                                                }
+                                                else -> {
+                                                    repository.verifyGmailOtp(acct.email, "FORGOT_PASSWORD", otpInput) { res ->
+                                                        isLoading = false
+                                                        res.onSuccess { step = ForgotPasswordStep.SET_NEW_PASSWORD }
+                                                            .onFailure { dialogError = it.message }
+                                                    }
                                                 }
                                             }
-                                            "WHATSAPP" -> {
-                                                repository.verifyWhatsAppOtp(acct.mobileNumber, "FORGOT_PASSWORD", otpInput) { res ->
-                                                    isLoading = false
-                                                    res.onSuccess { step = ForgotPasswordStep.SET_NEW_PASSWORD }
-                                                        .onFailure { dialogError = it.message }
-                                                }
-                                            }
-                                            else -> {
-                                                repository.verifyGmailOtp(acct.email, "FORGOT_PASSWORD", otpInput) { res ->
-                                                    isLoading = false
-                                                    res.onSuccess { step = ForgotPasswordStep.SET_NEW_PASSWORD }
-                                                        .onFailure { dialogError = it.message }
-                                                }
-                                            }
-                                        }
-                                    },
-                                    colors = ButtonDefaults.buttonColors(containerColor = NeonGreen),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(48.dp)
-                                        .testTag("forgot_verify_otp_btn")
-                                ) {
-                                    Text("VERIFY OTP", color = DarkBackground, fontWeight = FontWeight.Black)
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = NeonGreen),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(48.dp)
+                                            .testTag("forgot_verify_otp_btn")
+                                    ) {
+                                        Text("VERIFY OTP", color = DarkBackground, fontWeight = FontWeight.Black)
+                                    }
                                 }
                             }
 

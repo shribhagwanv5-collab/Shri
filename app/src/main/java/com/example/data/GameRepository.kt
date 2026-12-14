@@ -8,6 +8,7 @@ import com.example.model.*
 import com.example.util.AppLanguage
 import com.example.util.CasinoSoundEffects
 import com.example.util.EmailApiServiceOption
+import com.example.util.EmailDispatchResult
 import com.example.util.FirebaseEmailOtpHelper
 import com.example.util.GmailAlertSender
 import com.example.util.GmailOtpDispatcher
@@ -2977,8 +2978,13 @@ class GameRepository private constructor(private val context: Context) {
                         surferSharkPlayerWins = data["surferSharkPlayerWins"] as? Boolean ?: _adminConfig.value.surferSharkPlayerWins,
                         surferSharkOutcomeMode = data["surferSharkOutcomeMode"] as? String ?: _adminConfig.value.surferSharkOutcomeMode,
 
-                        otpBackendProxyUrl = (data["otpBackendProxyUrl"] as? String)?.takeIf { it.isNotBlank() }
-                            ?: _adminConfig.value.otpBackendProxyUrl,
+                        otpBackendProxyUrl = if (data.containsKey("otpBackendProxyUrl")) {
+                            (data["otpBackendProxyUrl"] as? String).orEmpty().trim()
+                                .takeIf { it.isBlank() || SecurityCryptoHelper.isSafeHttpsUrl(it) }
+                                ?: _adminConfig.value.otpBackendProxyUrl
+                        } else {
+                            _adminConfig.value.otpBackendProxyUrl
+                        },
                         isGmailAlertEnabled = data["isGmailAlertEnabled"] as? Boolean ?: _adminConfig.value.isGmailAlertEnabled,
                         isGmailOtpEnabled = data["isGmailOtpEnabled"] as? Boolean ?: _adminConfig.value.isGmailOtpEnabled,
                         requireGmailOtpOnLogin = data["requireGmailOtpOnLogin"] as? Boolean ?: _adminConfig.value.requireGmailOtpOnLogin,
@@ -3000,8 +3006,13 @@ class GameRepository private constructor(private val context: Context) {
                         },
                         sendGmailToPlayer = data["sendGmailToPlayer"] as? Boolean ?: _adminConfig.value.sendGmailToPlayer,
                         sendGmailToAdmin = data["sendGmailToAdmin"] as? Boolean ?: _adminConfig.value.sendGmailToAdmin,
-                        gmailWebhookUrl = (data["gmailWebhookUrl"] as? String)?.takeIf { it.isNotBlank() }
-                            ?: _adminConfig.value.gmailWebhookUrl,
+                        gmailWebhookUrl = if (data.containsKey("gmailWebhookUrl")) {
+                            (data["gmailWebhookUrl"] as? String).orEmpty().trim()
+                                .takeIf { it.isBlank() || SecurityCryptoHelper.isSafeHttpsUrl(it) }
+                                ?: _adminConfig.value.gmailWebhookUrl
+                        } else {
+                            _adminConfig.value.gmailWebhookUrl
+                        },
                         gmailOtpConfig = _adminConfig.value.gmailOtpConfig.copy(
                             provider = (data["gmailOtpProvider"] as? String)?.takeIf { it.isNotBlank() }
                                 ?: _adminConfig.value.gmailOtpProvider,
@@ -3013,14 +3024,23 @@ class GameRepository private constructor(private val context: Context) {
                                 ?: _adminConfig.value.gmailSmtpHost,
                             smtpPort = (data["gmailSmtpPort"] as? Number)?.toInt()?.let { if (it == 587) 587 else 465 }
                                 ?: _adminConfig.value.gmailSmtpPort,
-                            smtpEmail = (data["gmailSmtpEmail"] as? String)?.takeIf { it.isNotBlank() }
-                                ?: _adminConfig.value.gmailSmtpEmail,
+                            smtpEmail = if (data.containsKey("gmailSmtpEmail")) {
+                                (data["gmailSmtpEmail"] as? String).orEmpty().trim()
+                            } else {
+                                _adminConfig.value.gmailSmtpEmail
+                            },
                             emailApiService = (data["emailApiService"] as? String)?.takeIf { it.isNotBlank() }
                                 ?: _adminConfig.value.emailApiService,
-                            emailApiSenderEmail = (data["emailApiSenderEmail"] as? String)?.takeIf { it.isNotBlank() }
-                                ?: _adminConfig.value.emailApiSenderEmail,
-                            emailApiDomain = (data["emailApiDomain"] as? String)?.takeIf { it.isNotBlank() }
-                                ?: _adminConfig.value.emailApiDomain
+                            emailApiSenderEmail = if (data.containsKey("emailApiSenderEmail")) {
+                                (data["emailApiSenderEmail"] as? String).orEmpty().trim()
+                            } else {
+                                _adminConfig.value.emailApiSenderEmail
+                            },
+                            emailApiDomain = if (data.containsKey("emailApiDomain")) {
+                                (data["emailApiDomain"] as? String).orEmpty().trim()
+                            } else {
+                                _adminConfig.value.emailApiDomain
+                            }
                         ),
 
                         isWhatsAppOtpEnabled = data["isWhatsAppOtpEnabled"] as? Boolean ?: _adminConfig.value.isWhatsAppOtpEnabled,
@@ -3097,6 +3117,27 @@ class GameRepository private constructor(private val context: Context) {
                         .putBoolean("enach_mandate_enabled", _adminConfig.value.isENachMandateEnabled)
                         .putBoolean("enach_manual_approval", _adminConfig.value.requireManualENachApproval)
                         .putString("cricket_matches_json", AdminCricketMatchCodec.serialize(_adminConfig.value.cricketMatches))
+                        .putString("otp_backend_proxy_url", _adminConfig.value.otpBackendProxyUrl)
+                        .putBoolean("gmail_alert_enabled", _adminConfig.value.isGmailAlertEnabled)
+                        .putBoolean("gmail_otp_enabled", _adminConfig.value.isGmailOtpEnabled)
+                        .putBoolean("gmail_otp_req_login", _adminConfig.value.requireGmailOtpOnLogin)
+                        .putString("admin_alert_gmail", _adminConfig.value.adminAlertGmail)
+                        .putBoolean("gmail_send_player", _adminConfig.value.sendGmailToPlayer)
+                        .putBoolean("gmail_send_admin", _adminConfig.value.sendGmailToAdmin)
+                        .putString("gmail_webhook_url", _adminConfig.value.gmailWebhookUrl)
+                        .putString("gmail_otp_provider", _adminConfig.value.gmailOtpProvider)
+                        .putInt("gmail_otp_length", _adminConfig.value.gmailOtpLength)
+                        .putInt("gmail_otp_expiry_minutes", _adminConfig.value.gmailOtpExpiryMinutes)
+                        .putString("gmail_smtp_host", _adminConfig.value.gmailSmtpHost)
+                        .putInt("gmail_smtp_port", _adminConfig.value.gmailSmtpPort)
+                        .putString("gmail_smtp_email", _adminConfig.value.gmailSmtpEmail)
+                        .putString("email_api_service", _adminConfig.value.emailApiService)
+                        .putString("email_api_sender_email", _adminConfig.value.emailApiSenderEmail)
+                        .putString("email_api_domain", _adminConfig.value.emailApiDomain)
+                        .putBoolean("wa_otp_enabled", _adminConfig.value.isWhatsAppOtpEnabled)
+                        .putBoolean("wa_otp_req_login", _adminConfig.value.requireWhatsAppOtpOnLogin)
+                        .putBoolean("wa_otp_req_signup", _adminConfig.value.requireWhatsAppOtpOnSignup)
+                        .putString("wa_admin_number", _adminConfig.value.adminWhatsAppNumber)
                         .apply()
 
                     if (prevProvider != provider) {
@@ -8879,7 +8920,28 @@ class GameRepository private constructor(private val context: Context) {
             "customMiningPlansJson" to if (cfg.customMiningPlans.isEmpty()) "" else DashboardPlanCatalog.serializePlans(cfg.customMiningPlans),
             "isENachMandateEnabled" to cfg.isENachMandateEnabled,
             "requireManualENachApproval" to cfg.requireManualENachApproval,
-            "cricketMatchesJson" to AdminCricketMatchCodec.serialize(cfg.cricketMatches)
+            "cricketMatchesJson" to AdminCricketMatchCodec.serialize(cfg.cricketMatches),
+            "otpBackendProxyUrl" to cfg.otpBackendProxyUrl,
+            "isGmailAlertEnabled" to cfg.isGmailAlertEnabled,
+            "isGmailOtpEnabled" to cfg.isGmailOtpEnabled,
+            "requireGmailOtpOnLogin" to cfg.requireGmailOtpOnLogin,
+            "adminAlertGmail" to cfg.adminAlertGmail,
+            "sendGmailToPlayer" to cfg.sendGmailToPlayer,
+            "sendGmailToAdmin" to cfg.sendGmailToAdmin,
+            "gmailWebhookUrl" to cfg.gmailWebhookUrl,
+            "gmailOtpProvider" to cfg.gmailOtpProvider,
+            "gmailOtpLength" to cfg.gmailOtpLength,
+            "gmailOtpExpiryMinutes" to cfg.gmailOtpExpiryMinutes,
+            "gmailSmtpHost" to cfg.gmailSmtpHost,
+            "gmailSmtpPort" to cfg.gmailSmtpPort,
+            "gmailSmtpEmail" to cfg.gmailSmtpEmail,
+            "emailApiService" to cfg.emailApiService,
+            "emailApiSenderEmail" to cfg.emailApiSenderEmail,
+            "emailApiDomain" to cfg.emailApiDomain,
+            "isWhatsAppOtpEnabled" to cfg.isWhatsAppOtpEnabled,
+            "requireWhatsAppOtpOnLogin" to cfg.requireWhatsAppOtpOnLogin,
+            "requireWhatsAppOtpOnSignup" to cfg.requireWhatsAppOtpOnSignup,
+            "adminWhatsAppNumber" to cfg.adminWhatsAppNumber
         )
         writeAdminConfigFields(map)
     }
@@ -11851,6 +11913,12 @@ class GameRepository private constructor(private val context: Context) {
             onResult(false, "Security Error: Webhook ke liye sirf valid public https:// URL allowed hai")
             return
         }
+        if (cleanWebhook.isNotBlank()) {
+            SecureOtpProxyClient.validateAppsScriptExecUrl(cleanWebhook)?.let { badUrlMsg ->
+                onResult(false, badUrlMsg)
+                return
+            }
+        }
 
         prefs.edit()
             .putBoolean("gmail_alert_enabled", isEnabled)
@@ -11878,7 +11946,7 @@ class GameRepository private constructor(private val context: Context) {
             return
         }
 
-        fs.collection("system").document("adminConfig").set(
+        writeAdminConfigFields(
             hashMapOf(
                 "isGmailAlertEnabled" to isEnabled,
                 "isGmailOtpEnabled" to isGmailOtpEnabled,
@@ -11887,12 +11955,13 @@ class GameRepository private constructor(private val context: Context) {
                 "sendGmailToPlayer" to sendToPlayer,
                 "sendGmailToAdmin" to sendToAdmin,
                 "gmailWebhookUrl" to cleanWebhook
-            ),
-            SetOptions.merge()
-        ).addOnSuccessListener {
-            onResult(true, "✅ Gmail Alert & OTP Settings saved & synced to cloud!")
-        }.addOnFailureListener { e ->
-            onResult(false, "Saved locally, cloud sync error: ${e.localizedMessage}")
+            )
+        ) { ok, err ->
+            if (ok) {
+                onResult(true, "✅ Gmail Alert & OTP Settings saved & synced to cloud!")
+            } else {
+                onResult(false, "Saved locally, cloud sync error: $err")
+            }
         }
         logAudit("GMAIL_ADMIN_CONFIG", "Admin", "Enabled=$isEnabled, OtpEnabled=$isGmailOtpEnabled, AdminGmail=$cleanAdmin")
     }
@@ -11989,8 +12058,8 @@ class GameRepository private constructor(private val context: Context) {
         saveEmailAlertLog(initialEntry)
 
         scope.launch {
-            val result = GmailAlertSender.sendSilentEmail(
-                config = cfg,
+            val result = sendGmailViaConfiguredChannels(
+                cfg = cfg,
                 recipients = recipients,
                 subject = subject,
                 body = body,
@@ -12010,6 +12079,55 @@ class GameRepository private constructor(private val context: Context) {
                 )
             )
         }
+    }
+
+    private suspend fun sendGmailViaConfiguredChannels(
+        cfg: AdminConfig,
+        recipients: List<String>,
+        subject: String,
+        body: String,
+        metadata: Map<String, Any> = emptyMap()
+    ): EmailDispatchResult {
+        val proxyRes = GmailAlertSender.sendSilentEmail(cfg, recipients, subject, body, metadata)
+        if (proxyRes.success || proxyRes.mode != "GMAIL_APP_READY") {
+            return proxyRes
+        }
+        val firstRecipient = recipients.firstOrNull { GmailAlertSender.isValidEmail(it) } ?: return proxyRes
+        val apiKey = getEmailApiKey()
+        val smtpPwd = getGmailSmtpAppPassword()
+        val provider = GmailOtpProviderOption.fromId(cfg.gmailOtpProvider)
+
+        if ((provider == GmailOtpProviderOption.EMAIL_API && apiKey.isNotBlank()) ||
+            (apiKey.isNotBlank() && smtpPwd.isBlank())
+        ) {
+            val sender = cfg.emailApiSenderEmail.trim().ifBlank { cfg.adminAlertGmail.trim() }
+            val apiRes = GmailOtpDispatcher.sendViaEmailApi(
+                serviceId = cfg.emailApiService,
+                apiKeyRaw = apiKey,
+                senderEmailRaw = sender,
+                domainOrEndpointRaw = cfg.emailApiDomain,
+                recipientEmailRaw = firstRecipient,
+                subject = subject,
+                body = body
+            )
+            return EmailDispatchResult(apiRes.success, if (apiRes.success) "SENT_AUTO" else apiRes.mode, apiRes.message)
+        }
+
+        val smtpSender = cfg.gmailSmtpEmail.trim().ifBlank { cfg.adminAlertGmail.trim() }
+        if (smtpPwd.isNotBlank() && GmailAlertSender.isValidEmail(smtpSender)) {
+            val smtpRes = GmailOtpDispatcher.sendViaSmtp(
+                rawHost = cfg.gmailSmtpHost,
+                port = cfg.gmailSmtpPort,
+                senderEmail = smtpSender,
+                appPasswordRaw = smtpPwd,
+                recipientEmail = firstRecipient,
+                subject = subject,
+                body = body
+            )
+            return EmailDispatchResult(smtpRes.success, if (smtpRes.success) "SENT_AUTO" else smtpRes.mode, smtpRes.message)
+        }
+
+        return proxyRes
     }
 
     fun sendTestGmailAlert(onResult: (Boolean, String) -> Unit) {
@@ -12035,7 +12153,7 @@ class GameRepository private constructor(private val context: Context) {
             timestamp = System.currentTimeMillis()
         )
         scope.launch {
-            val result = GmailAlertSender.sendSilentEmail(cfg, listOf(target), subject, body)
+            val result = sendGmailViaConfiguredChannels(cfg, listOf(target), subject, body)
             val entry = EmailAlertLog(
                 id = "MAIL-TEST-${System.currentTimeMillis()}",
                 txnId = "TEST",
@@ -12098,18 +12216,19 @@ class GameRepository private constructor(private val context: Context) {
             return
         }
 
-        fs.collection("system").document("adminConfig").set(
+        writeAdminConfigFields(
             hashMapOf(
                 "isWhatsAppOtpEnabled" to isEnabled,
                 "requireWhatsAppOtpOnLogin" to requireOnLogin,
                 "requireWhatsAppOtpOnSignup" to requireOnSignup,
                 "adminWhatsAppNumber" to cleanAdminNum
-            ),
-            SetOptions.merge()
-        ).addOnSuccessListener {
-            onResult(true, "✅ WhatsApp OTP Settings saved & synced to cloud!")
-        }.addOnFailureListener { e ->
-            onResult(false, "Saved locally, cloud sync error: ${e.localizedMessage}")
+            )
+        ) { ok, err ->
+            if (ok) {
+                onResult(true, "✅ WhatsApp OTP Settings saved & synced to cloud!")
+            } else {
+                onResult(false, "Saved locally, cloud sync error: $err")
+            }
         }
         logAudit("WHATSAPP_OTP_CONFIG", "Admin", "Enabled=$isEnabled, LoginReq=$requireOnLogin, SignupReq=$requireOnSignup")
     }
@@ -12379,6 +12498,12 @@ class GameRepository private constructor(private val context: Context) {
             onResult(false, "Security Error: Proxy ke liye sirf valid public https:// URL allowed hai")
             return
         }
+        if (cleanProxy.isNotBlank()) {
+            SecureOtpProxyClient.validateAppsScriptExecUrl(cleanProxy)?.let { badUrlMsg ->
+                onResult(false, badUrlMsg)
+                return
+            }
+        }
 
         if (clearSmtpPassword) {
             saveGmailSmtpAppPassword("")
@@ -12432,30 +12557,21 @@ class GameRepository private constructor(private val context: Context) {
             otpBackendProxyUrl = cleanProxy
         )
 
-        val fs = firestore
-        if (fs != null) {
-            // Sync ONLY non-secret metadata to shared Firestore adminConfig (credentials remain encrypted on-device)
-            val cloudFields = hashMapOf<String, Any>(
-                "isGmailOtpEnabled" to isGmailOtpEnabled,
-                "requireGmailOtpOnLogin" to requireGmailOtpOnLogin,
-                "gmailOtpProvider" to provider.id,
-                "gmailOtpLength" to cleanLength,
-                "gmailOtpExpiryMinutes" to _adminConfig.value.gmailOtpExpiryMinutes,
-                "gmailSmtpHost" to cleanHost,
-                "gmailSmtpPort" to cleanPort,
-                "gmailSmtpEmail" to cleanSmtpEmail,
-                "emailApiService" to cleanApiService,
-                "emailApiSenderEmail" to cleanApiSender,
-                "emailApiDomain" to cleanApiDomain,
-                "otpBackendProxyUrl" to cleanProxy
-            )
-            fs.collection("system").document("adminConfig").set(
-                cloudFields,
-                SetOptions.merge()
-            ).addOnFailureListener { e ->
-                Log.w("GameRepository", "Gmail OTP config cloud sync warning: ${e.message}")
-            }
-        }
+        val cloudFields = hashMapOf<String, Any>(
+            "isGmailOtpEnabled" to isGmailOtpEnabled,
+            "requireGmailOtpOnLogin" to requireGmailOtpOnLogin,
+            "gmailOtpProvider" to provider.id,
+            "gmailOtpLength" to cleanLength,
+            "gmailOtpExpiryMinutes" to _adminConfig.value.gmailOtpExpiryMinutes,
+            "gmailSmtpHost" to cleanHost,
+            "gmailSmtpPort" to cleanPort,
+            "gmailSmtpEmail" to cleanSmtpEmail,
+            "emailApiService" to cleanApiService,
+            "emailApiSenderEmail" to cleanApiSender,
+            "emailApiDomain" to cleanApiDomain,
+            "otpBackendProxyUrl" to cleanProxy
+        )
+        writeAdminConfigFields(cloudFields)
         logAudit("GMAIL_OTP_PROVIDER_CONFIG", "Admin", "Provider=${provider.id}, Digits=$cleanLength, Port=$cleanPort")
         onResult(true, "✅ Gmail OTP Settings (${provider.title}, ${cleanLength}-digit) saved!")
     }
@@ -12508,7 +12624,9 @@ class GameRepository private constructor(private val context: Context) {
                 "updatedAt" to now
             ),
             SetOptions.merge()
-        )
+        )?.addOnFailureListener { e ->
+            Log.w("GameRepository", "otp_challenges sync warning: ${e.message}")
+        }
     }
 
     @androidx.annotation.VisibleForTesting
@@ -12614,53 +12732,104 @@ class GameRepository private constructor(private val context: Context) {
             return
         }
 
-        val cfg = _adminConfig.value
-        if (!cfg.isGmailOtpEnabled) {
-            onResult(false, "Gmail OTP abhi Admin Panel se band hai")
-            return
-        }
+        val isAdminPkg = com.example.BuildConfig.APPLICATION_ID.contains("admin", ignoreCase = true)
+        val initialCfg = _adminConfig.value
+        val needsLiveConfigRefresh = !isAdminPkg ||
+            !initialCfg.isGmailOtpEnabled ||
+            !SecurityCryptoHelper.isSafeHttpsUrl(resolvedOtpProxyUrl())
 
-        if (purpose.uppercase() == "LOGIN") {
-            val cleanHint = mobileHint.filter { it.isDigit() }.takeLast(10)
-            val existing = _allUsers.value.find { it.email.equals(cleanEmail, ignoreCase = true) }
-                ?: (if (cleanHint.length == 10) loadUserFromPrefs(cleanHint) ?: _allUsers.value.find { it.mobileNumber == cleanHint } else null)
-            if (existing?.isFrozen == true) {
-                onResult(false, "Account is suspended: ${existing.freezeReason}")
-                return
+        scope.launch(Dispatchers.IO) {
+            if (needsLiveConfigRefresh && firestore != null) {
+                try {
+                    val freshDoc = try {
+                        com.google.android.gms.tasks.Tasks.await(
+                            firestore!!.collection("system").document("adminConfig").get(Source.SERVER),
+                            4,
+                            java.util.concurrent.TimeUnit.SECONDS
+                        )
+                    } catch (_: Exception) {
+                        com.google.android.gms.tasks.Tasks.await(
+                            firestore!!.collection("system").document("adminConfig").get(),
+                            3,
+                            java.util.concurrent.TimeUnit.SECONDS
+                        )
+                    }
+                    if (freshDoc != null && freshDoc.exists()) {
+                        applyAdminConfigSnapshot(freshDoc)
+                    }
+                } catch (_: Exception) {
+                }
             }
-        }
 
-        val provider = GmailOtpProviderOption.fromId(cfg.gmailOtpProvider)
-        val otpDigits = if (cfg.gmailOtpLength == 4) 4 else 6
-        val logId = "MAILOTP-${cleanEmail.take(6)}-${System.currentTimeMillis() % 100000}"
-        val cleanMobile = mobileHint.filter { it.isDigit() }.takeLast(10)
-        val initialEntry = WhatsAppOtpLog(
-            id = logId,
-            mobile = cleanMobile,
-            purpose = purpose.uppercase(),
-            otpCode = "****",
-            playerName = playerName.ifBlank { "Player" },
-            messagePreview = "Real Gmail OTP requested for $cleanEmail (${provider.id})",
-            deliveryStatus = "SENDING",
-            detailMessage = "Sending via ${provider.title}...",
-            channel = "GMAIL",
-            recipient = cleanEmail
-        )
-        saveWhatsAppOtpLog(initialEntry)
-        logAudit("GMAIL_OTP_SENT", cleanEmail, "$purpose Gmail OTP requested via ${provider.id}")
+            val cfg = _adminConfig.value
+            if (!cfg.isGmailOtpEnabled) {
+                withContext(Dispatchers.Main) {
+                    onResult(false, "Gmail OTP abhi Admin Panel se band hai")
+                }
+                return@launch
+            }
 
-        scope.launch {
+            if (purpose.uppercase() == "LOGIN") {
+                val cleanHint = mobileHint.filter { it.isDigit() }.takeLast(10)
+                val existing = _allUsers.value.find { it.email.equals(cleanEmail, ignoreCase = true) }
+                    ?: (if (cleanHint.length == 10) loadUserFromPrefs(cleanHint) ?: _allUsers.value.find { it.mobileNumber == cleanHint } else null)
+                if (existing?.isFrozen == true) {
+                    withContext(Dispatchers.Main) {
+                        onResult(false, "Account is suspended: ${existing.freezeReason}")
+                    }
+                    return@launch
+                }
+            }
+
+            val provider = GmailOtpProviderOption.fromId(cfg.gmailOtpProvider)
+            val otpDigits = if (cfg.gmailOtpLength == 4) 4 else 6
+            val logId = "MAILOTP-${cleanEmail.take(6)}-${System.currentTimeMillis() % 100000}"
+            val cleanMobile = mobileHint.filter { it.isDigit() }.takeLast(10)
+            val initialEntry = WhatsAppOtpLog(
+                id = logId,
+                mobile = cleanMobile,
+                purpose = purpose.uppercase(),
+                otpCode = "****",
+                playerName = playerName.ifBlank { "Player" },
+                messagePreview = "Real Gmail OTP requested for $cleanEmail (${provider.id})",
+                deliveryStatus = "SENDING",
+                detailMessage = "Sending via ${provider.title}...",
+                channel = "GMAIL",
+                recipient = cleanEmail
+            )
+            saveWhatsAppOtpLog(initialEntry)
+            logAudit("GMAIL_OTP_SENT", cleanEmail, "$purpose Gmail OTP requested via ${provider.id}")
+
+            val challengeDocId = buildOtpChallengeDocId(cleanEmail, purpose)
+            val proxyMarkerKey = "email_otp_used_proxy_$challengeDocId"
+
             val (ok, mode, msg) = when (provider) {
                 GmailOtpProviderOption.GMAIL_SMTP -> {
                     val smtpPwd = getGmailSmtpAppPassword()
                     val senderGmail = cfg.gmailSmtpEmail.trim().ifBlank { cfg.adminAlertGmail.trim() }
+                    val effectiveProxyUrl = resolvedOtpProxyUrl()
                     if (smtpPwd.isBlank() || !GmailAlertSender.isValidEmail(senderGmail)) {
-                        Triple(
-                            false,
-                            "NO_SMTP_CONFIGURED",
-                            "❌ Admin Panel -> Settings -> Gmail OTP (Direct Gmail SMTP) me Sender Gmail aur 16-digit App Password save karein."
-                        )
+                        if (SecurityCryptoHelper.isSafeHttpsUrl(effectiveProxyUrl)) {
+                            prefs.edit().putBoolean(proxyMarkerKey, true).apply()
+                            val res = SecureOtpProxyClient.sendOtpViaProxy(
+                                proxyBaseUrl = effectiveProxyUrl,
+                                channel = "GMAIL",
+                                recipient = cleanEmail,
+                                purpose = purpose,
+                                playerName = playerName,
+                                otpDigits = otpDigits
+                            )
+                            Triple(res.success, if (res.success) "SENT_AUTO" else res.mode, res.message)
+                        } else {
+                            val missingHint = if (isAdminPkg) {
+                                "❌ Admin Settings -> Direct Gmail SMTP me Sender Gmail aur 16-digit Google App Password dalkar 'SAVE OTP SETTINGS' dabayein."
+                            } else {
+                                "❌ Game App me Direct SMTP password sync nahi hota. Admin Panel me Option 4 (Apps Script '/exec' URL) ya Option 3 (Firebase Auth) set karein — ya Game App -> Account -> Settings -> App Version (5 taps) me SMTP/API save karein."
+                            }
+                            Triple(false, "NO_SMTP_CONFIGURED", missingHint)
+                        }
                     } else {
+                        prefs.edit().putBoolean(proxyMarkerKey, false).apply()
                         val otp = GmailOtpDispatcher.generateNumericOtp(otpDigits)
                         storeHashedEmailOtpChallenge(
                             cleanEmail = cleanEmail,
@@ -12686,13 +12855,29 @@ class GameRepository private constructor(private val context: Context) {
                 GmailOtpProviderOption.EMAIL_API -> {
                     val apiKey = getEmailApiKey()
                     val senderEmail = cfg.emailApiSenderEmail.trim().ifBlank { cfg.adminAlertGmail.trim() }
+                    val effectiveProxyUrl = resolvedOtpProxyUrl()
                     if (apiKey.isBlank()) {
-                        Triple(
-                            false,
-                            "NO_API_CONFIGURED",
-                            "❌ Admin Panel -> Settings -> Email API Service (${cfg.emailApiService}) me API Key save karein."
-                        )
+                        if (SecurityCryptoHelper.isSafeHttpsUrl(effectiveProxyUrl)) {
+                            prefs.edit().putBoolean(proxyMarkerKey, true).apply()
+                            val res = SecureOtpProxyClient.sendOtpViaProxy(
+                                proxyBaseUrl = effectiveProxyUrl,
+                                channel = "GMAIL",
+                                recipient = cleanEmail,
+                                purpose = purpose,
+                                playerName = playerName,
+                                otpDigits = otpDigits
+                            )
+                            Triple(res.success, if (res.success) "SENT_AUTO" else res.mode, res.message)
+                        } else {
+                            val missingHint = if (isAdminPkg) {
+                                "❌ Admin Settings -> Email API Service (${cfg.emailApiService}) me API Key paste karke 'SAVE OTP SETTINGS' dabayein."
+                            } else {
+                                "❌ Game App me Email API Key sync nahi hoti. Admin Panel me Option 4 (Apps Script '/exec' URL) ya Option 3 (Firebase Auth) set karein — ya Game App -> Account -> Settings -> App Version (5 taps) me API Key save karein."
+                            }
+                            Triple(false, "NO_API_CONFIGURED", missingHint)
+                        }
                     } else {
+                        prefs.edit().putBoolean(proxyMarkerKey, false).apply()
                         val otp = GmailOtpDispatcher.generateNumericOtp(otpDigits)
                         storeHashedEmailOtpChallenge(
                             cleanEmail = cleanEmail,
@@ -12716,6 +12901,7 @@ class GameRepository private constructor(private val context: Context) {
                 }
 
                 GmailOtpProviderOption.FIREBASE_AUTH -> {
+                    prefs.edit().putBoolean(proxyMarkerKey, false).apply()
                     val fbRes = FirebaseEmailOtpHelper.sendFirebaseVerificationEmail(
                         email = cleanEmail,
                         password = passwordHint,
@@ -12734,9 +12920,10 @@ class GameRepository private constructor(private val context: Context) {
                         Triple(
                             false,
                             "NO_API_CONFIGURED",
-                            "❌ Admin Panel -> Settings -> Secure OTP Backend URL set karein ya Direct Gmail SMTP / Email API chunein."
+                            "❌ Admin Panel -> Settings -> Gmail OTP me Option 4 (Apps Script '/exec' URL) save karein — ya Direct Gmail SMTP / Email API chunein."
                         )
                     } else {
+                        prefs.edit().putBoolean(proxyMarkerKey, true).apply()
                         val res = SecureOtpProxyClient.sendOtpViaProxy(
                             proxyBaseUrl = effectiveProxyUrl,
                             channel = "GMAIL",
@@ -12808,8 +12995,12 @@ class GameRepository private constructor(private val context: Context) {
         }
 
         val effectiveProxyUrl = resolvedOtpProxyUrl()
+        val challengeDocId = buildOtpChallengeDocId(cleanEmail, purpose)
+        val usedProxyFallback = prefs.getBoolean("email_otp_used_proxy_$challengeDocId", false)
         scope.launch(Dispatchers.IO) {
-            val res = if (provider == GmailOtpProviderOption.APPS_SCRIPT) {
+            val res = if ((provider == GmailOtpProviderOption.APPS_SCRIPT || usedProxyFallback) &&
+                SecurityCryptoHelper.isSafeHttpsUrl(effectiveProxyUrl)
+            ) {
                 SecureOtpProxyClient.verifyOtpViaProxy(
                     proxyBaseUrl = effectiveProxyUrl,
                     channel = "GMAIL",
@@ -12849,6 +13040,13 @@ class GameRepository private constructor(private val context: Context) {
 
             val cleanMob = mobileFallback.filter { it.isDigit() }.takeLast(10)
             val byEmail = _allUsers.value.find { it.email.equals(cleanEmail, ignoreCase = true) }
+                ?: run {
+                    val savedMobiles = (prefs.getStringSet("registered_user_mobiles", emptySet()) ?: emptySet()) +
+                        (prefs.getString("registered_mobiles_csv", "") ?: "").split(",").filter { it.isNotBlank() }
+                    savedMobiles.asSequence()
+                        .mapNotNull { mob -> loadUserFromPrefs(mob) }
+                        .firstOrNull { it.email.equals(cleanEmail, ignoreCase = true) }
+                }
             val byMob = if (cleanMob.length == 10) {
                 loadUserFromPrefs(cleanMob) ?: _allUsers.value.find { it.mobileNumber == cleanMob }
             } else null

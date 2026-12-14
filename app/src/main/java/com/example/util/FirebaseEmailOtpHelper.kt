@@ -30,27 +30,23 @@ object FirebaseEmailOtpHelper {
             return@suspendCancellableCoroutine
         }
 
-        if (purpose.equals("FORGOT_PASSWORD", ignoreCase = true)) {
+        if (purpose.equals("FORGOT_PASSWORD", ignoreCase = true) ||
+            (purpose.equals("TEST", ignoreCase = true) && password.isBlank())
+        ) {
             auth.sendPasswordResetEmail(cleanEmail)
                 .addOnSuccessListener {
                     if (cont.isActive) {
-                        cont.resume(
-                            Result.success(
-                                "✅ Firebase Password Reset email $cleanEmail par bhej diya gaya hai! Gmail inbox check karein."
-                            )
-                        )
+                        val msg = if (purpose.equals("TEST", ignoreCase = true)) {
+                            "✅ Firebase Auth Test Email $cleanEmail par bhej diya gaya! (Registered user inbox/spam check karein)"
+                        } else {
+                            "✅ Firebase Password Reset email $cleanEmail par bhej diya gaya hai! Gmail inbox check karein."
+                        }
+                        cont.resume(Result.success(msg))
                     }
                 }
                 .addOnFailureListener { e ->
                     if (cont.isActive) {
-                        cont.resume(
-                            Result.failure(
-                                Exception(
-                                    e.localizedMessage
-                                        ?: "Firebase Auth email send failed. Firebase Console me Email/Password sign-in enable karein."
-                                )
-                            )
-                        )
+                        cont.resume(Result.failure(Exception(formatFirebaseAuthError(e))))
                     }
                 }
             return@suspendCancellableCoroutine
@@ -74,7 +70,7 @@ object FirebaseEmailOtpHelper {
                 }
                 .addOnFailureListener { e ->
                     if (cont.isActive) {
-                        cont.resume(Result.failure(Exception(e.localizedMessage ?: "Verification email send failed")))
+                        cont.resume(Result.failure(Exception(formatFirebaseAuthError(e))))
                     }
                 }
             return@suspendCancellableCoroutine
@@ -85,7 +81,7 @@ object FirebaseEmailOtpHelper {
             cont.resume(
                 Result.failure(
                     Exception(
-                        "Firebase Email Verification ke liye kam se kam 6-character Password dalein — ya Direct Gmail SMTP / Email API se 4/6-digit OTP chunein."
+                        "Firebase Auth Verification ke liye kam se kam 6-character Password dalein — ya Admin Panel me Direct Gmail SMTP / Email API se 4/6-digit OTP chunein."
                     )
                 )
             )
@@ -111,7 +107,7 @@ object FirebaseEmailOtpHelper {
                     }
                     .addOnFailureListener { e ->
                         if (cont.isActive) {
-                            cont.resume(Result.failure(Exception(e.localizedMessage ?: "Verification email failed")))
+                            cont.resume(Result.failure(Exception(formatFirebaseAuthError(e))))
                         }
                     }
             }
@@ -142,7 +138,7 @@ object FirebaseEmailOtpHelper {
                                 }
                                 .addOnFailureListener { e ->
                                     if (cont.isActive) {
-                                        cont.resume(Result.failure(Exception(e.localizedMessage ?: "Verification email failed")))
+                                        cont.resume(Result.failure(Exception(formatFirebaseAuthError(e))))
                                     }
                                 }
                         }
@@ -151,22 +147,27 @@ object FirebaseEmailOtpHelper {
                                 val msg = if (signInErr is FirebaseAuthInvalidCredentialsException) {
                                     "Firebase account password match nahi hua"
                                 } else {
-                                    signInErr.localizedMessage ?: "Firebase sign-in failed"
+                                    formatFirebaseAuthError(signInErr)
                                 }
                                 cont.resume(Result.failure(Exception(msg)))
                             }
                         }
                 } else if (cont.isActive) {
-                    cont.resume(
-                        Result.failure(
-                            Exception(
-                                createErr.localizedMessage
-                                    ?: "Firebase Auth email verify fail hua. Firebase Console me Email/Password enable check karein."
-                            )
-                        )
-                    )
+                    cont.resume(Result.failure(Exception(formatFirebaseAuthError(createErr))))
                 }
             }
+    }
+
+    private fun formatFirebaseAuthError(e: Exception): String {
+        val raw = e.localizedMessage.orEmpty()
+        return when {
+            raw.contains("OPERATION_NOT_ALLOWED", ignoreCase = true) ||
+                raw.contains("CONFIGURATION_NOT_FOUND", ignoreCase = true) ->
+                "Firebase Console -> Authentication -> Sign-in method me 'Email/Password' ON karein (ya Admin Panel me Direct Gmail SMTP / Email API chunein)."
+            raw.contains("TOO_MANY_REQUESTS", ignoreCase = true) ->
+                "Bahut zyada requests bheji gayi hain. Thodi der baad try karein."
+            else -> raw.ifBlank { "Firebase Auth email fail hua. Firebase Console me Email/Password enable check karein." }
+        }
     }
 
     suspend fun reloadAndCheckEmailVerified(expectedEmail: String): Result<Unit> =

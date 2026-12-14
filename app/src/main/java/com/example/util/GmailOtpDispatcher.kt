@@ -21,6 +21,8 @@ import java.security.SecureRandom
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.HttpsURLConnection
+import javax.net.ssl.SNIHostName
+import javax.net.ssl.SSLHandshakeException
 import javax.net.ssl.SSLPeerUnverifiedException
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
@@ -62,9 +64,9 @@ enum class EmailApiServiceOption(
     val label: String,
     val helperHint: String
 ) {
-    RESEND("RESEND", "Resend", "Free daily emails • Bearer API Key"),
-    BREVO("BREVO", "Brevo", "Sendinblue • 300 free emails/day • api-key"),
-    SENDGRID("SENDGRID", "SendGrid", "Twilio SendGrid v3 • Bearer API Key"),
+    RESEND("RESEND", "Resend", "Free testing me apni Resend email par OTP; sabhi ke liye domain verify"),
+    BREVO("BREVO", "Brevo", "300 free emails/day • Koi domain nahi chahiye (apni verified Gmail dalein)"),
+    SENDGRID("SENDGRID", "SendGrid", "Twilio SendGrid v3 • Verified Single Sender + Bearer API Key"),
     MAILGUN("MAILGUN", "Mailgun", "API Key + Sending Domain (e.g. mg.domain.com)"),
     AMAZON_SES("AMAZON_SES", "Amazon SES", "SES SMTP Endpoint + Access/SMTP Credentials");
 
@@ -161,6 +163,35 @@ object GmailOtpDispatcher {
         return raw.filter { !it.isWhitespace() }
     }
 
+    internal fun buildSmtpMessagePayload(
+        cleanSender: String,
+        cleanRecipient: String,
+        cleanSubject: String,
+        body: String,
+        nowMillis: Long = System.currentTimeMillis()
+    ): String {
+        val dateFormat = java.text.SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss Z", Locale.US)
+        val rfcDate = dateFormat.format(java.util.Date(nowMillis))
+        val msgIdRand = secureRandom.nextInt(1_000_000)
+        val subjectB64 = Base64.encodeToString(cleanSubject.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+        val normalizedBody = body.replace("\r\n", "\n").replace("\n", "\r\n")
+        val bodyB64 = Base64.encodeToString(normalizedBody.toByteArray(Charsets.UTF_8), Base64.CRLF)
+            .trimEnd('\r', '\n')
+        return buildString {
+            append("Date: ").append(rfcDate).append("\r\n")
+            append("Message-ID: <otp.").append(nowMillis).append(".").append(msgIdRand).append("@51club.app>\r\n")
+            append("From: 51CLUB <").append(cleanSender).append(">\r\n")
+            append("To: <").append(cleanRecipient).append(">\r\n")
+            append("Subject: =?UTF-8?B?").append(subjectB64).append("?=\r\n")
+            append("MIME-Version: 1.0\r\n")
+            append("Content-Type: text/plain; charset=UTF-8\r\n")
+            append("Content-Transfer-Encoding: base64\r\n")
+            append("\r\n")
+            append(bodyB64).append("\r\n")
+            append(".\r\n")
+        }
+    }
+
     suspend fun sendViaSmtp(
         rawHost: String,
         port: Int,
@@ -206,19 +237,79 @@ object GmailOtpDispatcher {
         }
 
         val cleanSubject = sanitizeSingleLineHeader(subject, 160)
-        val safeBody = body.replace("\r\n", "\n").lines().joinToString("\r\n") { line ->
-            if (line.startsWith(".")) ".$line" else line
+        val messagePayload = buildSmtpMessagePayload(
+            cleanSender = cleanSender,
+            cleanRecipient = cleanRecipient,
+            cleanSubject = cleanSubject,
+            body = body
+        )
+
+        val firstAttempt = attemptSmtpSend(
+            host = host,
+            port = cleanPort,
+            cleanSender = cleanSender,
+            cleanPassword = cleanPassword,
+            cleanRecipient = cleanRecipient,
+            messagePayload = messagePayload
+        )
+        if (firstAttempt.first != null) {
+            return@withContext firstAttempt.first!!
         }
 
+        // Retry alternate standard SMTP port automatically if network/TLS blocked the chosen port
+        val shouldRetryAltPort = firstAttempt.second && (cleanPort == 465 || cleanPort == 587)
+        if (shouldRetryAltPort) {
+            val altPort = if (cleanPort == 465) 587 else 465
+            val retryAttempt = attemptSmtpSend(
+                host = host,
+                port = altPort,
+                cleanSender = cleanSender,
+                cleanPassword = cleanPassword,
+                cleanRecipient = cleanRecipient,
+                messagePayload = messagePayload
+            )
+            if (retryAttempt.first != null) {
+                return@withContext retryAttempt.first!!
+            }
+            return@withContext GmailOtpDispatchResult(
+                success = false,
+                mode = "FAILED",
+                message = retryAttempt.third
+            )
+        }
+
+        return@withContext GmailOtpDispatchResult(
+            success = false,
+            mode = "FAILED",
+            message = firstAttempt.third
+        )
+    }
+
+    /**
+     * Returns Triple(resultOrNull, isNetworkOrTlsRetryable, errorDetailMessage).
+     */
+    private fun attemptSmtpSend(
+        host: String,
+        port: Int,
+        cleanSender: String,
+        cleanPassword: String,
+        cleanRecipient: String,
+        messagePayload: String
+    ): Triple<GmailOtpDispatchResult?, Boolean, String> {
         var activeSocket: Socket? = null
-        try {
+        return try {
             val sslFactory = SSLSocketFactory.getDefault() as SSLSocketFactory
-            val socket: SSLSocket = if (cleanPort == 465) {
-                (sslFactory.createSocket() as SSLSocket).also { s ->
+            val socket: SSLSocket = if (port == 465) {
+                val plain = Socket().also { s ->
                     s.soTimeout = 20_000
                     s.connect(InetSocketAddress(host, 465), 15_000)
-                    s.startHandshake()
-                    verifyHostname(host, s)
+                }
+                activeSocket = plain
+                (sslFactory.createSocket(plain, host, 465, true) as SSLSocket).also { ssl ->
+                    ssl.soTimeout = 20_000
+                    applySniHostname(host, ssl)
+                    ssl.startHandshake()
+                    verifyHostname(host, ssl)
                 }
             } else {
                 val plain = Socket().also { s ->
@@ -237,6 +328,7 @@ object GmailOtpDispatcher {
 
                 (sslFactory.createSocket(plain, host, 587, true) as SSLSocket).also { tls ->
                     tls.soTimeout = 20_000
+                    applySniHostname(host, tls)
                     tls.startHandshake()
                     verifyHostname(host, tls)
                 }
@@ -246,29 +338,39 @@ object GmailOtpDispatcher {
             val reader = BufferedReader(InputStreamReader(socket.getInputStream(), Charsets.UTF_8))
             val writer = BufferedWriter(OutputStreamWriter(socket.getOutputStream(), Charsets.UTF_8))
 
-            if (cleanPort == 465) {
+            if (port == 465) {
                 expectSmtpCode(reader, 220, "SMTPS greeting")
             }
             sendSmtpCommand(writer, "EHLO 51club.app")
-            expectSmtpCode(reader, 250, "EHLO")
+            val ehloResp = readSmtpResponse(reader)
+            if (ehloResp.first != 250) {
+                throw IllegalStateException("EHLO failed (${ehloResp.first}): ${ehloResp.second}")
+            }
 
             sendSmtpCommand(writer, "AUTH LOGIN")
-            expectSmtpCode(reader, 334, "AUTH username prompt")
+            val authPrompt = readSmtpResponse(reader)
+            val authResp = if (authPrompt.first == 334) {
+                val userB64 = Base64.encodeToString(cleanSender.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+                sendSmtpCommand(writer, userB64)
+                expectSmtpCode(reader, 334, "AUTH password prompt")
 
-            val userB64 = Base64.encodeToString(cleanSender.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
-            sendSmtpCommand(writer, userB64)
-            expectSmtpCode(reader, 334, "AUTH password prompt")
+                val passB64 = Base64.encodeToString(cleanPassword.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+                sendSmtpCommand(writer, passB64)
+                readSmtpResponse(reader)
+            } else {
+                // Fallback to AUTH PLAIN for servers that prefer single-step SASL PLAIN
+                val plainToken = "\u0000$cleanSender\u0000$cleanPassword"
+                val plainB64 = Base64.encodeToString(plainToken.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+                sendSmtpCommand(writer, "AUTH PLAIN $plainB64")
+                readSmtpResponse(reader)
+            }
 
-            val passB64 = Base64.encodeToString(cleanPassword.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
-            sendSmtpCommand(writer, passB64)
-            val authResp = readSmtpResponse(reader)
             if (authResp.first != 235) {
-                val hint = if (authResp.first == 535) {
-                    "Gmail App Password galat hai ya 2-Step Verification off hai."
-                } else {
-                    "SMTP Auth failed (${authResp.first}): ${authResp.second}"
+                val hint = when (authResp.first) {
+                    535, 534 -> "Gmail App Password galat hai ya 2-Step Verification off hai. Normal Gmail password kaam nahi karega — Google Security me 16-digit App Password banakar dalein."
+                    else -> "SMTP Auth failed (${authResp.first}): ${authResp.second}"
                 }
-                return@withContext GmailOtpDispatchResult(false, "FAILED", hint)
+                return Triple(GmailOtpDispatchResult(false, "FAILED", hint), false, hint)
             }
 
             sendSmtpCommand(writer, "MAIL FROM:<$cleanSender>")
@@ -280,18 +382,6 @@ object GmailOtpDispatcher {
             sendSmtpCommand(writer, "DATA")
             expectSmtpCode(reader, 354, "DATA")
 
-            val subjectB64 = Base64.encodeToString(cleanSubject.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
-            val messagePayload = buildString {
-                append("From: 51CLUB <").append(cleanSender).append(">\r\n")
-                append("To: <").append(cleanRecipient).append(">\r\n")
-                append("Subject: =?UTF-8?B?").append(subjectB64).append("?=\r\n")
-                append("MIME-Version: 1.0\r\n")
-                append("Content-Type: text/plain; charset=UTF-8\r\n")
-                append("Content-Transfer-Encoding: 8bit\r\n")
-                append("\r\n")
-                append(safeBody).append("\r\n")
-                append(".\r\n")
-            }
             writer.write(messagePayload)
             writer.flush()
             expectSmtpCode(reader, 250, "Message body")
@@ -300,18 +390,30 @@ object GmailOtpDispatcher {
                 sendSmtpCommand(writer, "QUIT")
             }
 
-            GmailOtpDispatchResult(
-                success = true,
-                mode = "SENT_SMTP",
-                message = "✅ Real OTP Gmail SMTP ($host:$cleanPort) se $cleanRecipient par bhej diya gaya!"
+            Triple(
+                GmailOtpDispatchResult(
+                    success = true,
+                    mode = "SENT_SMTP",
+                    message = "✅ Real OTP Gmail SMTP ($host:$port) se $cleanRecipient par bhej diya gaya!"
+                ),
+                false,
+                ""
             )
         } catch (e: Exception) {
-            Log.e("GmailOtpDispatcher", "SMTP dispatch error: ${e.javaClass.simpleName}")
-            GmailOtpDispatchResult(
-                success = false,
-                mode = "FAILED",
-                message = "SMTP Error: ${e.localizedMessage ?: "Connection failed"}"
-            )
+            Log.e("GmailOtpDispatcher", "SMTP dispatch error ($host:$port): ${e.javaClass.simpleName}")
+            val retryable = e is SSLHandshakeException ||
+                e is SSLPeerUnverifiedException ||
+                e is java.net.SocketTimeoutException ||
+                e is java.net.ConnectException ||
+                e is java.io.IOException
+            val detail = when (e) {
+                is SSLHandshakeException, is SSLPeerUnverifiedException ->
+                    "SSL/TLS handshake fail hua ($host:$port). Internet / Port check karein."
+                is java.net.SocketTimeoutException, is java.net.ConnectException, is java.net.UnknownHostException ->
+                    "SMTP server connect nahi hua ($host:$port). Internet check karein ya Email API / Apps Script try karein."
+                else -> "SMTP Error: ${e.localizedMessage ?: "Connection failed"}"
+            }
+            Triple(null, retryable, detail)
         } finally {
             runCatching { activeSocket?.close() }
         }
@@ -468,13 +570,17 @@ object GmailOtpDispatcher {
                         message = "✅ Real OTP ${service.label} API se $recipientEmail par bhej diya gaya!"
                     )
                 } else {
-                    val errMsg = try {
-                        val j = JSONObject(rawBody)
-                        j.optString("message").ifBlank { j.optString("error") }
-                    } catch (_: Exception) {
-                        ""
-                    }.ifBlank { "HTTP ${resp.code}: ${resp.message}" }
-                    GmailOtpDispatchResult(false, "FAILED", "${service.label} Error: $errMsg")
+                    val rawErr = extractApiErrorMessage(rawBody)
+                    val friendlyErr = when {
+                        service == EmailApiServiceOption.RESEND && resp.code == 403 &&
+                            (rawErr.contains("only send testing emails", ignoreCase = true) ||
+                                rawErr.contains("verify a domain", ignoreCase = true)) ->
+                            "Resend Free limit: onboarding@resend.dev se sirf aapke Resend account email par OTP ja sakta hai. Sabhi players ke liye Resend me Domain verify karein ya Brevo / Direct Gmail SMTP chunein."
+                        resp.code == 401 ->
+                            "${service.label} API Key galat ya invalid hai. Sahi API Key paste karke Save karein."
+                        else -> "${service.label} Error: ${rawErr.ifBlank { "HTTP ${resp.code}: ${resp.message}" }}"
+                    }
+                    GmailOtpDispatchResult(false, "FAILED", friendlyErr)
                 }
             }
         } catch (e: Exception) {
@@ -484,6 +590,30 @@ object GmailOtpDispatcher {
                 mode = "FAILED",
                 message = "${service.label} Network Error: ${e.localizedMessage ?: "Request failed"}"
             )
+        }
+    }
+
+    internal fun extractApiErrorMessage(rawBody: String): String {
+        return try {
+            val j = JSONObject(rawBody)
+            val top = j.optString("message").ifBlank { j.optString("error") }
+            if (top.isNotBlank()) return top
+            val errors = j.optJSONArray("errors")
+            if (errors != null && errors.length() > 0) {
+                errors.optJSONObject(0)?.optString("message").orEmpty()
+            } else {
+                ""
+            }
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    internal fun applySniHostname(host: String, socket: SSLSocket) {
+        runCatching {
+            val params = socket.sslParameters
+            params.serverNames = listOf(SNIHostName(host))
+            socket.sslParameters = params
         }
     }
 

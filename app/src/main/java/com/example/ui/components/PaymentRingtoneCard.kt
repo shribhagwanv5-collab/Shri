@@ -650,7 +650,7 @@ fun DepositApprovedCongratulationsDialog(
                 ) {
                     Icon(
                         imageVector = Icons.Default.Celebration,
-                        contentDescription = "Congratulations Payment Approved",
+                        contentDescription = "Congratulations Payment Success",
                         tint = DarkBackground,
                         modifier = Modifier.size(38.dp)
                     )
@@ -666,7 +666,7 @@ fun DepositApprovedCongratulationsDialog(
                 )
 
                 Text(
-                    text = "Aapka QR / UPI Payment Approve Ho Gaya Hai!\nAmount aapke Game Wallet me credit kar diya gaya hai.",
+                    text = "Aapka QR / UPI Payment Success Ho Gaya Hai!\nAmount aapke Game Wallet me credit kar diya gaya hai.",
                     color = TextPrimary,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Medium,
@@ -691,12 +691,12 @@ fun DepositApprovedCongratulationsDialog(
                         ) {
                             Icon(
                                 imageVector = Icons.Default.CheckCircle,
-                                contentDescription = "Approved",
+                                contentDescription = "Success",
                                 tint = NeonGreen,
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
-                                text = "PAYMENT APPROVED • CREDITED",
+                                text = "PAYMENT SUCCESS • CREDITED",
                                 color = NeonGreen,
                                 fontWeight = FontWeight.Black,
                                 fontSize = 10.sp,

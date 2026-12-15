@@ -93,7 +93,7 @@ fun buildLiveNotificationItems(
     val fmt = SimpleDateFormat("dd MMM, hh:mm a", Locale.US)
     userTxns.forEach { txn ->
         val (statusColor, badge) = when (txn.status) {
-            TransactionStatus.APPROVED -> NeonGreen to "DONE"
+            TransactionStatus.APPROVED -> NeonGreen to "SUCCESS"
             TransactionStatus.PENDING -> WarningOrange to "PENDING"
             TransactionStatus.REJECTED -> NeonRed to "REJECTED"
         }

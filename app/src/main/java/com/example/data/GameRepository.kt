@@ -447,7 +447,7 @@ class GameRepository private constructor(private val context: Context) {
                 userMobile = txn.userMobile,
                 amount = txn.amount,
                 statusLabel = if (txn.status == TransactionStatus.APPROVED) {
-                    "QR PAYMENT APPROVED & CREDITED"
+                    "QR PAYMENT SUCCESS & CREDITED"
                 } else {
                     "NEW QR PAYMENT RECEIVED"
                 },
@@ -470,10 +470,10 @@ class GameRepository private constructor(private val context: Context) {
             _approvedDepositPopup.value = event
             val amtLabel = String.format(java.util.Locale.US, "%.2f", event.amount)
             pushInAppNotification(
-                title = "✅ ₹$amtLabel Add Money Approved!",
-                message = "Aapka deposit (${event.txnId}) approve ho gaya & Game Wallet me credit ho gaya hai.",
+                title = "✅ ₹$amtLabel Add Money Success!",
+                message = "Aapka deposit (${event.txnId}) SUCCESS ho gaya & Game Wallet me credit ho gaya hai.",
                 category = InAppNotificationCategory.WALLET,
-                badgeText = "APPROVED",
+                badgeText = "SUCCESS",
                 targetRoute = "WALLET_HISTORY"
             )
             com.example.util.PlayerDepositNotificationHelper.showDepositApprovedNotification(
@@ -8215,7 +8215,7 @@ class GameRepository private constructor(private val context: Context) {
         }
 
         logAudit("AI_AUTO_APPROVE_DEPOSIT", user.mobileNumber, "AI auto-approved ₹$amount (UTR: $cleanUtr, $aiAppName $aiConfidence%)")
-        dispatchTransactionGmailAlert(txn, updatedUser, "APPROVED")
+        dispatchTransactionGmailAlert(txn, updatedUser, "SUCCESS")
         return Result.success(txn)
     }
 
@@ -8407,7 +8407,7 @@ class GameRepository private constructor(private val context: Context) {
         val finalAgentRemark = agentRemark.trim().ifBlank { "Success" }
         val updatedTxn = txn.copy(
             status = TransactionStatus.APPROVED,
-            remarks = txn.remarks.ifBlank { "Approved by Admin" },
+            remarks = txn.remarks.ifBlank { "Success by Admin" },
             agentRemark = finalAgentRemark
         )
         val updatedList = _transactions.value.map { if (it.id == txnId) updatedTxn else it }
@@ -8464,11 +8464,11 @@ class GameRepository private constructor(private val context: Context) {
                     }
             }
         }
-        logAudit("APPROVE_TXN", txn.userMobile, "Approved ₹${txn.amount} ${txn.type.name} ($finalAgentRemark)")
-        dispatchTransactionGmailAlert(updatedTxn, affectedUser, "APPROVED")
+        logAudit("APPROVE_TXN", txn.userMobile, "Success ₹${txn.amount} ${txn.type.name} ($finalAgentRemark)")
+        dispatchTransactionGmailAlert(updatedTxn, affectedUser, "SUCCESS")
         if (isAdminMonitorOnly || txn.type != TransactionType.DEPOSIT) {
             pushInAppNotification(
-                title = if (txn.type == TransactionType.DEPOSIT) "🎉 Deposit Approved (+₹${txn.amount.toInt()})" else "✅ Withdrawal Approved (₹${txn.amount.toInt()})",
+                title = if (txn.type == TransactionType.DEPOSIT) "🎉 Deposit Success (+₹${txn.amount.toInt()})" else "✅ Withdrawal Success (₹${txn.amount.toInt()})",
                 message = "Transaction ${txn.id} ($finalAgentRemark) completed successfully.",
                 category = InAppNotificationCategory.WALLET,
                 badgeText = "SUCCESS",
@@ -11982,7 +11982,7 @@ class GameRepository private constructor(private val context: Context) {
         }.distinct()
 
         val statusLabel = when (txn.status) {
-            TransactionStatus.APPROVED -> "APPROVED ✅"
+            TransactionStatus.APPROVED -> "SUCCESS ✅"
             TransactionStatus.REJECTED -> "REJECTED ❌"
             TransactionStatus.PENDING -> "PENDING ⏳"
         }
@@ -16032,7 +16032,7 @@ class GameRepository private constructor(private val context: Context) {
             bankHolderName = mandate.accountHolderName
         )
         addTransaction(txn)
-        dispatchTransactionGmailAlert(txn, updatedUser, "APPROVED")
+        dispatchTransactionGmailAlert(txn, updatedUser, "SUCCESS")
         logAudit("ENACH_AUTO_DEBIT", updatedUser.mobileNumber, "Auto-debited ₹${cleanAmt.toInt()} via ${mandate.umrn}")
         return Result.success(txn)
     }
@@ -16076,7 +16076,7 @@ class GameRepository private constructor(private val context: Context) {
             ?: return Result.failure(Exception("Mandate not found"))
         val finalRemarks = remarks.ifBlank {
             when (newStatus) {
-                ENachMandateStatus.ACTIVE -> "Approved & Activated by Admin"
+                ENachMandateStatus.ACTIVE -> "Success & Activated by Admin"
                 ENachMandateStatus.PAUSED -> "Paused by Admin"
                 ENachMandateStatus.REJECTED -> "Rejected by Admin"
                 ENachMandateStatus.CANCELLED -> "Revoked by Admin"

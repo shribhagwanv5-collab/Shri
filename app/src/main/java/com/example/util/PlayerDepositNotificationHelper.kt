@@ -78,9 +78,9 @@ object PlayerDepositNotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val title = "✅ ₹$amountStr Add Money Approved!"
+        val title = "✅ ₹$amountStr Add Money Success!"
         val shortText = "Aapke wallet me ₹$amountStr credit ho gaya hai (${event.txnId})."
-        val bigText = "Congratulations ${event.userName}! Aapka ₹$amountStr deposit (${event.txnId}) Admin ne APPROVE kar diya hai aur Game Wallet me add ho gaya hai."
+        val bigText = "Congratulations ${event.userName}! Aapka ₹$amountStr deposit (${event.txnId}) SUCCESS ho gaya hai aur Game Wallet me add ho gaya hai."
 
         val notif = NotificationCompat.Builder(appCtx, CHANNEL_DEPOSIT_APPROVED_ID)
             .setSmallIcon(R.drawable.ic_club51_icon_fg)

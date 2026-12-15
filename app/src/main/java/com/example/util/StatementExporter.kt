@@ -284,10 +284,10 @@ object StatementExporter {
                     // Summary Box
                     canvas.drawRect(margin, y, pageWidth - margin, y + 54f, boxFillPaint)
                     canvas.drawRect(margin, y, pageWidth - margin, y + 54f, Paint(linePaint).apply { style = Paint.Style.STROKE })
-                    canvas.drawText("APPROVED DEPOSITS", margin + 14f, y + 18f, labelPaint)
+                    canvas.drawText("SUCCESS DEPOSITS", margin + 14f, y + 18f, labelPaint)
                     canvas.drawText("₹${String.format(Locale.US, "%.2f", totalDeposited)}", margin + 14f, y + 38f, greenPaint)
 
-                    canvas.drawText("APPROVED WITHDRAWALS", margin + 190f, y + 18f, labelPaint)
+                    canvas.drawText("SUCCESS WITHDRAWALS", margin + 190f, y + 18f, labelPaint)
                     canvas.drawText("₹${String.format(Locale.US, "%.2f", totalWithdrawn)}", margin + 190f, y + 38f, boldTextPaint)
 
                     canvas.drawText("RECORDS / PENDING", margin + 380f, y + 18f, labelPaint)
@@ -344,7 +344,7 @@ object StatementExporter {
                             TransactionType.ADMIN_BALANCE_ADJUST -> "Adjust"
                         }
                         val shortStatus = when (txn.status) {
-                            TransactionStatus.APPROVED -> "APPROVED"
+                            TransactionStatus.APPROVED -> "SUCCESS"
                             TransactionStatus.PENDING -> "PENDING"
                             TransactionStatus.REJECTED -> "REJECTED"
                         }

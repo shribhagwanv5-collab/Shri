@@ -4669,7 +4669,7 @@ fun ApprovalsTab(
                     modifier = Modifier.weight(1f).clickable { statusFilter = 2 }
                 ) {
                     Column(modifier = Modifier.padding(10.dp)) {
-                        Text("APPROVED DEPOSITS ✅", color = NeonGreen, fontSize = 10.sp, fontWeight = FontWeight.Black)
+                        Text("SUCCESS DEPOSITS ✅", color = NeonGreen, fontSize = 10.sp, fontWeight = FontWeight.Black)
                         Text("₹${String.format("%.2f", totalApprovedDepAmt)}", color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Black)
                         Text("$approvedDepCount Txns", color = TextSecondary, fontSize = 10.sp)
                     }
@@ -4681,7 +4681,7 @@ fun ApprovalsTab(
                     modifier = Modifier.weight(1f).clickable { statusFilter = 3 }
                 ) {
                     Column(modifier = Modifier.padding(10.dp)) {
-                        Text("APPROVED WITHDRAWS 🏦", color = GoldPrimary, fontSize = 10.sp, fontWeight = FontWeight.Black)
+                        Text("SUCCESS WITHDRAWS 🏦", color = GoldPrimary, fontSize = 10.sp, fontWeight = FontWeight.Black)
                         Text("₹${String.format("%.2f", totalApprovedWithAmt)}", color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Black)
                         Text("$approvedWithCount Txns", color = TextSecondary, fontSize = 10.sp)
                     }
@@ -4728,8 +4728,8 @@ fun ApprovalsTab(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     listOf(
-                        2 to "✅ App. Deposit ($approvedDepCount)",
-                        3 to "🏦 App. Withdraw ($approvedWithCount)",
+                        2 to "✅ Success Deposit ($approvedDepCount)",
+                        3 to "🏦 Success Withdraw ($approvedWithCount)",
                         5 to "📋 All D/W"
                     ).forEach { (idx, label) ->
                         val isSelected = statusFilter == idx
@@ -4767,8 +4767,8 @@ fun ApprovalsTab(
                         text = when (statusFilter) {
                             0 -> "No pending deposit requests."
                             1 -> "No pending withdrawal requests."
-                            2 -> "No approved deposit history found."
-                            3 -> "No approved withdrawal history found."
+                            2 -> "No success deposit history found."
+                            3 -> "No success withdrawal history found."
                             4 -> "No rejected deposit or withdrawal requests."
                             else -> "No deposit or withdrawal transactions recorded."
                         },
@@ -5026,7 +5026,7 @@ fun ApprovalsTab(
                                 shape = RoundedCornerShape(8.dp),
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Text("Approve", color = DarkBackground, fontWeight = FontWeight.Bold)
+                                Text("Success", color = DarkBackground, fontWeight = FontWeight.Bold)
                             }
 
                             OutlinedButton(
@@ -5057,7 +5057,7 @@ fun ApprovalsTab(
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Icon(Icons.Default.CheckCircle, contentDescription = null, tint = NeonGreen, modifier = Modifier.size(16.dp))
                                     Spacer(modifier = Modifier.width(6.dp))
-                                    Text("APPROVED & CREDITED", color = NeonGreen, fontWeight = FontWeight.Black, fontSize = 11.sp)
+                                    Text("SUCCESS • CREDITED", color = NeonGreen, fontWeight = FontWeight.Black, fontSize = 11.sp)
                                 }
                                 Text(
                                     text = java.text.SimpleDateFormat("dd/MM HH:mm", java.util.Locale.US).format(java.util.Date(txn.timestamp)),
@@ -5557,7 +5557,7 @@ fun UsersControlTab(
                                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                                         modifier = Modifier.weight(1f).height(38.dp)
                                     ) {
-                                        Text("Approve KYC ✅", color = DarkBackground, fontWeight = FontWeight.Black, fontSize = 10.5.sp)
+                                        Text("Success KYC ✅", color = DarkBackground, fontWeight = FontWeight.Black, fontSize = 10.5.sp)
                                     }
                                     OutlinedButton(
                                         onClick = {
@@ -8593,7 +8593,7 @@ fun AdminENachMandateTab(
                                         val res = repository.adminUpdateENachMandateStatus(
                                             mandateId = mandate.id,
                                             newStatus = ENachMandateStatus.ACTIVE,
-                                            remarks = "Approved & Activated by Admin"
+                                            remarks = "Success & Activated by Admin"
                                         )
                                         Toast.makeText(
                                             context,
@@ -8607,7 +8607,7 @@ fun AdminENachMandateTab(
                                         .heightIn(min = 48.dp)
                                         .testTag("admin_enach_approve_${mandate.id}")
                                 ) {
-                                    Text("Approve", color = DarkBackground, fontWeight = FontWeight.Black, fontSize = 12.sp)
+                                    Text("Success", color = DarkBackground, fontWeight = FontWeight.Black, fontSize = 12.sp)
                                 }
                             }
                             if (mandate.status == ENachMandateStatus.ACTIVE) {

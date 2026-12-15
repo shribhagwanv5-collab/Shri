@@ -2656,7 +2656,7 @@ class ExampleRobolectricTest {
     assertEquals(500.0, popup?.amount ?: 0.0, 0.001)
 
     val approvedInApp = repo.inAppNotifications.value.firstOrNull {
-      it.badgeText == "APPROVED" && it.message.contains(pendingTxn.id)
+      it.badgeText == "SUCCESS" && it.message.contains(pendingTxn.id)
     }
     assertNotNull(approvedInApp)
     assertEquals(true, approvedInApp?.title?.contains("500.00") == true)
@@ -2665,7 +2665,7 @@ class ExampleRobolectricTest {
     val sysNotifs = shadowNm.allNotifications
     assertEquals(1, sysNotifs.size)
     val sysTitle = sysNotifs.first().extras.getCharSequence(android.app.Notification.EXTRA_TITLE)?.toString() ?: ""
-    assertEquals(true, sysTitle.contains("500.00") && sysTitle.contains("Approved"))
+    assertEquals(true, sysTitle.contains("500.00") && sysTitle.contains("Success"))
 
     // 3. Duplicate approval / re-reconcile does not re-fire system notification
     repo.approveTransaction(pendingTxn.id, agentRemark = "Success")

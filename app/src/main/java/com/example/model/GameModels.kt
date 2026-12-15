@@ -119,7 +119,7 @@ enum class TransactionType(val title: String) {
 
 enum class TransactionStatus(val label: String, val colorHex: Long) {
     PENDING("Awaiting Approval", 0xFFFF9800),
-    APPROVED("Approved & Credited", 0xFF00E676),
+    APPROVED("Success", 0xFF00E676),
     REJECTED("Rejected", 0xFFFF3366)
 }
 

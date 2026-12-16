@@ -138,7 +138,7 @@ fun AdminThreeUpiGatewayCard(
                 value = upi1,
                 onValueChange = { upi1 = it },
                 label = { Text("Merchant UPI ID #1 (Primary UPI)") },
-                placeholder = { Text("8416823705@fam") },
+                placeholder = { Text("abhi12015@fam") },
                 leadingIcon = {
                     Surface(color = GoldPrimary, shape = CircleShape, modifier = Modifier.size(24.dp)) {
                         Box(contentAlignment = Alignment.Center) {

@@ -51,6 +51,11 @@ object StatementExporter {
                 it.type == TransactionType.GAME_BET || it.type == TransactionType.GAME_WIN
             }
             "WINS" -> transactions.filter { it.type == TransactionType.GAME_WIN }
+            "REFUND", "REFUNDS" -> transactions.filter {
+                it.id.startsWith("REF-", ignoreCase = true) ||
+                    it.paymentMethod.contains("Refund", ignoreCase = true) ||
+                    it.remarks.contains("REFUND", ignoreCase = true)
+            }
             else -> transactions
         }.sortedByDescending { it.timestamp }
     }

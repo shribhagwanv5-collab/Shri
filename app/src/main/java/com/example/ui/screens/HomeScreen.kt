@@ -140,6 +140,7 @@ fun HomeScreen(
     val allFeaturedGames = remember(adminConfig) {
         listOf(
             // Top SMART visual tiles (matching reference screenshot 3-column grid)
+            FeaturedGameItem(AppScreen.CRASH_DUEL_X, "CRASH", "CrashDuelX", "SmartSoft Wild West Tug-of-War • Sheriff vs Outlaw 3-Bet Crash", "DUEL X 🤠", Color(0xFFFFB300), Icons.Default.Bolt, listOf(Color(0xFF4A2511), Color(0xFFD08362)), "game_crash_duel_x_card", GameLogoType.CRASH_DUEL_X, "1,960 Players Live", adminConfig.isCrashDuelXEnabled),
             FeaturedGameItem(AppScreen.AVIATOR_JETX, "CRASH", "Turbo JetX", "Supersonic Jet Fighter • Galaxy Boost Multiplier", "JETX ⚡", Color(0xFFFFB300), Icons.Default.FlightTakeoff, listOf(Color(0xFF795548), Color(0xFFFF8F00)), "game_aviator_jetx_card", GameLogoType.TURBO_JETX, "1,120 Players Live", adminConfig.isAviatorEnabled, AviatorProvider.TURBO_JETX),
             FeaturedGameItem(AppScreen.CAR_RACING, "CRASH", "Car Racing Aviator", "Nitro Supercar Curve • Dual Bets & Auto Cashout", "AVIATOR 🏎️", NeonGreen, Icons.Default.DirectionsCar, listOf(Color(0xFFBF360C), Color(0xFFE64A19)), "game_car_racing_card", GameLogoType.CAR_RACING, "2,140 Players Live", adminConfig.isCarRacingEnabled),
             FeaturedGameItem(AppScreen.CHICKEN_ROAD, "CRASH", "Chicken Road", "Cross 5 Lanes of Traffic • 10x Max Cashout", "10X CROSS 🐔", Color(0xFFFF9100), Icons.Default.DirectionsCar, listOf(Color(0xFFE65100), Color(0xFFFF9100)), "game_chicken_road_card", GameLogoType.CHICKEN_ROAD, "740 Players Live", adminConfig.isChickenRoadEnabled),
@@ -212,7 +213,27 @@ fun HomeScreen(
             FeaturedGameItem(AppScreen.WINFIX_LUCKY7, "WINFIX", "Lucky 7 Card", "Winfix.one Fast • Low (A-6), Lucky 7 (11x) or High (8-K) + Red/Black", "11X 7️⃣", GoldPrimary, Icons.Default.Casino, listOf(Color(0xFF3E2723), Color(0xFFBF360C)), "game_winfix_lucky7_card", GameLogoType.WINFIX_LUCKY7, "1,970 Players Live", adminConfig.isWinfixLucky7Enabled),
             FeaturedGameItem(AppScreen.WINFIX_WORLI_MATKA, "WINFIX", "Worli Matka", "Winfix.one Matka • Single Digit 0-9 (9.5x) & Odd/Even Markets", "9.5X 🔮", Color(0xFFFF9100), Icons.Default.AutoAwesome, listOf(Color(0xFF311B92), Color(0xFF6A1B9A)), "game_winfix_matka_card", GameLogoType.WINFIX_WORLI_MATKA, "2,080 Players Live", adminConfig.isWinfixWorliMatkaEnabled),
             FeaturedGameItem(AppScreen.WINFIX_BACCARAT, "WINFIX", "Baccarat Pro", "Winfix.one VIP Table • Player, Banker, Tie (8x) & Pair Side Bets", "8X VIP 👑", Color(0xFF00B0FF), Icons.Default.Casino, listOf(Color(0xFF0D47A1), Color(0xFF006064)), "game_winfix_baccarat_card", GameLogoType.WINFIX_BACCARAT, "1,790 Players Live", adminConfig.isWinfixBaccaratEnabled)
-        ) + FiftyGamesCatalog.FIFTY_NEW_GAMES.map { def ->
+        ) + FiftyGamesCatalog.CLASSIC_TABLE_GAMES.map { def ->
+            FeaturedGameItem(
+                screen = AppScreen.FIFTY_GAME_ARENA,
+                category = def.category,
+                title = def.name,
+                subtitle = def.tagline,
+                tag = def.badgeTag,
+                tagColor = Color(def.accentHex),
+                icon = Icons.Default.Casino,
+                gradient = listOf(Color(def.gradStartHex), Color(def.gradEndHex)),
+                testTag = "game_50_${def.id}",
+                logoType = null,
+                livePlayers = def.livePlayers,
+                enabled = def.id !in adminConfig.disabledFiftyGameIds,
+                customDrawableRes = def.logoResId,
+                fiftyGameId = def.id,
+                luxuryBackdropRes = null,
+                isLuxuryCasino = false,
+                luxuryGlyph = null
+            )
+        } + FiftyGamesCatalog.FIFTY_NEW_GAMES.map { def ->
             FeaturedGameItem(
                 screen = AppScreen.FIFTY_GAME_ARENA,
                 category = def.category,
@@ -243,6 +264,7 @@ fun HomeScreen(
                 (selectedCategory == "ALL" ||
                     (selectedCategory == "50_NEW" && game.fiftyGameId != null) ||
                     (selectedCategory == "FAV" && favKey in favoriteRoutes) ||
+                    (selectedCategory == "CASINO" && (game.category == "CASINO" || game.category == "DICE_TABLE" || game.category == "SLOTS")) ||
                     (selectedCategory == "CRICKET" && (game.category == "CRICKET" || game.screen == AppScreen.WINFIX_EXCHANGE_CRICKET || game.screen == AppScreen.FANTASY)) ||
                     game.category == selectedCategory) &&
                 (queryTrimmed.isBlank() ||
@@ -516,6 +538,8 @@ fun HomeScreen(
                 val categories = remember(favoriteRoutes.size, strings) {
                     listOf(
                         "ALL" to "SMART",
+                        "DICE_TABLE" to "DICE & TABLE 🎲",
+                        "SLOTS" to "SLOTS 🎰",
                         "50_NEW" to "250 CASINO 👑",
                         "CRICKET" to "CRICKET 🏏",
                         "CRASH" to "CRASH",

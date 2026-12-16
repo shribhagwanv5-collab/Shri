@@ -65,6 +65,7 @@ fun GamesOnOffControlTab(
             GameSwitchItem("teenPatti", "Teen Patti Royal", GameLogoType.TEEN_PATTI, "CASINO", config.isTeenPattiEnabled),
             GameSwitchItem("blackjack", "Blackjack 21 Royal", GameLogoType.BLACKJACK_21, "CASINO", config.isBlackjackEnabled),
             GameSwitchItem("texasPoker", "Texas Hold'em Poker", GameLogoType.TEXAS_HOLDEM_POKER, "CASINO", config.isTexasPokerEnabled),
+            GameSwitchItem("crashDuelX", "CrashDuelX (SmartSoft)", GameLogoType.CRASH_DUEL_X, "CRASH", config.isCrashDuelXEnabled),
             GameSwitchItem("dragonTiger", "Dragon vs Tiger", GameLogoType.DRAGON_TIGER, "CASINO", config.isDragonTigerEnabled),
             GameSwitchItem("cricket", "Live Cricket Betting", GameLogoType.CRICKET_BETTING, "SPORTS", config.isCricketBettingEnabled),
             GameSwitchItem("fantasy", "Fantasy Dream Team", GameLogoType.FANTASY_CRICKET, "SPORTS", config.isFantasyEnabled),
@@ -114,12 +115,12 @@ fun GamesOnOffControlTab(
             GameSwitchItem("daman7UpDown", "7 Up Down Lucky 7", null, "DAMAN", config.isDaman7UpDownEnabled),
             GameSwitchItem("damanJhandiMunda", "Jhandi Munda (Langur Burja)", null, "DAMAN", config.isDamanJhandiMundaEnabled),
             GameSwitchItem("damanCoinFlip", "Daman Coin Flip Streak", null, "DAMAN", config.isDamanCoinFlipEnabled)
-        ) + FiftyGamesCatalog.FIFTY_NEW_GAMES.map { def ->
+        ) + FiftyGamesCatalog.ALL_CATALOG_GAMES.map { def ->
             GameSwitchItem(
                 key = def.id,
                 title = "${def.number}. ${def.name}",
                 logoType = null,
-                category = "250 CASINO • ${def.category}",
+                category = if (def.id.startsWith("g_nl_")) "DICE & TABLE • ${def.category}" else "250 CASINO • ${def.category}",
                 isEnabled = def.id !in config.disabledFiftyGameIds,
                 customDrawableRes = def.luxuryBackdropResId,
                 isFiftyGame = true,

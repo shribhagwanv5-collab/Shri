@@ -1585,6 +1585,7 @@ class GameRepository private constructor(private val context: Context) {
                 put("isPokerRouletteEnabled", cfg.isPokerRouletteEnabled)
                 put("isBlackjackEnabled", cfg.isBlackjackEnabled)
                 put("isTexasPokerEnabled", cfg.isTexasPokerEnabled)
+                put("isCrashDuelXEnabled", cfg.isCrashDuelXEnabled)
                 put("isRoyalRummyEnabled", cfg.isRoyalRummyEnabled)
                 put("isPoolChampsEnabled", cfg.isPoolChampsEnabled)
                 put("isSnakesNumbersEnabled", cfg.isSnakesNumbersEnabled)
@@ -1708,6 +1709,8 @@ class GameRepository private constructor(private val context: Context) {
                 put("blackjackOutcomeMode", cfg.blackjackOutcomeMode)
                 put("texasPokerPlayerWins", cfg.texasPokerPlayerWins)
                 put("texasPokerOutcomeMode", cfg.texasPokerOutcomeMode)
+                put("crashDuelXPlayerWins", cfg.crashDuelXPlayerWins)
+                put("crashDuelXOutcomeMode", cfg.crashDuelXOutcomeMode)
                 put("royalRummyPlayerWins", cfg.royalRummyPlayerWins)
                 put("royalRummyOutcomeMode", cfg.royalRummyOutcomeMode)
                 put("poolChampsPlayerWins", cfg.poolChampsPlayerWins)
@@ -1887,6 +1890,7 @@ class GameRepository private constructor(private val context: Context) {
                 isPokerRouletteEnabled = j.optBoolean("isPokerRouletteEnabled", cur.isPokerRouletteEnabled),
                 isBlackjackEnabled = j.optBoolean("isBlackjackEnabled", cur.isBlackjackEnabled),
                 isTexasPokerEnabled = j.optBoolean("isTexasPokerEnabled", cur.isTexasPokerEnabled),
+                isCrashDuelXEnabled = j.optBoolean("isCrashDuelXEnabled", cur.isCrashDuelXEnabled),
                 isRoyalRummyEnabled = j.optBoolean("isRoyalRummyEnabled", cur.isRoyalRummyEnabled),
                 isPoolChampsEnabled = j.optBoolean("isPoolChampsEnabled", cur.isPoolChampsEnabled),
                 isSnakesNumbersEnabled = j.optBoolean("isSnakesNumbersEnabled", cur.isSnakesNumbersEnabled),
@@ -2059,6 +2063,8 @@ class GameRepository private constructor(private val context: Context) {
                 blackjackOutcomeMode = j.optString("blackjackOutcomeMode", cur.blackjackOutcomeMode),
                 texasPokerPlayerWins = j.optBoolean("texasPokerPlayerWins", cur.texasPokerPlayerWins),
                 texasPokerOutcomeMode = j.optString("texasPokerOutcomeMode", cur.texasPokerOutcomeMode),
+                crashDuelXPlayerWins = j.optBoolean("crashDuelXPlayerWins", cur.crashDuelXPlayerWins),
+                crashDuelXOutcomeMode = j.optString("crashDuelXOutcomeMode", cur.crashDuelXOutcomeMode),
                 royalRummyPlayerWins = j.optBoolean("royalRummyPlayerWins", cur.royalRummyPlayerWins),
                 royalRummyOutcomeMode = j.optString("royalRummyOutcomeMode", cur.royalRummyOutcomeMode),
                 poolChampsPlayerWins = j.optBoolean("poolChampsPlayerWins", cur.poolChampsPlayerWins),
@@ -2137,26 +2143,35 @@ class GameRepository private constructor(private val context: Context) {
                 defaultHash
             }
         }
-        val defaultMerchantUpi = "8416823705@fam"
-        val legacyMerchantUpi = "BHARATPE.9I0L0L0S6B386335@unitype"
+        val defaultMerchantUpi = "abhi12015@fam"
+        val legacyRemovedUpis = setOf(
+            "bharatpe.9i0l0l0s6b386335@unitype",
+            "8416823705@fam"
+        )
         var merchantUpi = (prefs.getString("merchant_upi", defaultMerchantUpi) ?: defaultMerchantUpi).trim()
-        if (prefs.getInt("upi_default_migrated_v2", 0) < 1) {
-            if (merchantUpi.isBlank() || merchantUpi.equals(legacyMerchantUpi, ignoreCase = true)) {
+        var merchantUpi2 = (prefs.getString("merchant_upi_2", "") ?: "").trim()
+        var merchantUpi3 = (prefs.getString("merchant_upi_3", "") ?: "").trim()
+        if (prefs.getInt("upi_default_migrated_v2", 0) < 3) {
+            if (merchantUpi.isBlank() || merchantUpi.lowercase() in legacyRemovedUpis) {
                 merchantUpi = defaultMerchantUpi
-                prefs.edit()
-                    .putString("merchant_upi", defaultMerchantUpi)
-                    .putInt("deposit_upi_rotate_idx", 0)
-                    .putInt("upi_default_migrated_v2", 1)
-                    .apply()
-            } else {
-                prefs.edit().putInt("upi_default_migrated_v2", 1).apply()
             }
+            if (merchantUpi2.lowercase() in legacyRemovedUpis || merchantUpi2.equals(merchantUpi, ignoreCase = true)) {
+                merchantUpi2 = ""
+            }
+            if (merchantUpi3.lowercase() in legacyRemovedUpis || merchantUpi3.equals(merchantUpi, ignoreCase = true)) {
+                merchantUpi3 = ""
+            }
+            prefs.edit()
+                .putString("merchant_upi", merchantUpi)
+                .putString("merchant_upi_2", merchantUpi2)
+                .putString("merchant_upi_3", merchantUpi3)
+                .putInt("deposit_upi_rotate_idx", 0)
+                .putInt("upi_default_migrated_v2", 3)
+                .apply()
         }
-        if (merchantUpi.isBlank()) merchantUpi = defaultMerchantUpi
-        val merchantUpi2 = (prefs.getString("merchant_upi_2", "") ?: "").trim()
-            .let { if (it.equals(legacyMerchantUpi, ignoreCase = true)) "" else it }
-        val merchantUpi3 = (prefs.getString("merchant_upi_3", "") ?: "").trim()
-            .let { if (it.equals(legacyMerchantUpi, ignoreCase = true)) "" else it }
+        if (merchantUpi.isBlank() || merchantUpi.lowercase() in legacyRemovedUpis) merchantUpi = defaultMerchantUpi
+        if (merchantUpi2.lowercase() in legacyRemovedUpis || merchantUpi2.equals(merchantUpi, ignoreCase = true)) merchantUpi2 = ""
+        if (merchantUpi3.lowercase() in legacyRemovedUpis || merchantUpi3.equals(merchantUpi, ignoreCase = true)) merchantUpi3 = ""
         val autoRotateUpi = prefs.getBoolean("auto_rotate_upi_enabled", true)
         val minDep = prefs.getFloat("min_deposit", 100f).toDouble()
         if (prefs.getInt("deposit_limit_version", 1) < 2) {
@@ -2518,25 +2533,50 @@ class GameRepository private constructor(private val context: Context) {
                     val crashModeStr = data["crashMode"] as? String ?: "STANDARD_FAIR"
                     val crashMode = try { CrashControlMode.valueOf(crashModeStr) } catch (_: Exception) { CrashControlMode.STANDARD_FAIR }
                     val fixedNextCrash = (data["fixedNextCrashValue"] as? Number)?.toDouble() ?: 2.10
-                    val defaultUpiFallback = "8416823705@fam"
-                    val legacyUpi = "BHARATPE.9I0L0L0S6B386335@unitype"
+                    val defaultUpiFallback = "abhi12015@fam"
+                    val legacyRemovedUpis = setOf(
+                        "bharatpe.9i0l0l0s6b386335@unitype",
+                        "8416823705@fam"
+                    )
                     val rawCloudUpi1 = (data["merchantUpiId"] as? String)?.trim()
+                    val rawCloudUpi2 = (data["merchantUpiId2"] as? String)?.trim()
+                    val rawCloudUpi3 = (data["merchantUpiId3"] as? String)?.trim()
+                    val cloudHadRemovedUpi = listOfNotNull(rawCloudUpi1, rawCloudUpi2, rawCloudUpi3)
+                        .any { it.lowercase() in legacyRemovedUpis }
+
                     val merchantUpi = when {
                         rawCloudUpi1.isNullOrBlank() -> _adminConfig.value.merchantUpiId.ifBlank { defaultUpiFallback }
-                        rawCloudUpi1.equals(legacyUpi, ignoreCase = true) -> defaultUpiFallback
+                        rawCloudUpi1.lowercase() in legacyRemovedUpis -> defaultUpiFallback
                         else -> rawCloudUpi1
                     }
-                    val rawCloudUpi2 = (data["merchantUpiId2"] as? String)?.trim()
                     val merchantUpi2 = when {
                         rawCloudUpi2 == null -> _adminConfig.value.merchantUpiId2
-                        rawCloudUpi2.equals(legacyUpi, ignoreCase = true) -> ""
+                        rawCloudUpi2.lowercase() in legacyRemovedUpis -> ""
+                        rawCloudUpi2.equals(merchantUpi, ignoreCase = true) -> ""
                         else -> rawCloudUpi2
                     }
-                    val rawCloudUpi3 = (data["merchantUpiId3"] as? String)?.trim()
                     val merchantUpi3 = when {
                         rawCloudUpi3 == null -> _adminConfig.value.merchantUpiId3
-                        rawCloudUpi3.equals(legacyUpi, ignoreCase = true) -> ""
+                        rawCloudUpi3.lowercase() in legacyRemovedUpis -> ""
+                        rawCloudUpi3.equals(merchantUpi, ignoreCase = true) -> ""
                         else -> rawCloudUpi3
+                    }
+                    if (cloudHadRemovedUpi && !prefs.getBoolean("removed_8416823705_upi", false)) {
+                        prefs.edit()
+                            .putBoolean("removed_8416823705_upi", true)
+                            .putString("merchant_upi", merchantUpi)
+                            .putString("merchant_upi_2", merchantUpi2)
+                            .putString("merchant_upi_3", merchantUpi3)
+                            .apply()
+                        fs.collection("system").document("adminConfig")
+                            .set(
+                                hashMapOf(
+                                    "merchantUpiId" to merchantUpi,
+                                    "merchantUpiId2" to merchantUpi2,
+                                    "merchantUpiId3" to merchantUpi3
+                                ),
+                                SetOptions.merge()
+                            )
                     }
                     val autoRotateUpi = data["isAutoRotateUpiEnabled"] as? Boolean ?: _adminConfig.value.isAutoRotateUpiEnabled
                     val isAviator = data["isAviatorEnabled"] as? Boolean ?: true
@@ -2683,10 +2723,13 @@ class GameRepository private constructor(private val context: Context) {
                         isPokerRouletteEnabled = data["isPokerRouletteEnabled"] as? Boolean ?: _adminConfig.value.isPokerRouletteEnabled,
                         isBlackjackEnabled = data["isBlackjackEnabled"] as? Boolean ?: _adminConfig.value.isBlackjackEnabled,
                         isTexasPokerEnabled = data["isTexasPokerEnabled"] as? Boolean ?: _adminConfig.value.isTexasPokerEnabled,
+                        isCrashDuelXEnabled = data["isCrashDuelXEnabled"] as? Boolean ?: _adminConfig.value.isCrashDuelXEnabled,
                         blackjackPlayerWins = data["blackjackPlayerWins"] as? Boolean ?: _adminConfig.value.blackjackPlayerWins,
                         blackjackOutcomeMode = data["blackjackOutcomeMode"] as? String ?: _adminConfig.value.blackjackOutcomeMode,
                         texasPokerPlayerWins = data["texasPokerPlayerWins"] as? Boolean ?: _adminConfig.value.texasPokerPlayerWins,
                         texasPokerOutcomeMode = data["texasPokerOutcomeMode"] as? String ?: _adminConfig.value.texasPokerOutcomeMode,
+                        crashDuelXPlayerWins = data["crashDuelXPlayerWins"] as? Boolean ?: _adminConfig.value.crashDuelXPlayerWins,
+                        crashDuelXOutcomeMode = data["crashDuelXOutcomeMode"] as? String ?: _adminConfig.value.crashDuelXOutcomeMode,
                         isRoyalRummyEnabled = data["isRoyalRummyEnabled"] as? Boolean ?: _adminConfig.value.isRoyalRummyEnabled,
                         isPoolChampsEnabled = data["isPoolChampsEnabled"] as? Boolean ?: _adminConfig.value.isPoolChampsEnabled,
                         isSnakesNumbersEnabled = data["isSnakesNumbersEnabled"] as? Boolean ?: _adminConfig.value.isSnakesNumbersEnabled,
@@ -8550,6 +8593,241 @@ class GameRepository private constructor(private val context: Context) {
         )
     }
 
+    data class RefundResult(
+        val success: Boolean,
+        val message: String,
+        val refundTxnId: String? = null
+    )
+
+    fun isRefundEntry(txn: TransactionRecord): Boolean {
+        return txn.id.startsWith("REF-", ignoreCase = true) ||
+            txn.paymentMethod.contains("Refund", ignoreCase = true) ||
+            txn.remarks.startsWith("REFUND:", ignoreCase = true) ||
+            txn.agentRemark.startsWith("Refund Success", ignoreCase = true)
+    }
+
+    fun isTransactionRefunded(txn: TransactionRecord): Boolean {
+        if (isRefundEntry(txn)) return false
+        if (txn.agentRemark.contains("REFUNDED", ignoreCase = true) ||
+            txn.remarks.contains("[REFUNDED]", ignoreCase = true)
+        ) {
+            return true
+        }
+        return _transactions.value.any { other ->
+            isRefundEntry(other) && (
+                other.remarks.contains("Txn ${txn.id}", ignoreCase = true) ||
+                    other.agentRemark.contains("(${txn.id})", ignoreCase = true)
+                )
+        }
+    }
+
+    fun processRefundTransaction(
+        txnId: String,
+        reason: String = "Refund processed by Admin",
+        targetWallet: String = "DEPOSIT",
+        creditToWallet: Boolean = true
+    ): RefundResult {
+        val txn = _transactions.value.find { it.id == txnId }
+            ?: return RefundResult(false, "Transaction $txnId not found")
+        if (isRefundEntry(txn)) {
+            return RefundResult(false, "Selected entry is already a Refund record")
+        }
+        if (isTransactionRefunded(txn)) {
+            return RefundResult(false, "Refund already processed for ${txn.id}")
+        }
+        val safeAmt = sanitizeMoney(txn.amount)
+        if (safeAmt <= 0.0) {
+            return RefundResult(false, "Invalid refund amount")
+        }
+
+        val finalReason = reason.trim().ifBlank { "Refund processed by Admin" }
+        val normalizedWallet = if (targetWallet.equals("WINNINGS", ignoreCase = true)) "WINNINGS" else "DEPOSIT"
+        val walletLabel = if (!creditToWallet) {
+            "Bank/UPI"
+        } else if (normalizedWallet == "WINNINGS") {
+            "Winnings"
+        } else {
+            "Deposit"
+        }
+        val nextOriginalStatus = if (txn.status == TransactionStatus.PENDING) {
+            TransactionStatus.REJECTED
+        } else {
+            txn.status
+        }
+        val updatedRemarks = if (txn.remarks.contains("[REFUNDED]", ignoreCase = true)) {
+            txn.remarks
+        } else {
+            "[REFUNDED] ${txn.remarks}".trim()
+        }
+        val updatedAgentRemark = "REFUNDED ($walletLabel) | $finalReason"
+        val updatedOrigTxn = txn.copy(
+            status = nextOriginalStatus,
+            remarks = updatedRemarks,
+            agentRemark = updatedAgentRemark
+        )
+
+        val updatedList = _transactions.value.map { if (it.id == txnId) updatedOrigTxn else it }
+        _transactions.value = updatedList
+        saveTransactionsLocal(updatedList)
+        if (isAdminMonitorOnly && _latestPaymentAlert.value?.txnId == txnId) {
+            _latestPaymentAlert.value = null
+            com.example.util.PaymentRingtonePlayer.stop()
+        }
+
+        firestore?.collection("transactions")?.document(txnId)?.set(
+            hashMapOf(
+                "status" to nextOriginalStatus.name,
+                "remarks" to updatedRemarks,
+                "agentRemark" to updatedAgentRemark
+            ),
+            SetOptions.merge()
+        )?.addOnFailureListener { e ->
+            _cloudSyncError.value = e.localizedMessage ?: "Refund original txn sync failed"
+        }
+
+        var affectedUser: User? = _allUsers.value.find { it.mobileNumber == txn.userMobile }
+            ?: _currentUser.value?.takeIf { it.mobileNumber == txn.userMobile }
+
+        if (creditToWallet) {
+            if (affectedUser != null) {
+                val updatedWallet = if (normalizedWallet == "WINNINGS") {
+                    affectedUser.wallet.copy(
+                        winningsBalance = sanitizeMoney(affectedUser.wallet.winningsBalance + safeAmt)
+                    )
+                } else {
+                    affectedUser.wallet.copy(
+                        depositBalance = sanitizeMoney(affectedUser.wallet.depositBalance + safeAmt)
+                    )
+                }
+                val updatedUser = affectedUser.copy(wallet = updatedWallet)
+                updateUserInList(updatedUser)
+                if (_currentUser.value?.mobileNumber == updatedUser.mobileNumber) {
+                    _currentUser.value = updatedUser
+                }
+                syncUserToCloud(updatedUser, isAdminAction = true)
+                affectedUser = updatedUser
+            } else if (txn.userMobile.isNotBlank()) {
+                firestore?.collection("users")?.document(txn.userMobile)?.get()
+                    ?.addOnSuccessListener { doc ->
+                        val base = if (doc.exists()) parseFirestoreUserDoc(doc) else null
+                        val target = base ?: User(
+                            id = "SG-${txn.userMobile.takeLast(4)}",
+                            name = txn.userName.ifBlank { "Player" },
+                            mobileNumber = txn.userMobile,
+                            wallet = Wallet()
+                        )
+                        val updatedWallet = if (normalizedWallet == "WINNINGS") {
+                            target.wallet.copy(
+                                winningsBalance = sanitizeMoney(target.wallet.winningsBalance + safeAmt)
+                            )
+                        } else {
+                            target.wallet.copy(
+                                depositBalance = sanitizeMoney(target.wallet.depositBalance + safeAmt)
+                            )
+                        }
+                        val updatedUser = target.copy(wallet = updatedWallet)
+                        _allUsers.value = sortUsersForDisplay(_allUsers.value + updatedUser)
+                        syncUserToCloud(updatedUser, isAdminAction = true)
+                    }
+            }
+        }
+
+        val refundTxnId = "REF-${System.currentTimeMillis().toString().takeLast(5)}-${Random.nextInt(100, 999)}"
+        val refundRecord = TransactionRecord(
+            id = refundTxnId,
+            userName = txn.userName.ifBlank { affectedUser?.name ?: "Player" },
+            userMobile = txn.userMobile,
+            type = TransactionType.ADMIN_CREDIT,
+            amount = safeAmt,
+            status = TransactionStatus.APPROVED,
+            paymentMethod = if (creditToWallet) "Refund ($walletLabel Wallet)" else "Bank/UPI Refund",
+            utrNumber = txn.utrNumber.ifBlank { txn.id },
+            upiId = txn.upiId,
+            remarks = "REFUND: Txn ${txn.id} | $finalReason",
+            agentRemark = "Refund Success (${txn.id})"
+        )
+        addTransaction(refundRecord)
+        logAudit("REFUND_TXN", txn.userMobile, "Refunded ₹$safeAmt for ${txn.id} ($walletLabel): $finalReason")
+        dispatchTransactionGmailAlert(refundRecord, affectedUser, "REFUND SUCCESS")
+        pushInAppNotification(
+            title = "💸 Refund Processed (+₹${safeAmt.toInt()})",
+            message = "₹${safeAmt.toInt()} refunded via $walletLabel for ${txn.id} ($finalReason).",
+            category = InAppNotificationCategory.WALLET,
+            badgeText = "REFUND",
+            targetRoute = "WALLET_HISTORY"
+        )
+        return RefundResult(
+            success = true,
+            message = "✅ Refunded ₹${String.format(Locale.US, "%.2f", safeAmt)} ($walletLabel)",
+            refundTxnId = refundTxnId
+        )
+    }
+
+    fun issueManualRefund(
+        userIdOrMobile: String,
+        amount: Double,
+        reason: String,
+        targetWallet: String = "DEPOSIT",
+        utrRef: String = "",
+        creditToWallet: Boolean = true
+    ): RefundResult {
+        val safeAmt = sanitizeMoney(amount)
+        if (safeAmt <= 0.0) return RefundResult(false, "Enter valid refund amount (> ₹0)")
+        val query = userIdOrMobile.trim()
+        val user = _allUsers.value.find { it.mobileNumber == query || it.id.equals(query, ignoreCase = true) }
+            ?: _currentUser.value?.takeIf { it.mobileNumber == query || it.id.equals(query, ignoreCase = true) }
+            ?: return RefundResult(false, "Player '$query' not found")
+
+        val finalReason = reason.trim().ifBlank { "Direct Admin Refund" }
+        val normalizedWallet = if (targetWallet.equals("WINNINGS", ignoreCase = true)) "WINNINGS" else "DEPOSIT"
+        val walletLabel = if (!creditToWallet) "Bank/UPI" else if (normalizedWallet == "WINNINGS") "Winnings" else "Deposit"
+
+        var updatedUser = user
+        if (creditToWallet) {
+            val updatedWallet = if (normalizedWallet == "WINNINGS") {
+                user.wallet.copy(winningsBalance = sanitizeMoney(user.wallet.winningsBalance + safeAmt))
+            } else {
+                user.wallet.copy(depositBalance = sanitizeMoney(user.wallet.depositBalance + safeAmt))
+            }
+            updatedUser = user.copy(wallet = updatedWallet)
+            updateUserInList(updatedUser)
+            if (_currentUser.value?.mobileNumber == updatedUser.mobileNumber) {
+                _currentUser.value = updatedUser
+            }
+            syncUserToCloud(updatedUser, isAdminAction = true)
+        }
+
+        val refundTxnId = "REF-${System.currentTimeMillis().toString().takeLast(5)}-${Random.nextInt(100, 999)}"
+        val cleanUtr = utrRef.trim().ifBlank { refundTxnId }
+        val refundRecord = TransactionRecord(
+            id = refundTxnId,
+            userName = updatedUser.name,
+            userMobile = updatedUser.mobileNumber,
+            type = TransactionType.ADMIN_CREDIT,
+            amount = safeAmt,
+            status = TransactionStatus.APPROVED,
+            paymentMethod = if (creditToWallet) "Refund ($walletLabel Wallet)" else "Bank/UPI Refund",
+            utrNumber = cleanUtr,
+            remarks = "REFUND: Manual | $finalReason",
+            agentRemark = "Refund Success ($walletLabel)"
+        )
+        addTransaction(refundRecord)
+        logAudit("MANUAL_REFUND", updatedUser.mobileNumber, "Manual refund ₹$safeAmt ($walletLabel): $finalReason")
+        dispatchTransactionGmailAlert(refundRecord, updatedUser, "REFUND SUCCESS")
+        pushInAppNotification(
+            title = "💸 Refund Credited (+₹${safeAmt.toInt()})",
+            message = "Admin refunded ₹${safeAmt.toInt()} to your $walletLabel ($finalReason).",
+            category = InAppNotificationCategory.WALLET,
+            badgeText = "REFUND",
+            targetRoute = "WALLET_HISTORY"
+        )
+        return RefundResult(
+            success = true,
+            message = "✅ Manual refund ₹${String.format(Locale.US, "%.2f", safeAmt)} credited to ${updatedUser.name}",
+            refundTxnId = refundTxnId
+        )
+    }
+
     fun adjustUserWallet(
         userId: String,
         depositDelta: Double,
@@ -8666,6 +8944,7 @@ class GameRepository private constructor(private val context: Context) {
             "isPokerRouletteEnabled" to cfg.isPokerRouletteEnabled,
             "isBlackjackEnabled" to cfg.isBlackjackEnabled,
             "isTexasPokerEnabled" to cfg.isTexasPokerEnabled,
+            "isCrashDuelXEnabled" to cfg.isCrashDuelXEnabled,
             "isRoyalRummyEnabled" to cfg.isRoyalRummyEnabled,
             "isPoolChampsEnabled" to cfg.isPoolChampsEnabled,
             "isSnakesNumbersEnabled" to cfg.isSnakesNumbersEnabled,
@@ -8838,6 +9117,8 @@ class GameRepository private constructor(private val context: Context) {
             "blackjackOutcomeMode" to cfg.blackjackOutcomeMode,
             "texasPokerPlayerWins" to cfg.texasPokerPlayerWins,
             "texasPokerOutcomeMode" to cfg.texasPokerOutcomeMode,
+            "crashDuelXPlayerWins" to cfg.crashDuelXPlayerWins,
+            "crashDuelXOutcomeMode" to cfg.crashDuelXOutcomeMode,
             "royalRummyPlayerWins" to cfg.royalRummyPlayerWins,
             "royalRummyOutcomeMode" to cfg.royalRummyOutcomeMode,
             "poolChampsPlayerWins" to cfg.poolChampsPlayerWins,
@@ -9184,6 +9465,7 @@ class GameRepository private constructor(private val context: Context) {
             "pokerRoulette" -> cfg.copy(isPokerRouletteEnabled = enabled)
             "blackjack" -> cfg.copy(isBlackjackEnabled = enabled)
             "texasPoker" -> cfg.copy(isTexasPokerEnabled = enabled)
+            "crashDuelX" -> cfg.copy(isCrashDuelXEnabled = enabled)
             "royalRummy" -> cfg.copy(isRoyalRummyEnabled = enabled)
             "poolChamps" -> cfg.copy(isPoolChampsEnabled = enabled)
             "snakesNumbers" -> cfg.copy(isSnakesNumbersEnabled = enabled)
@@ -9255,6 +9537,7 @@ class GameRepository private constructor(private val context: Context) {
             "pokerRoulette" -> "isPokerRouletteEnabled"
             "blackjack" -> "isBlackjackEnabled"
             "texasPoker" -> "isTexasPokerEnabled"
+            "crashDuelX" -> "isCrashDuelXEnabled"
             "royalRummy" -> "isRoyalRummyEnabled"
             "poolChamps" -> "isPoolChampsEnabled"
             "snakesNumbers" -> "isSnakesNumbersEnabled"
@@ -10190,6 +10473,15 @@ class GameRepository private constructor(private val context: Context) {
         logAudit("TEXAS_POKER_CTRL", "Admin", "Mode: $mode")
     }
 
+    fun setCrashDuelXControl(mode: String) {
+        _adminConfig.value = _adminConfig.value.copy(
+            crashDuelXOutcomeMode = mode,
+            crashDuelXPlayerWins = (mode == "PLAYER_WIN")
+        )
+        syncAdminConfigToCloud()
+        logAudit("CRASH_DUEL_X_CTRL", "Admin", "Mode: $mode")
+    }
+
     fun setRoyalRummyControl(mode: String) {
         _adminConfig.value = _adminConfig.value.copy(
             royalRummyOutcomeMode = mode,
@@ -10516,6 +10808,7 @@ class GameRepository private constructor(private val context: Context) {
             pokerRouletteOutcomeMode = mode, pokerRoulettePlayerWins = wins,
             blackjackOutcomeMode = mode, blackjackPlayerWins = wins,
             texasPokerOutcomeMode = mode, texasPokerPlayerWins = wins,
+            crashDuelXOutcomeMode = mode, crashDuelXPlayerWins = wins,
             royalRummyOutcomeMode = mode, royalRummyPlayerWins = wins,
             poolChampsOutcomeMode = mode, poolChampsPlayerWins = wins,
             snakesNumbersOutcomeMode = mode, snakesNumbersPlayerWins = wins,
@@ -10724,6 +11017,7 @@ class GameRepository private constructor(private val context: Context) {
             pokerRouletteOutcomeMode = mode, pokerRoulettePlayerWins = wins,
             blackjackOutcomeMode = mode, blackjackPlayerWins = wins,
             texasPokerOutcomeMode = mode, texasPokerPlayerWins = wins,
+            crashDuelXOutcomeMode = mode, crashDuelXPlayerWins = wins,
             royalRummyOutcomeMode = mode, royalRummyPlayerWins = wins,
             poolChampsOutcomeMode = mode, poolChampsPlayerWins = wins,
             snakesNumbersOutcomeMode = mode, snakesNumbersPlayerWins = wins,
@@ -10889,6 +11183,7 @@ class GameRepository private constructor(private val context: Context) {
             pokerRouletteOutcomeMode = stdOutcome, pokerRoulettePlayerWins = wins,
             blackjackOutcomeMode = stdOutcome, blackjackPlayerWins = wins,
             texasPokerOutcomeMode = stdOutcome, texasPokerPlayerWins = wins,
+            crashDuelXOutcomeMode = stdOutcome, crashDuelXPlayerWins = wins,
             royalRummyOutcomeMode = stdOutcome, royalRummyPlayerWins = wins,
             poolChampsOutcomeMode = stdOutcome, poolChampsPlayerWins = wins,
             snakesNumbersOutcomeMode = stdOutcome, snakesNumbersPlayerWins = wins,
@@ -11727,7 +12022,7 @@ class GameRepository private constructor(private val context: Context) {
     fun getNextRotatingUpiId(advance: Boolean = true): Pair<String, Int> {
         val cfg = _adminConfig.value
         val active = getAvailableUpiIds(cfg)
-        if (active.isEmpty()) return "8416823705@fam" to 1
+        if (active.isEmpty()) return "abhi12015@fam" to 1
         if (!cfg.isAutoRotateUpiEnabled || active.size == 1) {
             return active.first() to 1
         }
@@ -11751,7 +12046,7 @@ class GameRepository private constructor(private val context: Context) {
         val c3 = upi3.trim()
         val primary = c1.ifBlank { c2.ifBlank { c3 } }
         if (primary.isBlank() || !primary.contains("@")) {
-            onResult(false, "कृपया सही UPI ID डालें (जैसे 8416823705@fam)")
+            onResult(false, "कृपया सही UPI ID डालें (जैसे abhi12015@fam)")
             return
         }
         prefs.edit()
@@ -11760,7 +12055,8 @@ class GameRepository private constructor(private val context: Context) {
             .putString("merchant_upi_3", c3)
             .putBoolean("auto_rotate_upi_enabled", autoRotate)
             .putInt("deposit_upi_rotate_idx", 0)
-            .putInt("upi_default_migrated_v2", 1)
+            .putInt("upi_default_migrated_v2", 3)
+            .putBoolean("removed_8416823705_upi", true)
             .apply()
         _adminConfig.value = _adminConfig.value.copy(
             merchantUpiId = primary,
@@ -11805,7 +12101,8 @@ class GameRepository private constructor(private val context: Context) {
             prefs.edit()
                 .putString("merchant_upi", cleanUpi)
                 .putInt("deposit_upi_rotate_idx", 0)
-                .putInt("upi_default_migrated_v2", 1)
+                .putInt("upi_default_migrated_v2", 3)
+                .putBoolean("removed_8416823705_upi", true)
                 .apply()
             _adminConfig.value = _adminConfig.value.copy(merchantUpiId = cleanUpi)
             writeAdminConfigFields(hashMapOf("merchantUpiId" to cleanUpi))

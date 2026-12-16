@@ -123,6 +123,7 @@ fun matchesGameScreen(screen: AppScreen, rawText: String): Boolean {
         AppScreen.FIVE_D_LOTTERY -> rawText.contains("5D ", ignoreCase = true) || rawText.contains("5D Lottery", ignoreCase = true)
         AppScreen.BLACKJACK_21 -> rawText.contains("Blackjack", ignoreCase = true)
         AppScreen.TEXAS_HOLDEM_POKER -> rawText.contains("Texas Hold", ignoreCase = true)
+        AppScreen.CRASH_DUEL_X -> rawText.contains("CrashDuelX", ignoreCase = true) || rawText.contains("Crash Duel", ignoreCase = true)
         else -> false
     }
 }

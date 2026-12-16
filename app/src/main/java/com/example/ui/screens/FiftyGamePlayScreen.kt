@@ -295,6 +295,21 @@ fun FiftyGamePlayScreen(
                         }
                     )
                 }
+                FiftyGameEngineType.SLOT_REELS -> {
+                    FiftySlotReelsEngineCard(
+                        gameDef = gameDef,
+                        accent = accent,
+                        betAmount = betAmount,
+                        walletBalance = walletBalance,
+                        outcomeMode = outcomeMode,
+                        repository = repository,
+                        onBetAmountChange = { betAmount = it },
+                        onResult = { win, msg ->
+                            feedbackIsWin = win
+                            feedbackMessage = msg
+                        }
+                    )
+                }
             }
 
             InGameBetHistorySection(
@@ -1099,6 +1114,144 @@ private fun FiftyDiceArenaEngineCard(
                     .testTag("fifty_dice_roll_btn")
             ) {
                 Text(if (rolling) "ROLLING..." else "ROLL & WIN ₹${betAmount.toInt()}", color = DarkBackground, fontWeight = FontWeight.Black, fontSize = 14.sp)
+            }
+        }
+    }
+}
+
+// =====================================================================
+// ENGINE 6: 3-REEL LUXURY SLOT MACHINE ENGINE
+// =====================================================================
+@Composable
+private fun FiftySlotReelsEngineCard(
+    gameDef: FiftyGameDef,
+    accent: Color,
+    betAmount: Double,
+    walletBalance: Double,
+    outcomeMode: String,
+    repository: GameRepository,
+    onBetAmountChange: (Double) -> Unit,
+    onResult: (Boolean, String) -> Unit
+) {
+    val symbols = remember(gameDef.id) {
+        when {
+            gameDef.name.contains("Book of Ra", ignoreCase = true) -> listOf("📖", "🪲", "🏺", "👑", "7️⃣")
+            gameDef.name.contains("Starburst", ignoreCase = true) -> listOf("✨", "💎", "🔮", "⭐", "7️⃣")
+            gameDef.name.contains("Mega Joker", ignoreCase = true) -> listOf("🃏", "🍒", "🔔", "🍋", "7️⃣")
+            gameDef.name.contains("Wild West", ignoreCase = true) -> listOf("🤠", "⭐", "💰", "🐎", "7️⃣")
+            gameDef.name.contains("Treasure", ignoreCase = true) -> listOf("💰", "🪙", "🏴‍☠️", "👑", "💎")
+            else -> listOf("💎", "💠", "👑", "⭐", "7️⃣")
+        }
+    }
+    var r1 by remember(gameDef.id) { mutableStateOf(symbols[0]) }
+    var r2 by remember(gameDef.id) { mutableStateOf(symbols[1]) }
+    var r3 by remember(gameDef.id) { mutableStateOf(symbols[2]) }
+    var spinning by remember(gameDef.id) { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = DarkSurface),
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.2.dp, accent.copy(alpha = 0.55f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color(0xFF100B1C))
+                    .border(1.5.dp, accent.copy(alpha = 0.65f), RoundedCornerShape(14.dp))
+                    .padding(16.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                listOf(r1, r2, r3).forEach { sym ->
+                    Surface(
+                        color = Color(0xFF1E1730),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.5.dp, GoldPrimary.copy(alpha = 0.6f)),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(82.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(text = sym, fontSize = 36.sp)
+                        }
+                    }
+                }
+            }
+
+            Text(
+                text = "2-Match = 2.0x  •  3-Match = 5.0x  •  Triple ${symbols.last()} = 25.0x JACKPOT",
+                color = GoldLight,
+                fontWeight = FontWeight.Bold,
+                fontSize = 11.sp,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            FiftyBetAmountBar(betAmount, walletBalance, accent, !spinning, onBetAmountChange)
+
+            Button(
+                onClick = {
+                    if (spinning) return@Button
+                    if (!repository.deductBetAmount(betAmount, "${gameDef.name} Spin ₹${betAmount.toInt()}")) {
+                        onResult(false, "Insufficient balance! Add funds in Wallet.")
+                        return@Button
+                    }
+                    spinning = true
+                    scope.launch {
+                        repeat(6) {
+                            r1 = symbols.random()
+                            r2 = symbols.random()
+                            r3 = symbols.random()
+                            delay(65)
+                        }
+                        val playerWins = when (outcomeMode) {
+                            "PLAYER_WIN" -> true
+                            "HOUSE_WIN", "RANDOM_STEALTH" -> false
+                            else -> Random.nextFloat() < 0.42f
+                        }
+                        if (playerWins) {
+                            val isTriple = Random.nextFloat() < 0.35f
+                            val winSym = symbols.random()
+                            r1 = winSym
+                            r2 = winSym
+                            r3 = if (isTriple) winSym else symbols.first { it != winSym }
+                            val mult = when {
+                                isTriple && winSym == symbols.last() -> 25.0
+                                isTriple -> 5.0
+                                else -> 2.0
+                            }
+                            val win = betAmount * mult
+                            repository.recordWin(win, "${gameDef.name} Slot Hit ($r1 $r2 $r3 • ${mult}x)")
+                            onResult(true, "🎰 $r1 $r2 $r3! Won ₹${String.format(Locale.US, "%.2f", win)} (${mult}x)!")
+                        } else {
+                            val shuffled = symbols.shuffled()
+                            r1 = shuffled[0]
+                            r2 = shuffled[1]
+                            r3 = shuffled[2]
+                            repository.recordLoss(betAmount, "${gameDef.name} Slot Miss ($r1 $r2 $r3)")
+                            onResult(false, "🎰 $r1 $r2 $r3 — Try next spin! Lost ₹${betAmount.toInt()}")
+                        }
+                        spinning = false
+                    }
+                },
+                enabled = !spinning,
+                colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+                    .testTag("fifty_slot_spin_btn")
+            ) {
+                Text(
+                    text = if (spinning) "SPINNING REELS..." else "SPIN SLOTS ₹${betAmount.toInt()}",
+                    color = DarkBackground,
+                    fontWeight = FontWeight.Black,
+                    fontSize = 14.sp
+                )
             }
         }
     }

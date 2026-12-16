@@ -59,6 +59,7 @@ import com.example.util.LocalAppStrings
 import com.example.util.LocalizedStrings
 import com.example.util.StatementExportResult
 import com.example.util.StatementExporter
+import com.example.util.UpiPaymentHelper
 import com.example.util.UtrOcrScanner
 import com.example.ui.theme.*
 
@@ -476,17 +477,37 @@ fun DepositTab(
         val listChanged = availableUpis != lastSyncedUpis
         lastSyncedUpis = availableUpis
         if (!adminConfig.isAutoRotateUpiEnabled || availableUpis.size <= 1) {
-            activeUpiPair = (availableUpis.firstOrNull() ?: "8416823705@fam") to 1
+            activeUpiPair = (availableUpis.firstOrNull() ?: "abhi12015@fam") to 1
         } else if (listChanged || activeUpiPair.first !in availableUpis) {
             activeUpiPair = repository.getNextRotatingUpiId(advance = false)
         }
     }
 
-    val activeUpiId = activeUpiPair.first.ifBlank { merchantUpiId.ifBlank { "8416823705@fam" } }
+    val activeUpiId = activeUpiPair.first.ifBlank { merchantUpiId.ifBlank { "abhi12015@fam" } }
     val activeUpiSlot = activeUpiPair.second
-    val merchantPayeeName = if (isMiningOnly) "ANGPT%20MINING" else "51CLUB"
+    val merchantPayeeName = if (isMiningOnly) "ANGPT MINING" else "51CLUB"
+    val upiTxnRef = remember(activeUpiId, depositAmount, activeUpiSlot) {
+        "51C${depositAmount.toInt()}${System.currentTimeMillis() % 100000L}"
+    }
+    val upiIntentUrl = remember(activeUpiId, merchantPayeeName, depositAmount, upiTxnRef) {
+        UpiPaymentHelper.buildUpiPaymentUri(
+            upiId = activeUpiId,
+            payeeName = merchantPayeeName,
+            amountInr = depositAmount,
+            txnRef = upiTxnRef,
+            note = "$merchantPayeeName Recharge"
+        )
+    }
+    val qrCodeImageUrl = remember(upiIntentUrl) {
+        val encodedPayload = java.net.URLEncoder.encode(upiIntentUrl, "UTF-8")
+        "https://api.qrserver.com/v1/create-qr-code/?size=500x500&margin=8&data=$encodedPayload"
+    }
+    val activeUpiMobile = remember(activeUpiId) {
+        UpiPaymentHelper.extractUpiMobileIfPresent(activeUpiId)
+    }
 
-    val upiIntentUrl = "upi://pay?pa=$activeUpiId&pn=$merchantPayeeName&am=$depositAmount&cu=INR"
+    var pendingUpiAppChoice by remember { mutableStateOf<Triple<String, String?, Color>?>(null) }
+    var isSavingQr by remember { mutableStateOf(false) }
 
     val selectedCoupon by repository.selectedTopUpCoupon.collectAsState()
 
@@ -660,28 +681,48 @@ fun DepositTab(
                                 UpiAppLaunchButton(
                                     appName = "PhonePe",
                                     color = Color(0xFF5F259F),
-                                    onClick = { launchUpiApp(context, upiIntentUrl, "com.phonepe.app") },
-                                    modifier = Modifier.weight(1f)
+                                    onClick = {
+                                        clipboardManager.setText(AnnotatedString(activeUpiId))
+                                        pendingUpiAppChoice = Triple("PhonePe", "com.phonepe.app", Color(0xFF5F259F))
+                                    },
+                                    modifier = Modifier.weight(1f).testTag("upi_phonepe_btn")
                                 )
                                 UpiAppLaunchButton(
                                     appName = "Google Pay",
                                     color = Color(0xFF1A73E8),
-                                    onClick = { launchUpiApp(context, upiIntentUrl, "com.google.android.apps.nbu.paisa.user") },
-                                    modifier = Modifier.weight(1f)
+                                    onClick = {
+                                        clipboardManager.setText(AnnotatedString(activeUpiId))
+                                        pendingUpiAppChoice = Triple("Google Pay", "com.google.android.apps.nbu.paisa.user", Color(0xFF1A73E8))
+                                    },
+                                    modifier = Modifier.weight(1f).testTag("upi_gpay_btn")
                                 )
                                 UpiAppLaunchButton(
                                     appName = "Paytm",
                                     color = Color(0xFF00B9F5),
-                                    onClick = { launchUpiApp(context, upiIntentUrl, "net.one97.paytm") },
-                                    modifier = Modifier.weight(1f)
+                                    onClick = {
+                                        clipboardManager.setText(AnnotatedString(activeUpiId))
+                                        pendingUpiAppChoice = Triple("Paytm", "net.one97.paytm", Color(0xFF00B9F5))
+                                    },
+                                    modifier = Modifier.weight(1f).testTag("upi_paytm_btn")
                                 )
                             }
+
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "ℹ️ PhonePe par 'Security Declined' aaye to Save QR karke Scan (Gallery) se ya UPI ID ($activeUpiId) copy karke pay karein.",
+                                color = GoldLight,
+                                fontSize = 10.sp,
+                                lineHeight = 13.sp
+                            )
 
                             Spacer(modifier = Modifier.height(10.dp))
 
                             // Generic "All UPI Apps" Button
                             Button(
-                                onClick = { launchUpiApp(context, upiIntentUrl, null) },
+                                onClick = {
+                                    clipboardManager.setText(AnnotatedString(activeUpiId))
+                                    pendingUpiAppChoice = Triple("Any UPI App", null, GoldPrimary)
+                                },
                                 colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary),
                                 shape = RoundedCornerShape(10.dp),
                                 modifier = Modifier.fillMaxWidth().height(48.dp)
@@ -796,11 +837,7 @@ fun DepositTab(
 
                                     Spacer(modifier = Modifier.height(10.dp))
 
-                                    // Real Dynamic UPI QR Code View
-                                    val upiPayload = "upi://pay?pa=$activeUpiId&pn=$merchantPayeeName&am=$depositAmount&cu=INR"
-                                    val encodedPayload = java.net.URLEncoder.encode(upiPayload, "UTF-8")
-                                    val qrCodeImageUrl = "https://api.qrserver.com/v1/create-qr-code/?size=500x500&margin=8&data=$encodedPayload"
-
+                                    // Real Dynamic UPI QR Code View (uses properly formatted upiIntentUrl & qrCodeImageUrl)
                                     if (qrSecondsRemaining > 0) {
                                         Surface(
                                             color = Color.White,
@@ -957,6 +994,96 @@ fun DepositTab(
                                             Icon(Icons.Default.ContentCopy, contentDescription = null, tint = DarkBackground, modifier = Modifier.size(14.dp))
                                             Spacer(modifier = Modifier.width(4.dp))
                                             Text("COPY UPI", color = DarkBackground, fontWeight = FontWeight.Black, fontSize = 11.sp)
+                                        }
+                                    }
+
+                                    Spacer(modifier = Modifier.height(8.dp))
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        OutlinedButton(
+                                            enabled = !isSavingQr,
+                                            onClick = {
+                                                isSavingQr = true
+                                                coroutineScope.launch {
+                                                    val res = UpiPaymentHelper.saveQrAndPrepareShare(
+                                                        context = context,
+                                                        qrImageUrl = qrCodeImageUrl,
+                                                        upiId = activeUpiId,
+                                                        amountInr = depositAmount
+                                                    )
+                                                    isSavingQr = false
+                                                    statusMessage = res.message
+                                                    Toast.makeText(context, res.message, Toast.LENGTH_LONG).show()
+                                                }
+                                            },
+                                            border = BorderStroke(1.dp, NeonGreen.copy(alpha = 0.7f)),
+                                            shape = RoundedCornerShape(8.dp),
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .heightIn(min = 42.dp)
+                                                .testTag("deposit_save_qr_btn")
+                                        ) {
+                                            Icon(Icons.Default.Download, contentDescription = null, tint = NeonGreen, modifier = Modifier.size(15.dp))
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text(if (isSavingQr) "SAVING..." else "SAVE QR", color = NeonGreen, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                                        }
+
+                                        OutlinedButton(
+                                            enabled = !isSavingQr,
+                                            onClick = {
+                                                isSavingQr = true
+                                                coroutineScope.launch {
+                                                    val res = UpiPaymentHelper.saveQrAndPrepareShare(
+                                                        context = context,
+                                                        qrImageUrl = qrCodeImageUrl,
+                                                        upiId = activeUpiId,
+                                                        amountInr = depositAmount
+                                                    )
+                                                    isSavingQr = false
+                                                    val shareUri = res.shareFileUri ?: res.galleryUri
+                                                    if (shareUri != null) {
+                                                        UpiPaymentHelper.shareQrToUpiApp(context, shareUri, null, activeUpiId, depositAmount)
+                                                    } else {
+                                                        Toast.makeText(context, res.message, Toast.LENGTH_LONG).show()
+                                                    }
+                                                }
+                                            },
+                                            border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.7f)),
+                                            shape = RoundedCornerShape(8.dp),
+                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .heightIn(min = 42.dp)
+                                                .testTag("deposit_share_qr_btn")
+                                        ) {
+                                            Icon(Icons.Default.Share, contentDescription = null, tint = GoldLight, modifier = Modifier.size(15.dp))
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text("SHARE QR", color = GoldLight, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                                        }
+
+                                        if (!activeUpiMobile.isNullOrBlank()) {
+                                            OutlinedButton(
+                                                onClick = {
+                                                    clipboardManager.setText(AnnotatedString(activeUpiMobile))
+                                                    Toast.makeText(context, "Mobile Copied: $activeUpiMobile", Toast.LENGTH_SHORT).show()
+                                                    statusMessage = "Copied Mobile Number: $activeUpiMobile"
+                                                },
+                                                border = BorderStroke(1.dp, RoyalBlue.copy(alpha = 0.7f)),
+                                                shape = RoundedCornerShape(8.dp),
+                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .heightIn(min = 42.dp)
+                                                    .testTag("deposit_copy_mobile_btn")
+                                            ) {
+                                                Icon(Icons.Default.PhoneAndroid, contentDescription = null, tint = Color(0xFF64B5F6), modifier = Modifier.size(15.dp))
+                                                Spacer(modifier = Modifier.width(4.dp))
+                                                Text("MOBILE", color = Color(0xFF64B5F6), fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                                            }
                                         }
                                     }
                                 }
@@ -1596,9 +1723,7 @@ fun DepositTab(
 
     // Official Merchant UPI QR Zoom Dialog
     if (showQrDialog) {
-        val zoomPayload = "upi://pay?pa=$activeUpiId&pn=$merchantPayeeName&am=$depositAmount&cu=INR"
-        val zoomQrUrl = "https://api.qrserver.com/v1/create-qr-code/?size=500x500&margin=8&data=" +
-            java.net.URLEncoder.encode(zoomPayload, "UTF-8")
+        val zoomQrUrl = qrCodeImageUrl
         AlertDialog(
             onDismissRequest = { showQrDialog = false },
             title = {
@@ -1693,6 +1818,158 @@ fun DepositTab(
             containerColor = DarkSurface
         )
     }
+
+    // Smart UPI App Payment Dialog (Solves PhonePe/GPay NPCI P2P 'declined for security reasons' block)
+    pendingUpiAppChoice?.let { (appLabel, pkgName, accentColor) ->
+        AlertDialog(
+            onDismissRequest = { pendingUpiAppChoice = null },
+            containerColor = DarkSurface,
+            title = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "Pay ₹${depositAmount.toInt()} via $appLabel",
+                        color = GoldLight,
+                        fontWeight = FontWeight.Black,
+                        fontSize = 17.sp
+                    )
+                    Text(
+                        text = "UPI ID Copied ✅: $activeUpiId",
+                        color = NeonGreen,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.sp
+                    )
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Surface(
+                        color = Color(0xFF1D180A),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.55f))
+                    ) {
+                        Text(
+                            text = "Agar $appLabel me 'declined for security reasons' aaye, to direct intent ki jagah neeche diya QR Gallery ya Copy UPI ID / Mobile use karein — 100% pass hoga!",
+                            color = TextPrimary,
+                            fontSize = 11.sp,
+                            lineHeight = 15.sp,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+
+                    Button(
+                        enabled = !isSavingQr,
+                        onClick = {
+                            isSavingQr = true
+                            coroutineScope.launch {
+                                val res = UpiPaymentHelper.saveQrAndPrepareShare(
+                                    context = context,
+                                    qrImageUrl = qrCodeImageUrl,
+                                    upiId = activeUpiId,
+                                    amountInr = depositAmount
+                                )
+                                isSavingQr = false
+                                statusMessage = res.message
+                                Toast.makeText(context, res.message, Toast.LENGTH_LONG).show()
+                                pendingUpiAppChoice = null
+                                if (pkgName != null) {
+                                    UpiPaymentHelper.openUpiAppHome(context, pkgName, appLabel)
+                                }
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = NeonGreen),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    ) {
+                        Icon(Icons.Default.QrCodeScanner, contentDescription = null, tint = DarkBackground, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (isSavingQr) "SAVING QR..." else "1. SAVE QR & OPEN $appLabel",
+                            color = DarkBackground,
+                            fontWeight = FontWeight.Black,
+                            fontSize = 11.5.sp
+                        )
+                    }
+
+                    if (pkgName != null) {
+                        Button(
+                            onClick = {
+                                clipboardManager.setText(AnnotatedString(activeUpiId))
+                                Toast.makeText(context, "UPI ID ($activeUpiId) copied! $appLabel me paste karke pay karein.", Toast.LENGTH_LONG).show()
+                                pendingUpiAppChoice = null
+                                UpiPaymentHelper.openUpiAppHome(context, pkgName, appLabel)
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = accentColor),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        ) {
+                            Icon(Icons.Default.ContentCopy, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "2. COPY UPI ID & OPEN $appLabel",
+                                color = Color.White,
+                                fontWeight = FontWeight.Black,
+                                fontSize = 11.5.sp
+                            )
+                        }
+                    }
+
+                    if (!activeUpiMobile.isNullOrBlank() && pkgName != null) {
+                        OutlinedButton(
+                            onClick = {
+                                clipboardManager.setText(AnnotatedString(activeUpiMobile))
+                                Toast.makeText(context, "Mobile ($activeUpiMobile) copied! 'To Mobile Number' me paste karein.", Toast.LENGTH_LONG).show()
+                                pendingUpiAppChoice = null
+                                UpiPaymentHelper.openUpiAppHome(context, pkgName, appLabel)
+                            },
+                            border = BorderStroke(1.dp, RoyalBlue),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp)
+                        ) {
+                            Icon(Icons.Default.PhoneAndroid, contentDescription = null, tint = Color(0xFF64B5F6), modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("3. COPY MOBILE ($activeUpiMobile) & OPEN", color = Color(0xFF64B5F6), fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                        }
+                    }
+
+                    if (availableUpis.size > 1) {
+                        OutlinedButton(
+                            onClick = {
+                                val switched = repository.getNextRotatingUpiId(advance = true)
+                                activeUpiPair = switched
+                                clipboardManager.setText(AnnotatedString(switched.first))
+                                qrSecondsRemaining = 600
+                            },
+                            border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.65f)),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp)
+                        ) {
+                            Icon(Icons.Default.Refresh, contentDescription = null, tint = GoldLight, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("SWITCH UPI ID ($activeUpiId)", color = GoldLight, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                        }
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            val choicePkg = pkgName
+                            pendingUpiAppChoice = null
+                            launchUpiApp(context, upiIntentUrl, choicePkg)
+                        },
+                        border = BorderStroke(1.dp, DarkBorder),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp)
+                    ) {
+                        Text("DIRECT UPI LINK TRY KAREIN", color = TextSecondary, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { pendingUpiAppChoice = null }) {
+                    Text("Close", color = TextSecondary)
+                }
+            }
+        )
+    }
 }
 
 @Composable
@@ -1721,23 +1998,7 @@ fun UpiAppLaunchButton(
 }
 
 fun launchUpiApp(context: android.content.Context, uriString: String, packageName: String?) {
-    try {
-        val intent = Intent(Intent.ACTION_VIEW).apply {
-            data = Uri.parse(uriString)
-            if (packageName != null) {
-                setPackage(packageName)
-            }
-        }
-        context.startActivity(intent)
-    } catch (_: Exception) {
-        // Fallback: chooser
-        try {
-            val chooser = Intent.createChooser(Intent(Intent.ACTION_VIEW, Uri.parse(uriString)), "Pay via UPI")
-            context.startActivity(chooser)
-        } catch (_: Exception) {
-            Toast.makeText(context, "No UPI app found. Please copy the UPI ID to pay.", Toast.LENGTH_LONG).show()
-        }
-    }
+    UpiPaymentHelper.launchUpiIntent(context, uriString, packageName)
 }
 
 @Composable
@@ -2530,6 +2791,12 @@ fun PassbookTab(
         }
         "GAMES" -> myAllTransactions.filter { it.type == TransactionType.GAME_BET || it.type == TransactionType.GAME_WIN }
         "WINS" -> myAllTransactions.filter { it.type == TransactionType.GAME_WIN }
+        "REFUND" -> myAllTransactions.filter {
+            it.id.startsWith("REF-", ignoreCase = true) ||
+                it.paymentMethod.contains("Refund", ignoreCase = true) ||
+                it.remarks.contains("REFUND", ignoreCase = true) ||
+                it.agentRemark.contains("REFUNDED", ignoreCase = true)
+        }
         else -> myAllTransactions
     }
     val filteredTransactions = remember(filteredByType, searchQuery) {
@@ -2760,6 +3027,7 @@ fun PassbookTab(
                         "DEP_WITHDRAW" to strings.filterDepWithdraw,
                         "DEPOSIT" to strings.filterDeposit,
                         "WITHDRAWAL" to strings.filterWithdrawal,
+                        "REFUND" to "Refunds 💸",
                         "ALL" to strings.filterAll,
                         "GAMES" to strings.filterGames,
                         "WINS" to strings.filterWins
@@ -2874,15 +3142,25 @@ fun PassbookCard(
     onViewScreenshot: (String) -> Unit = {},
     onUploadScreenshot: (String) -> Unit = {}
 ) {
-    val statusColor = when (txn.status) {
-        TransactionStatus.APPROVED -> NeonGreen
-        TransactionStatus.PENDING -> WarningOrange
-        TransactionStatus.REJECTED -> NeonRed
+    val isRefundEntry = txn.id.startsWith("REF-", ignoreCase = true) ||
+        txn.paymentMethod.contains("Refund", ignoreCase = true) ||
+        txn.remarks.startsWith("REFUND:", ignoreCase = true)
+    val isRefundedOrig = !isRefundEntry && (
+        txn.agentRemark.contains("REFUNDED", ignoreCase = true) ||
+            txn.remarks.contains("[REFUNDED]", ignoreCase = true)
+        )
+    val statusColor = when {
+        isRefundEntry || isRefundedOrig -> Color(0xFF38BDF8)
+        txn.status == TransactionStatus.APPROVED -> NeonGreen
+        txn.status == TransactionStatus.PENDING -> WarningOrange
+        else -> NeonRed
     }
-    val statusText = when (txn.status) {
-        TransactionStatus.APPROVED -> strings.statusApproved
-        TransactionStatus.PENDING -> strings.statusPending
-        TransactionStatus.REJECTED -> strings.statusRejected
+    val statusText = when {
+        isRefundEntry -> "Refund Credited"
+        isRefundedOrig -> "Refunded"
+        txn.status == TransactionStatus.APPROVED -> strings.statusApproved
+        txn.status == TransactionStatus.PENDING -> strings.statusPending
+        else -> strings.statusRejected
     }
     val passbookDateStr = remember(txn.timestamp) {
         java.text.SimpleDateFormat("dd/MM/yyyy hh:mm:ss a", java.util.Locale.getDefault())

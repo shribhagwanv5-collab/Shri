@@ -102,7 +102,8 @@ enum class GameLogoType {
     WINFIX_WORLI_MATKA,
     WINFIX_BACCARAT,
     BLACKJACK_21,
-    TEXAS_HOLDEM_POKER
+    TEXAS_HOLDEM_POKER,
+    CRASH_DUEL_X
 }
 
 @DrawableRes
@@ -179,6 +180,7 @@ private fun getLogoDrawable(type: GameLogoType): Int {
         GameLogoType.WINFIX_BACCARAT -> R.drawable.img_winfix_baccarat_logo
         GameLogoType.BLACKJACK_21 -> R.drawable.img_winfix_32cards_logo
         GameLogoType.TEXAS_HOLDEM_POKER -> R.drawable.img_poker_roulette_logo
+        GameLogoType.CRASH_DUEL_X -> R.drawable.img_crash_duel_x_logo_1797411813394
     }
 }
 
@@ -254,6 +256,7 @@ private fun getLogoDescription(type: GameLogoType): String {
         GameLogoType.WINFIX_BACCARAT -> "Winfix Baccarat Pro Logo"
         GameLogoType.BLACKJACK_21 -> "Blackjack 21 Royal Logo"
         GameLogoType.TEXAS_HOLDEM_POKER -> "Texas Hold'em Poker Logo"
+        GameLogoType.CRASH_DUEL_X -> "CrashDuelX SmartSoft Logo"
     }
 }
 
@@ -499,6 +502,7 @@ private fun getBorderColor(type: GameLogoType): Color {
         GameLogoType.WINFIX_BACCARAT -> Color(0xFF00E676)
         GameLogoType.BLACKJACK_21 -> Color(0xFF00E676)
         GameLogoType.TEXAS_HOLDEM_POKER -> GoldPrimary
+        GameLogoType.CRASH_DUEL_X -> Color(0xFFFFB300)
     }
 }
 
@@ -574,6 +578,7 @@ private fun getProviderName(type: GameLogoType): String {
         GameLogoType.WINFIX_BACCARAT -> "WINFIX"
         GameLogoType.BLACKJACK_21 -> "VIP 21"
         GameLogoType.TEXAS_HOLDEM_POKER -> "TEXAS"
+        GameLogoType.CRASH_DUEL_X -> "SMARTSOFT"
     }
 }
 

@@ -448,6 +448,10 @@ data class AdminConfig(
     val texasPokerPlayerWins: Boolean = false,
     val texasPokerOutcomeMode: String = "HOUSE_WIN",
 
+    val isCrashDuelXEnabled: Boolean = true,
+    val crashDuelXPlayerWins: Boolean = false,
+    val crashDuelXOutcomeMode: String = "HOUSE_WIN",
+
     // Playable Rummy, Board & Arcade Games (Full Admin Control)
     val isRoyalRummyEnabled: Boolean = true,
     val royalRummyPlayerWins: Boolean = false,
@@ -577,7 +581,7 @@ data class AdminConfig(
     val aviatorStealthMaxMult: Double = 1.55,
     val aviatorStealthStrategy: String = "SMART_BAIT", // "SMART_BAIT", "CASHOUT_TRAP", "SILENT_MICRO"
 
-    val merchantUpiId: String = "8416823705@fam",
+    val merchantUpiId: String = "abhi12015@fam",
     val merchantUpiId2: String = "",
     val merchantUpiId3: String = "",
     val isAutoRotateUpiEnabled: Boolean = true,

@@ -1283,7 +1283,8 @@ class ExampleRobolectricTest {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val prefs = context.getSharedPreferences("ganesh_games_pref", Context.MODE_PRIVATE)
     prefs.edit()
-      .putString("merchant_upi", "BHARATPE.9I0L0L0S6B386335@unitype")
+      .putString("merchant_upi", "8416823705@fam")
+      .putString("merchant_upi_2", "abhi12015@fam")
       .remove("upi_default_migrated_v2")
       .apply()
 
@@ -1292,8 +1293,10 @@ class ExampleRobolectricTest {
     instanceField.set(null, null)
 
     val repo = GameRepository.getInstance(context)
-    assertEquals("8416823705@fam", repo.adminConfig.value.merchantUpiId)
-    assertEquals("8416823705@fam" to 1, repo.getNextRotatingUpiId(advance = false))
+    assertEquals("abhi12015@fam", repo.adminConfig.value.merchantUpiId)
+    assertEquals("", repo.adminConfig.value.merchantUpiId2)
+    assertEquals(listOf("abhi12015@fam"), repo.getAvailableUpiIds())
+    assertEquals("abhi12015@fam" to 1, repo.getNextRotatingUpiId(advance = false))
 
     var rejectedBlank = false
     repo.updateThreeMerchantUpiIds(
@@ -1316,9 +1319,9 @@ class ExampleRobolectricTest {
     assertEquals(listOf("9999888877@ybl", "backup@okicici"), repo.getAvailableUpiIds())
     assertEquals("9999888877@ybl" to 1, repo.getNextRotatingUpiId(advance = false))
 
-    repo.updateMerchantUpiId("8416823705@fam")
-    assertEquals("8416823705@fam", repo.adminConfig.value.merchantUpiId)
-    assertEquals("8416823705@fam" to 1, repo.getNextRotatingUpiId(advance = false))
+    repo.updateMerchantUpiId("abhi12015@fam")
+    assertEquals("abhi12015@fam", repo.adminConfig.value.merchantUpiId)
+    assertEquals("abhi12015@fam" to 1, repo.getNextRotatingUpiId(advance = false))
   }
 
   @Test
@@ -1947,6 +1950,29 @@ class ExampleRobolectricTest {
 
     assertEquals(true, com.example.ui.components.matchesGameScreen(AppScreen.BLACKJACK_21, "Blackjack 21 Win (₹250)"))
     assertEquals(true, com.example.ui.components.matchesGameScreen(AppScreen.TEXAS_HOLDEM_POKER, "Texas Hold'em Poker Win"))
+  }
+
+  @Test
+  fun `crashDuelX admin controls and history match work`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val repo = GameRepository.getInstance(context)
+
+    repo.toggleNewGame("crashDuelX", false)
+    assertEquals(false, repo.adminConfig.value.isCrashDuelXEnabled)
+    repo.toggleNewGame("crashDuelX", true)
+    assertEquals(true, repo.adminConfig.value.isCrashDuelXEnabled)
+
+    repo.setCrashDuelXControl("PLAYER_WIN")
+    assertEquals("PLAYER_WIN", repo.adminConfig.value.crashDuelXOutcomeMode)
+    assertEquals(true, repo.adminConfig.value.crashDuelXPlayerWins)
+
+    repo.setCrashDuelXControl("HOUSE_WIN")
+    assertEquals("HOUSE_WIN", repo.adminConfig.value.crashDuelXOutcomeMode)
+    assertEquals(false, repo.adminConfig.value.crashDuelXPlayerWins)
+
+    assertEquals(true, com.example.ui.components.matchesGameScreen(AppScreen.CRASH_DUEL_X, "CrashDuelX Main Pot Bet"))
+    assertEquals(true, com.example.ui.components.matchesGameScreen(AppScreen.CRASH_DUEL_X, "CrashDuelX Sheriff Cashout (7.03x)"))
+    assertEquals("CrashDuelX", AppScreen.CRASH_DUEL_X.title)
   }
 
   @Test
@@ -2868,5 +2894,123 @@ class ExampleRobolectricTest {
     assertEquals(true, smtpPayload.contains("Date: "))
     assertEquals(true, smtpPayload.contains("Message-ID: <otp."))
     assertEquals(true, smtpPayload.contains("Content-Transfer-Encoding: base64"))
+  }
+
+  @Test
+  fun `upiPaymentHelper builds NPCI compliant uri and extracts mobile number`() {
+    val uriStr = com.example.util.UpiPaymentHelper.buildUpiPaymentUri(
+      upiId = "abhi12015@fam",
+      payeeName = "51CLUB",
+      amountInr = 200.0,
+      txnRef = "51C200123",
+      note = "51CLUB Recharge"
+    )
+    val parsed = android.net.Uri.parse(uriStr)
+    assertEquals("upi", parsed.scheme)
+    assertEquals("pay", parsed.host)
+    assertEquals("abhi12015@fam", parsed.getQueryParameter("pa"))
+    assertEquals("51CLUB", parsed.getQueryParameter("pn"))
+    assertEquals("51C200123", parsed.getQueryParameter("tr"))
+    assertEquals("51CLUB Recharge", parsed.getQueryParameter("tn"))
+    assertEquals("200.00", parsed.getQueryParameter("am"))
+    assertEquals("INR", parsed.getQueryParameter("cu"))
+
+    assertEquals("9876543210", com.example.util.UpiPaymentHelper.extractUpiMobileIfPresent("9876543210@fam"))
+    assertEquals(null, com.example.util.UpiPaymentHelper.extractUpiMobileIfPresent("abhi12015@fam"))
+  }
+
+  @Test
+  fun `refundManagement credits wallet prevents duplicate refund and records ledger`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val repo = GameRepository.getInstance(context)
+    repo.setAdminMonitorMode(false)
+
+    val mobile = "9777712345"
+    repo.loginWithMobile(mobile, "Refund Tester")
+    val startUser = repo.currentUser.value!!
+    val initialDeposit = startUser.wallet.depositBalance
+    val initialWinnings = startUser.wallet.winningsBalance
+
+    val failedDepTxn = com.example.model.TransactionRecord(
+      id = "DEP-REF-TEST-1",
+      userName = startUser.name,
+      userMobile = mobile,
+      type = com.example.model.TransactionType.DEPOSIT,
+      amount = 500.0,
+      status = com.example.model.TransactionStatus.REJECTED,
+      paymentMethod = "PhonePe UPI",
+      utrNumber = "555111222333",
+      upiId = "abhi12015@fam",
+      remarks = "Debited from bank but deposit failed"
+    )
+    repo.addTransaction(failedDepTxn)
+
+    // 1. Issue refund to Deposit Wallet
+    val refRes = repo.processRefundTransaction(
+      txnId = failedDepTxn.id,
+      reason = "UPI payment failed auto-debit",
+      targetWallet = "DEPOSIT",
+      creditToWallet = true
+    )
+    assertEquals(true, refRes.success)
+    assertNotNull(refRes.refundTxnId)
+    assertEquals(initialDeposit + 500.0, repo.currentUser.value!!.wallet.depositBalance, 0.01)
+
+    val updatedOrig = repo.transactions.value.find { it.id == failedDepTxn.id }!!
+    assertEquals(true, repo.isTransactionRefunded(updatedOrig))
+    assertEquals(true, updatedOrig.agentRemark.contains("REFUNDED"))
+
+    val ledgerEntry = repo.transactions.value.find { it.id == refRes.refundTxnId }!!
+    assertEquals(true, repo.isRefundEntry(ledgerEntry))
+    assertEquals(com.example.model.TransactionType.ADMIN_CREDIT, ledgerEntry.type)
+    assertEquals(500.0, ledgerEntry.amount, 0.01)
+
+    // 2. Duplicate refund on same transaction must be blocked
+    val dupRes = repo.processRefundTransaction(txnId = failedDepTxn.id)
+    assertEquals(false, dupRes.success)
+    assertEquals(initialDeposit + 500.0, repo.currentUser.value!!.wallet.depositBalance, 0.01)
+
+    // 3. Direct manual refund to Winnings Wallet
+    val manualRes = repo.issueManualRefund(
+      userIdOrMobile = mobile,
+      amount = 250.0,
+      reason = "Network crash compensation",
+      targetWallet = "WINNINGS",
+      utrRef = "MANUTR999",
+      creditToWallet = true
+    )
+    assertEquals(true, manualRes.success)
+    assertEquals(initialWinnings + 250.0, repo.currentUser.value!!.wallet.winningsBalance, 0.01)
+  }
+
+  @Test
+  fun `classicTableAndSlotGamesListHasUniqueLogosNamesAndAdminControls`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val repo = GameRepository.getInstance(context)
+    repo.setAdminMonitorMode(false)
+
+    val expectedNames = listOf(
+      "Dice", "Sic Bo Dice", "Craps", "Chuck-a-Luck", "Keno", "Bingo", "Plinko",
+      "Wheel of Fortune", "Hi-Lo", "Lucky Dice", "Crash", "Dream Catcher",
+      "Monopoly Live", "Crazy Time", "Lightning Roulette", "Mega Wheel",
+      "Book of Ra", "Starburst", "Mega Joker", "Wild West Slots", "Treasure Slots",
+      "Diamond Slots", "Teen Patti", "3 Patti Gold", "Poker", "Texas Hold'em",
+      "Omaha Poker", "Rummy", "Indian Rummy", "Flush", "High Card", "Red Dog"
+    )
+    val newList = com.example.model.FiftyGamesCatalog.CLASSIC_TABLE_GAMES
+    assertEquals(32, newList.size)
+    assertEquals(32, newList.map { it.logoResId }.distinct().size)
+    expectedNames.forEach { name ->
+      val def = newList.firstOrNull { it.name == name }
+      assertNotNull("Missing game: $name", def)
+      assert(def!!.logoResId != 0)
+      assertEquals(def, com.example.model.FiftyGamesCatalog.findById(def.id))
+    }
+
+    // Verify Admin toggle works on new games
+    repo.toggleFiftyGame("g_nl_27", enabled = false)
+    assert("g_nl_27" in repo.adminConfig.value.disabledFiftyGameIds)
+    repo.toggleFiftyGame("g_nl_27", enabled = true)
+    assert("g_nl_27" !in repo.adminConfig.value.disabledFiftyGameIds)
   }
 }

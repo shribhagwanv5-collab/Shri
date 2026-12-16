@@ -321,6 +321,7 @@ private fun inferGameLogoType(title: String, backTestTag: String): GameLogoType?
         "mini_roulette" in key || "mini roulette" in key -> GameLogoType.MINI_ROULETTE
         "blackjack" in key -> GameLogoType.BLACKJACK_21
         "texas" in key || "hold'em" in key || "holdem" in key -> GameLogoType.TEXAS_HOLDEM_POKER
+        "crashduel" in key || "crash duel" in key -> GameLogoType.CRASH_DUEL_X
         "fish" in key || "prawn" in key || "crab" in key -> GameLogoType.FISH_PRAWN_CRAB
         "poker" in key -> GameLogoType.POKER_ROULETTE
         "mine_island" in key || "mine island" in key -> GameLogoType.MINE_ISLAND

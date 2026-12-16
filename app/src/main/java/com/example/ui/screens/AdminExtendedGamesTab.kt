@@ -1023,6 +1023,22 @@ fun LazyListScope.extendedGamesAdminItems(
         )
     }
 
+    // 60. CRASH DUEL X (SMARTSOFT WILD WEST TUG OF WAR)
+    if (matchesExtendedFilter(60, "CrashDuelX Crash Duel X SmartSoft Wild West Tug of War Sheriff Outlaw", searchQuery, categoryFilter)) item {
+        val context = LocalContext.current
+        ExtendedGameControlCard(
+            title = "🤠 60. CRASH DUEL X (SMARTSOFT)",
+            accentColor = Color(0xFFFFB300),
+            isEnabled = config.isCrashDuelXEnabled,
+            outcomeMode = config.crashDuelXOutcomeMode,
+            onToggleEnabled = { repository.toggleNewGame("crashDuelX", it) },
+            onSelectMode = { mode ->
+                repository.setCrashDuelXControl(mode)
+                Toast.makeText(context, "🤠 CrashDuelX: $mode", Toast.LENGTH_SHORT).show()
+            }
+        )
+    }
+
     // 60. 250 LUXURY CASINO GAMES ARENA SUITE CONTROL
     if (matchesExtendedFilter(60, "250 Luxury Casino Games Arena Suite 250 नए गेम्स Turbo Drift Mines Wheel", searchQuery, categoryFilter)) item {
         val context = LocalContext.current

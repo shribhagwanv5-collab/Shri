@@ -70,6 +70,8 @@ enum class AdminTab {
     BALANCE_CONTROL,
     USERS,
     APPROVALS,
+    STATEMENT,
+    REFUNDS,
     BONUS_REWARDS,
     LIVE_CHATS,
     BITCOIN_MINING,
@@ -115,6 +117,8 @@ fun AdminPanelScreen(
                 AdminTab.BALANCE_CONTROL,
                 AdminTab.USERS,
                 AdminTab.APPROVALS,
+                AdminTab.STATEMENT,
+                AdminTab.REFUNDS,
                 AdminTab.BONUS_REWARDS,
                 AdminTab.LIVE_CHATS,
                 AdminTab.SYSTEM
@@ -361,6 +365,8 @@ fun AdminPanelScreen(
                     AdminTab.BALANCE_CONTROL -> "पैसा जोड़ें / काटें 💰"
                     AdminTab.USERS -> "Users (${users.size}) 👥"
                     AdminTab.APPROVALS -> "Approvals (${visibleTransactions.count { it.status == TransactionStatus.PENDING }}) ✅"
+                    AdminTab.STATEMENT -> "Statement 📊"
+                    AdminTab.REFUNDS -> "Refunds (${visibleTransactions.count { repository.isRefundEntry(it) }}) 💸"
                     AdminTab.BONUS_REWARDS -> "Bonus & Referrals 🎁"
                     AdminTab.LIVE_CHATS -> "User Bot Chats (${supportMessages.size}) 💬"
                     AdminTab.BITCOIN_MINING -> "Bitcoin Mining ₿⚡"
@@ -387,6 +393,8 @@ fun AdminPanelScreen(
             AdminTab.BALANCE_CONTROL -> DepositLimitsControlTab(repository, adminConfig, users)
             AdminTab.USERS -> UsersControlTab(repository, users, isCloudConnected, cloudSyncError)
             AdminTab.APPROVALS -> ApprovalsTab(repository, visibleTransactions, users)
+            AdminTab.STATEMENT -> AdminStatementTab(repository, visibleTransactions, users, adminConfig)
+            AdminTab.REFUNDS -> AdminRefundManagementTab(repository, visibleTransactions, users)
             AdminTab.BONUS_REWARDS -> BonusControlTab(repository, adminConfig, users)
             AdminTab.LIVE_CHATS -> LiveSupportChatsTab(repository, supportMessages)
             AdminTab.BITCOIN_MINING -> AdminMiningInvestControlTab(repository, adminConfig)

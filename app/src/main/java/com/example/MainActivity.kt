@@ -476,6 +476,7 @@ fun MainAppRoot(
                     AppScreen.WINFIX_BACCARAT -> !adminConfig.isWinfixBaccaratEnabled
                     AppScreen.BLACKJACK_21 -> !adminConfig.isBlackjackEnabled
                     AppScreen.TEXAS_HOLDEM_POKER -> !adminConfig.isTexasPokerEnabled
+                    AppScreen.CRASH_DUEL_X -> !adminConfig.isCrashDuelXEnabled
                     AppScreen.FIFTY_GAME_ARENA -> selectedFiftyGameId in adminConfig.disabledFiftyGameIds
                     else -> false
                 }
@@ -1093,6 +1094,13 @@ fun MainAppRoot(
                     }
                     AppScreen.TEXAS_HOLDEM_POKER -> {
                         TexasHoldemPokerScreen(
+                            repository = repository,
+                            onBack = { currentScreen = AppScreen.HOME },
+                            onNavigateToWallet = { currentScreen = AppScreen.WALLET_DEPOSIT }
+                        )
+                    }
+                    AppScreen.CRASH_DUEL_X -> {
+                        CrashDuelXScreen(
                             repository = repository,
                             onBack = { currentScreen = AppScreen.HOME },
                             onNavigateToWallet = { currentScreen = AppScreen.WALLET_DEPOSIT }

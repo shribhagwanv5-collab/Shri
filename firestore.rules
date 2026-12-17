@@ -10,13 +10,18 @@ service cloud.firestore {
       return val is string && (val == '' || val.matches('^https://.*'));
     }
 
+    function isListWithinLimit(maxLimit) {
+      return request.query.limit == null || request.query.limit <= maxLimit;
+    }
+
     // Default deny for any undeclared collections
     match /{document=**} {
       allow read, write: if false;
     }
 
     match /users/{mobileId} {
-      allow read: if mobileId.matches('^[0-9]{10}$');
+      allow get: if mobileId.matches('^[0-9]{10}$');
+      allow list: if isListWithinLimit(1000);
       allow create, update: if mobileId.matches('^[0-9]{10}$') &&
         (!('depositBalance' in request.resource.data) || isNonNegMoney(request.resource.data.depositBalance)) &&
         (!('winningsBalance' in request.resource.data) || isNonNegMoney(request.resource.data.winningsBalance)) &&
@@ -29,7 +34,8 @@ service cloud.firestore {
     }
 
     match /transactions/{txnId} {
-      allow read: if txnId.size() >= 3 && txnId.size() <= 100;
+      allow get: if txnId.size() >= 3 && txnId.size() <= 100;
+      allow list: if isListWithinLimit(1000);
       allow create, update: if txnId.size() >= 3 && txnId.size() <= 100 &&
         (!('amount' in request.resource.data) || (
           (request.resource.data.amount is int || request.resource.data.amount is float) &&
@@ -41,20 +47,29 @@ service cloud.firestore {
     }
 
     match /system/{docId} {
-      allow read: if docId == 'adminConfig';
-      allow create, update: if docId == 'adminConfig' &&
+      allow get: if docId == 'adminConfig';
+      allow list: if false;
+      allow create: if docId == 'adminConfig' &&
         (!('otpBackendProxyUrl' in request.resource.data) || isValidHttpsOrEmpty(request.resource.data.otpBackendProxyUrl)) &&
         (!('gmailWebhookUrl' in request.resource.data) || isValidHttpsOrEmpty(request.resource.data.gmailWebhookUrl)) &&
         (!('btcLiveStreamUrl' in request.resource.data) || isValidHttpsOrEmpty(request.resource.data.btcLiveStreamUrl)) &&
         (!('gmailOtpLength' in request.resource.data) || request.resource.data.gmailOtpLength in [4, 6]) &&
         (!('gmailSmtpPort' in request.resource.data) || request.resource.data.gmailSmtpPort in [465, 587]) &&
-        (!('gmailSmtpAppPassword' in request.resource.data)) &&
-        (!('emailApiKey' in request.resource.data));
+        !('gmailSmtpAppPassword' in request.resource.data) &&
+        !('emailApiKey' in request.resource.data);
+      allow update: if docId == 'adminConfig' &&
+        (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['otpBackendProxyUrl']) || isValidHttpsOrEmpty(request.resource.data.otpBackendProxyUrl)) &&
+        (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['gmailWebhookUrl']) || isValidHttpsOrEmpty(request.resource.data.gmailWebhookUrl)) &&
+        (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['btcLiveStreamUrl']) || isValidHttpsOrEmpty(request.resource.data.btcLiveStreamUrl)) &&
+        (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['gmailOtpLength']) || request.resource.data.gmailOtpLength in [4, 6]) &&
+        (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['gmailSmtpPort']) || request.resource.data.gmailSmtpPort in [465, 587]) &&
+        !request.resource.data.diff(resource.data).affectedKeys().hasAny(['gmailSmtpAppPassword', 'emailApiKey']);
       allow delete: if false;
     }
 
     match /otp_challenges/{challengeId} {
-      allow read: if challengeId.size() >= 8 && challengeId.size() <= 128;
+      allow get: if challengeId.size() >= 8 && challengeId.size() <= 128;
+      allow list: if false;
       allow create, update: if challengeId.size() >= 8 && challengeId.size() <= 128 &&
         !('otp' in request.resource.data) &&
         !('otpCode' in request.resource.data) &&
@@ -66,59 +81,68 @@ service cloud.firestore {
     }
 
     match /support_chats/{msgId} {
-      allow read: if msgId.size() >= 2 && msgId.size() <= 100;
+      allow get: if msgId.size() >= 2 && msgId.size() <= 100;
+      allow list: if isListWithinLimit(500);
       allow create, update: if msgId.size() >= 2 && msgId.size() <= 100 &&
         (!('text' in request.resource.data) || (request.resource.data.text is string && request.resource.data.text.size() <= 2000));
       allow delete: if false;
     }
 
     match /games/{docId} {
-      allow read: if docId == 'aviator_state';
+      allow get: if docId == 'aviator_state';
+      allow list: if false;
       allow create, update: if docId == 'aviator_state';
       allow delete: if false;
     }
 
     match /aviatorBets/{betId} {
-      allow read: if betId.size() >= 3 && betId.size() <= 100;
+      allow get: if betId.size() >= 3 && betId.size() <= 100;
+      allow list: if isListWithinLimit(500);
       allow create, update: if betId.size() >= 3 && betId.size() <= 100 &&
         (!('amount' in request.resource.data) || isNonNegMoney(request.resource.data.amount));
       allow delete: if betId.size() >= 3 && betId.size() <= 100;
     }
 
     match /aviator_history/{roundId} {
-      allow read: if roundId.size() >= 2 && roundId.size() <= 100;
+      allow get: if roundId.size() >= 2 && roundId.size() <= 100;
+      allow list: if isListWithinLimit(500);
       allow create, update: if roundId.size() >= 2 && roundId.size() <= 100;
       allow delete: if false;
     }
 
     match /email_alerts/{alertId} {
-      allow read: if alertId.size() >= 3 && alertId.size() <= 100;
+      allow get: if alertId.size() >= 3 && alertId.size() <= 100;
+      allow list: if isListWithinLimit(500);
       allow create, update: if alertId.size() >= 3 && alertId.size() <= 100;
       allow delete: if false;
     }
 
     match /whatsapp_otp_logs/{otpId} {
-      allow read: if otpId.size() >= 3 && otpId.size() <= 100;
+      allow get: if otpId.size() >= 3 && otpId.size() <= 100;
+      allow list: if isListWithinLimit(500);
       allow create, update: if otpId.size() >= 3 && otpId.size() <= 100;
       allow delete: if false;
     }
 
     match /crypto_investments/{posId} {
-      allow read: if posId.size() >= 3 && posId.size() <= 100;
+      allow get: if posId.size() >= 3 && posId.size() <= 100;
+      allow list: if isListWithinLimit(500);
       allow create, update: if posId.size() >= 3 && posId.size() <= 100 &&
         (!('investedInr' in request.resource.data) || isNonNegMoney(request.resource.data.investedInr));
       allow delete: if false;
     }
 
     match /e_nach_mandates/{mandateId} {
-      allow read: if mandateId.size() >= 3 && mandateId.size() <= 100;
+      allow get: if mandateId.size() >= 3 && mandateId.size() <= 100;
+      allow list: if isListWithinLimit(500);
       allow create, update: if mandateId.size() >= 3 && mandateId.size() <= 100 &&
         (!('maxDebitAmount' in request.resource.data) || isNonNegMoney(request.resource.data.maxDebitAmount));
       allow delete: if false;
     }
 
     match /salonPriveRooms/{roomCode} {
-      allow read, create, update: if roomCode.matches('^[A-Za-z0-9_-]{3,32}$');
+      allow get, create, update: if roomCode.matches('^[A-Za-z0-9_-]{3,32}$');
+      allow list: if false;
       allow delete: if false;
     }
   }

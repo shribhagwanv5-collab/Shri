@@ -51,6 +51,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import com.example.R
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.util.ImageUtils
 import com.example.ui.components.GameArtworkTile
 import com.example.ui.components.GameLogoBadge
@@ -137,82 +138,82 @@ fun HomeScreen(
     val favoriteRoutes by (repository?.favoriteGameRoutes ?: remember { MutableStateFlow(emptySet<String>()) }).collectAsState()
     val hapticsEnabled by (repository?.hapticsEnabled ?: remember { MutableStateFlow(true) }).collectAsState()
 
-    val allFeaturedGames = remember(adminConfig) {
+    val baseFeaturedGames = remember {
         listOf(
             // Top SMART visual tiles (matching reference screenshot 3-column grid)
-            FeaturedGameItem(AppScreen.CRASH_DUEL_X, "CRASH", "CrashDuelX", "SmartSoft Wild West Tug-of-War • Sheriff vs Outlaw 3-Bet Crash", "DUEL X 🤠", Color(0xFFFFB300), Icons.Default.Bolt, listOf(Color(0xFF4A2511), Color(0xFFD08362)), "game_crash_duel_x_card", GameLogoType.CRASH_DUEL_X, "1,960 Players Live", adminConfig.isCrashDuelXEnabled),
-            FeaturedGameItem(AppScreen.AVIATOR_JETX, "CRASH", "Turbo JetX", "Supersonic Jet Fighter • Galaxy Boost Multiplier", "JETX ⚡", Color(0xFFFFB300), Icons.Default.FlightTakeoff, listOf(Color(0xFF795548), Color(0xFFFF8F00)), "game_aviator_jetx_card", GameLogoType.TURBO_JETX, "1,120 Players Live", adminConfig.isAviatorEnabled, AviatorProvider.TURBO_JETX),
-            FeaturedGameItem(AppScreen.CAR_RACING, "CRASH", "Car Racing Aviator", "Nitro Supercar Curve • Dual Bets & Auto Cashout", "AVIATOR 🏎️", NeonGreen, Icons.Default.DirectionsCar, listOf(Color(0xFFBF360C), Color(0xFFE64A19)), "game_car_racing_card", GameLogoType.CAR_RACING, "2,140 Players Live", adminConfig.isCarRacingEnabled),
-            FeaturedGameItem(AppScreen.CHICKEN_ROAD, "CRASH", "Chicken Road", "Cross 5 Lanes of Traffic • 10x Max Cashout", "10X CROSS 🐔", Color(0xFFFF9100), Icons.Default.DirectionsCar, listOf(Color(0xFFE65100), Color(0xFFFF9100)), "game_chicken_road_card", GameLogoType.CHICKEN_ROAD, "740 Players Live", adminConfig.isChickenRoadEnabled),
-            FeaturedGameItem(AppScreen.BALLOON_GAME, "CRASH", "Balloon", "Pump the Balloon Multiplier • Cashout Before POP!", "PUMP 🎈", Color(0xFFFFEB3B), Icons.Default.Bolt, listOf(Color(0xFFF57F17), Color(0xFFFFD54F)), "game_balloon_card", GameLogoType.BALLOON_GAME, "980 Players Live", adminConfig.isBalloonEnabled),
-            FeaturedGameItem(AppScreen.HOT_CRICKET, "CRASH", "CricketX", "Fiery Cricket Ball Multiplier • Auto Cashout & Auto Bet", "100X HOT 🏏", Color(0xFFFF5722), Icons.Default.SportsCricket, listOf(Color(0xFFB71C1C), Color(0xFFFF5722)), "game_hot_cricket_card", GameLogoType.HOT_CRICKET, "1,520 Players Live", adminConfig.isHotCricketEnabled),
-            FeaturedGameItem(AppScreen.PLINKO_91, "ARCADE", "PlinkoX", "8-Row Glowing Peg Pyramid • Up to 29x Risk", "29X 🔵", Color(0xFF00E5FF), Icons.Default.Casino, listOf(Color(0xFF0D47A1), Color(0xFF00B0FF)), "game_plinko_91_card", GameLogoType.PLINKO_91, "1,940 Players Live", adminConfig.isPlinko91Enabled),
-            FeaturedGameItem(AppScreen.MULTI_HOT_5, "CASINO", "Multi Hot 5", "5-Reel Blazing Vegas Slot • Flaming 7s & 150x Paylines", "HOT 🔥", Color(0xFFFF3D00), Icons.Default.Casino, listOf(Color(0xFFBF360C), Color(0xFFFF5722)), "game_multi_hot_5_card", GameLogoType.MULTI_HOT_5, "690 Players Live", adminConfig.isMultiHot5Enabled),
-            FeaturedGameItem(AppScreen.AVIATOR, "CRASH", "Spribe Aviator", "Classic Red Airplane • Instant Cashout • Live Radar", "HOT 🔥", NeonRed, Icons.Default.FlightTakeoff, listOf(Color(0xFF880E4F), Color(0xFFC2185B)), "game_aviator_card", GameLogoType.SPRIBE_AVIATOR, "1,480 Players Live", adminConfig.isAviatorEnabled, AviatorProvider.SPRIBE),
-            FeaturedGameItem(AppScreen.DAMAN_TOWER, "DAMAN", "TowerX", "8 Crystal Floors • Easy/Medium/Hard • Up to 50x", "50X 🏰", GoldPrimary, Icons.Default.Apartment, listOf(Color(0xFF311B92), Color(0xFF512DA8)), "game_daman_tower_card", GameLogoType.DAMAN_TOWER, "1,610 Players Live", adminConfig.isDamanTowerEnabled),
-            FeaturedGameItem(AppScreen.DAMAN_GOAL, "DAMAN", "FootballX", "5-Zone Penalty Kick vs Keeper • Up to 9.5x", "9.5X ⚽", Color(0xFF00B0FF), Icons.Default.SportsSoccer, listOf(Color(0xFF01579B), Color(0xFF0288D1)), "game_daman_goal_card", GameLogoType.DAMAN_GOAL, "1,290 Players Live", adminConfig.isDamanGoalEnabled),
-            FeaturedGameItem(AppScreen.FORTUNE_CATCH, "SKILL", "Fortune Catch", "Arcade Mechanical Claw • Grab Golden Chest 10x", "ARCADE 🦾", Color(0xFFFFD700), Icons.Default.Casino, listOf(Color(0xFF4A148C), Color(0xFFAB47BC)), "game_fortune_catch_card", GameLogoType.FORTUNE_CATCH, "530 Players Live", adminConfig.isFortuneCatchEnabled),
-            FeaturedGameItem(AppScreen.CARX, "CRASH", "CarX", "SmartSoft Supercar Crash • Dual Range Bets up to 25000x", "25000X 🏁", Color(0xFFFF6D00), Icons.Default.DirectionsCar, listOf(Color(0xFFBF360C), Color(0xFFFF9100)), "game_carx_card", GameLogoType.CARX, "1,180 Players Live", adminConfig.isCarXEnabled),
-            FeaturedGameItem(AppScreen.ROLLX_SMARTSOFT, "CASINO", "RollX", "Custom Win Probability Slider • 1.1x to 20.0x Instant Spin", "SLIDER 🟢", Color(0xFF00E676), Icons.Default.Casino, listOf(Color(0xFF1B5E20), Color(0xFF00C853)), "game_rollx_smart_card", GameLogoType.ROLLX_SMARTSOFT, "710 Players Live", adminConfig.isRollxSmartEnabled),
-            FeaturedGameItem(AppScreen.MINE_ISLAND, "CRASH", "Mine Island", "Hop Across Tropical Islands • 20x Golden Volcano", "20X VOLCANO 🏝️", Color(0xFF00E676), Icons.Default.Casino, listOf(Color(0xFF1B5E20), Color(0xFF00C853)), "game_mine_island_card", GameLogoType.MINE_ISLAND, "770 Players Live", adminConfig.isMineIslandEnabled),
-            FeaturedGameItem(AppScreen.TRAINX, "CRASH", "TrainX Crash", "Desert Locomotive Multiplier • Buy Bonus ₹100 Option", "BONUS 🚂", Color(0xFFFF9800), Icons.Default.Bolt, listOf(Color(0xFFE65100), Color(0xFFFFB300)), "game_trainx_card", GameLogoType.TRAINX, "920 Players Live", adminConfig.isTrainXEnabled),
-            FeaturedGameItem(AppScreen.ROLLX_SPIN, "CASINO", "Rolex Spin & Win", "Luxury Rolex Wheel • 1.5X • 1.8X • 2.0X • 2.5X • 0.5X • 8X", "8X VIP 👑", Color(0xFFFFD700), Icons.Default.Casino, listOf(Color(0xFF212121), Color(0xFF757575)), "game_rollx_spin_card", GameLogoType.ROLLX_SPIN, "810 Players Live", adminConfig.isRollxSpinEnabled),
-            FeaturedGameItem(AppScreen.AVIATOR_SPACEMAN, "CRASH", "Pragmatic Spaceman", "Astronaut Spacewalk • Celestial Planets Multiplier", "SPACE 🚀", Color(0xFF7C4DFF), Icons.Default.FlightTakeoff, listOf(Color(0xFF311B92), Color(0xFF651FFF)), "game_aviator_spaceman_card", GameLogoType.PRAGMATIC_SPACEMAN, "960 Players Live", adminConfig.isAviatorEnabled, AviatorProvider.PRAGMATIC_SPACEMAN),
-            FeaturedGameItem(AppScreen.AVIATOR_EAGLE, "CRASH", "Eagle Aviator", "Soaring Golden Eagle • Live Aviator Curve • Instant Cashout", "EAGLE 🦅", Color(0xFFFF9100), Icons.Default.FlightTakeoff, listOf(Color(0xFF4A1803), Color(0xFFFF9100)), "game_aviator_eagle_card", GameLogoType.EAGLE_AVIATOR, "1,195 Players Live", adminConfig.isAviatorEnabled, AviatorProvider.EAGLE_CRASH),
-            FeaturedGameItem(AppScreen.LIMBO_91, "CRASH", "Limbo 91", "91 Club Original • Set Target Multiplier 1.1x–50x • Instant Roll", "100X 🚀", NeonGreen, Icons.Default.Bolt, listOf(Color(0xFF004D40), Color(0xFF00C853)), "game_limbo_91_card", GameLogoType.LIMBO_91, "2,180 Players Live", adminConfig.isLimbo91Enabled),
-            FeaturedGameItem(AppScreen.DICE_91, "CASINO", "Dice 91", "91 Club Original • Roll Over / Under Slider • Custom Win Odds", "19.7X 🎲", GoldPrimary, Icons.Default.Casino, listOf(Color(0xFF4A148C), Color(0xFF880E4F)), "game_dice_91_card", GameLogoType.DICE_91, "1,670 Players Live", adminConfig.isDice91Enabled),
-            FeaturedGameItem(AppScreen.MINES_GAME, "CRASH", "Mines Pro", "Find Diamonds • Avoid Hidden Bombs • Cashout Anytime", "DIAMOND 💎", Color(0xFF00E5FF), Icons.Default.Casino, listOf(Color(0xFF004D40), Color(0xFF00B0FF)), "game_mines_card", GameLogoType.MINES_GAME, "1,120 Players Live", adminConfig.isMinesEnabled),
-            FeaturedGameItem(AppScreen.FRUITS_SLOT, "CASINO", "Lucky Fruits Slot", "Vegas 3-Reel Classic • 100x Triple 7 Jackpot", "100X JACKPOT 🍉", Color(0xFFFF3D00), Icons.Default.Casino, listOf(Color(0xFFB71C1C), Color(0xFFFF3D00)), "game_fruits_slot_card", GameLogoType.FRUITS_SLOT, "620 Players Live", adminConfig.isFruitsEnabled),
-            FeaturedGameItem(AppScreen.TORNADO_ROULETTE, "CASINO", "Tornado Roulette", "0-36 European Wheel • Lightning 50x-500x Tornado Cards", "500X ⚡", GoldPrimary, Icons.Default.Casino, listOf(Color(0xFF1A237E), Color(0xFF00838F)), "game_tornado_roulette_card", GameLogoType.TORNADO_ROULETTE, "1,310 Players Live", adminConfig.isTornadoRouletteEnabled),
-            FeaturedGameItem(AppScreen.LIVE_CASINO, "CASINO", "Live Casino Suite", "Lightning Roulette • Speed Baccarat • Hindi Andar Bahar • Blackjack", "500X LIVE DEALER", Color(0xFFE91E63), Icons.Default.Casino, listOf(Color(0xFF880E4F), Color(0xFFE91E63)), "game_live_casino_card", GameLogoType.LIVE_CASINO, "3,140 Players Live", adminConfig.isLiveCasinoEnabled),
-            FeaturedGameItem(AppScreen.TEEN_PATTI, "CASINO", "Teen Patti Royal", "Classic 3-Card Indian Poker • Chaal & Blind", "HOT 🔥", NeonRed, Icons.Default.Style, listOf(Color(0xFF311B92), Color(0xFF512DA8)), "game_teen_patti_card", GameLogoType.TEEN_PATTI, "890 Players Live", adminConfig.isTeenPattiEnabled),
-            FeaturedGameItem(AppScreen.DRAGON_TIGER, "CASINO", "Dragon vs Tiger", "Fast 15-Sec Live Casino Table • 1:1 Payout", "FAST ⚡", GoldPrimary, Icons.Default.Bolt, listOf(Color(0xFF880E4F), Color(0xFFAD1457)), "game_dragon_tiger_card", GameLogoType.DRAGON_TIGER, "710 Players Live", adminConfig.isDragonTigerEnabled),
-            FeaturedGameItem(AppScreen.DAMAN_MEGA_FISHING, "DAMAN", "Mega Fishing", "Daman Fishing Arcade • Lock & Fire Harpoon Net • Dragon Boss 50x", "50X 🐠", Color(0xFF18FFFF), Icons.Default.Waves, listOf(Color(0xFF004D40), Color(0xFF00838F)), "game_daman_fishing_card", GameLogoType.DAMAN_MEGA_FISHING, "2,340 Players Live", adminConfig.isDamanFishingEnabled),
-            FeaturedGameItem(AppScreen.DAMAN_HILO, "DAMAN", "Daman Hi-Lo", "Daman Original • Predict Higher / Lower Cards • Cashout Anytime 24x", "24X 🃏", Color(0xFF00E676), Icons.Default.Style, listOf(Color(0xFF064E2B), Color(0xFF00C853)), "game_daman_hilo_card", GameLogoType.DAMAN_HILO, "1,480 Players Live", adminConfig.isDamanHiLoEnabled),
-            FeaturedGameItem(AppScreen.DAMAN_JHANDI_MUNDA, "DAMAN", "Jhandi Munda", "Daman Traditional • 6 Dice Symbols • 2–6 Matches Pay 2x–6x", "6X 👑", Color(0xFFFF9100), Icons.Default.EmojiEvents, listOf(Color(0xFF4E342E), Color(0xFFE65100)), "game_daman_jhandi_card", GameLogoType.DAMAN_JHANDI_MUNDA, "1,940 Players Live", adminConfig.isDamanJhandiMundaEnabled),
-            FeaturedGameItem(AppScreen.COLOR_PARITY, "CASINO", "Color Prediction", "Red • Green • Violet • 30-Second Fast Rounds", "2X / 9X", NeonGreen, Icons.Default.ColorLens, listOf(Color(0xFF004D40), Color(0xFF00796B)), "game_color_card", GameLogoType.COLOR_PARITY, "620 Players Live", adminConfig.isColorParityEnabled),
-            FeaturedGameItem(AppScreen.BIG_SMALL, "CASINO", "Big vs Small", "बड़ा (5-9) या छोटा (0-4) • 2.0x Double & 9.0x Number Win", "WINGO 🔥", NeonGreen, Icons.Default.Casino, listOf(Color(0xFF004D40), Color(0xFF00796B)), "game_big_small_card", GameLogoType.BIG_SMALL_WINGO, "940 Players Live", adminConfig.isBigSmallEnabled),
-            FeaturedGameItem(AppScreen.SPIN, "CASINO", "51CLUB Lucky Spin", "Mega Multiplier Wheel • Up to 10x Instant Jackpot", "10X WIN", GoldPrimary, Icons.Default.Casino, listOf(Color(0xFF3E2723), Color(0xFF5D4037)), "game_spin_card", GameLogoType.GANESH_SPIN, "340 Players Live", adminConfig.isSpinEnabled),
-            FeaturedGameItem(AppScreen.ROYAL_RUMMY, "CASINO", "Royal Rummy", "Indian Points Rummy • Pure Sequence, Jokers & 2.8x Pot", "2.8X 🃏", Color(0xFF00E676), Icons.Default.Style, listOf(Color(0xFF064E2B), Color(0xFF00C853)), "game_royal_rummy_card", GameLogoType.ROYAL_RUMMY, "2,410 Players Live", adminConfig.isRoyalRummyEnabled),
-            FeaturedGameItem(AppScreen.LUDO, "SKILL", "Ludo Real Money", "Live 1v1 Authentic Matches • Safe Stars • Win ₹36 to ₹920", "POPULAR 🎲", Color(0xFFFF9100), Icons.Default.Casino, listOf(Color(0xFFE65100), Color(0xFFFF9100)), "game_ludo_card", GameLogoType.LUDO, "1,840 Players Live", adminConfig.isLudoEnabled),
-            FeaturedGameItem(AppScreen.EAGLE_GAME, "CRASH", "Golden Eagle Soar", "Soaring Eagle Multiplier • Cashout before dive", "50X SOAR 🦅", Color(0xFFFFD700), Icons.Default.Bolt, listOf(Color(0xFF78350F), Color(0xFFD97706)), "game_golden_eagle_card", GameLogoType.EAGLE_GAME, "890 Players Live", adminConfig.isEagleEnabled),
-            FeaturedGameItem(AppScreen.AVIATOR_BALLOON_X, "CRASH", "Balloon X Crash", "High-Altitude Hot-Air Balloon • Rapid Multiplier", "FLY 🎈", Color(0xFF00B0FF), Icons.Default.FlightTakeoff, listOf(Color(0xFF01579B), Color(0xFF0091EA)), "game_aviator_balloonx_card", GameLogoType.SMARTSOFT_BALLOON, "840 Players Live", adminConfig.isAviatorEnabled, AviatorProvider.SMARTSOFT_BALLOON),
-            FeaturedGameItem(AppScreen.AVIATOR_BET_CRASH, "CRASH", "1xBet Crash", "High-Octane Rocket • Hyper-Speed Cashout Tables", "ROCKET 💎", NeonGreen, Icons.Default.FlightTakeoff, listOf(Color(0xFF004D40), Color(0xFF00C853)), "game_aviator_betcrash_card", GameLogoType.SPRIBE_AVIATOR, "1,290 Players Live", adminConfig.isAviatorEnabled, AviatorProvider.BET_CRASH),
-            FeaturedGameItem(AppScreen.CRICKET_BETTING, "CRICKET", "Live Cricket Betting", "Match & Session Odds • Ball-by-Ball Live", "LIVE 🏏", RoyalBlue, Icons.Default.SportsCricket, listOf(Color(0xFF004D40), Color(0xFF00897B)), "game_cricket_card", GameLogoType.CRICKET_BETTING, "560 Players Live", adminConfig.isCricketBettingEnabled),
-            FeaturedGameItem(AppScreen.FANTASY, "CRASH", "Fantasy Pro AI", "AI Team Predictor • Live Points • 2nd Inn • BGMI/Valo/FF", "AI + ₹10L", RoyalBlue, Icons.Default.EmojiEvents, listOf(Color(0xFF0D47A1), Color(0xFF1976D2)), "game_fantasy_card", GameLogoType.FANTASY_CRICKET, "2,450 Contestants", adminConfig.isFantasyEnabled),
-            FeaturedGameItem(AppScreen.BICHO, "CASINO", "Bicho Lottery", "25 Animals (01-00) • Simple/Double/Triple/Penta & Numbers", "60X 🦁", Color(0xFFFFB300), Icons.Default.Casino, listOf(Color(0xFF1B5E20), Color(0xFF558B2F)), "game_bicho_card", GameLogoType.BICHO, "860 Players Live", adminConfig.isBichoEnabled),
-            FeaturedGameItem(AppScreen.TRIPLE_CHANCE, "CASINO", "Triple Chance", "3-Ring Concentric Wheel • Odd/Even • Low/High • 9x Blocks", "9X 🎯", Color(0xFFE040FB), Icons.Default.Casino, listOf(Color(0xFF4A148C), Color(0xFF7B1FA2)), "game_triple_chance_card", GameLogoType.TRIPLE_CHANCE, "640 Players Live", adminConfig.isTripleChanceEnabled),
-            FeaturedGameItem(AppScreen.MINI_ROULETTE, "CASINO", "Mini Roulette", "Fast 1-12 Casino Felt • Red/Black • Odd/Even • 11.4x Payout", "11.4X 🎡", Color(0xFF4CAF50), Icons.Default.Casino, listOf(Color(0xFF1B5E20), Color(0xFF2E7D32)), "game_mini_roulette_card", GameLogoType.MINI_ROULETTE, "590 Players Live", adminConfig.isMiniRouletteEnabled),
-            FeaturedGameItem(AppScreen.FISH_PRAWN_CRAB, "CASINO", "Fish Prawn Crab", "6 Classic Symbols & 3 Dice Cup Roll • Up to 3:1 Triple Win", "3:1 DICE 🦀", Color(0xFFFF5252), Icons.Default.Casino, listOf(Color(0xFF7B1FA2), Color(0xFFC62828)), "game_fish_prawn_crab_card", GameLogoType.FISH_PRAWN_CRAB, "780 Players Live", adminConfig.isFishPrawnCrabEnabled),
-            FeaturedGameItem(AppScreen.POKER_ROULETTE, "CASINO", "Poker Roulette", "Concentric Card & Suit Wheel • 10x Exact • Roadmap Stats", "10X ♠️", Color(0xFFAB47BC), Icons.Default.Style, listOf(Color(0xFF004D40), Color(0xFF6A1B9A)), "game_poker_roulette_card", GameLogoType.POKER_ROULETTE, "680 Players Live", adminConfig.isPokerRouletteEnabled),
-            FeaturedGameItem(AppScreen.POOL_CHAMPS, "SKILL", "Pool Champs", "Aim & Sink Colored Balls • Real Physics • Up to 6x Payout", "6X 🎱", Color(0xFF00B0FF), Icons.Default.SportsBaseball, listOf(Color(0xFF01579B), Color(0xFF00838F)), "game_pool_champs_card", GameLogoType.POOL_CHAMPS, "1,230 Players Live", adminConfig.isPoolChampsEnabled),
-            FeaturedGameItem(AppScreen.SNAKES_NUMBERS, "SKILL", "Snakes & Ladders", "1-100 Board Race vs AI • Climb Ladders & Win 2.5x", "2.5X 🐍", Color(0xFF76FF03), Icons.Default.Casino, listOf(Color(0xFF1B5E20), Color(0xFF558B2F)), "game_snakes_numbers_card", GameLogoType.SNAKES_NUMBERS, "960 Players Live", adminConfig.isSnakesNumbersEnabled),
-            FeaturedGameItem(AppScreen.BINGO_SKILL, "SKILL", "Bingo Blitz", "5x5 Live Caller Card • Daub Numbers & Claim up to 8x", "8X 🔵", Color(0xFFE040FB), Icons.Default.GridOn, listOf(Color(0xFF4A148C), Color(0xFF8E24AA)), "game_bingo_skill_card", GameLogoType.BINGO_SKILL, "880 Players Live", adminConfig.isBingoSkillEnabled),
-            FeaturedGameItem(AppScreen.CARROM, "SKILL", "Carrom Royal", "1v1 Wooden Carrom Board • Pocket Coins & Red Queen 2.5x", "2.5X 🎯", Color(0xFFFFB300), Icons.Default.Adjust, listOf(Color(0xFF4E342E), Color(0xFF8D6E63)), "game_carrom_card", GameLogoType.CARROM, "1,410 Players Live", adminConfig.isCarromEnabled),
-            FeaturedGameItem(AppScreen.FRUIT_DART, "SKILL", "Fruit Dart", "Spinning Fruit Wheel • 5 Darts • Cashout & Dodge Bombs", "ARCADE 🎯", Color(0xFFFF3D00), Icons.Default.TrackChanges, listOf(Color(0xFF1B5E20), Color(0xFFD84315)), "game_fruit_dart_card", GameLogoType.FRUIT_DART, "740 Players Live", adminConfig.isFruitDartEnabled),
-            FeaturedGameItem(AppScreen.SPEED_CHESS, "SKILL", "Speed Chess", "8x8 Live Chess vs AI • Capture Pieces & Checkmate 5x", "5X ♟️", Color(0xFFAEEA00), Icons.Default.EmojiEvents, listOf(Color(0xFF263238), Color(0xFF33691E)), "game_speed_chess_card", GameLogoType.SPEED_CHESS, "1,110 Players Live", adminConfig.isSpeedChessEnabled),
-            FeaturedGameItem(AppScreen.FRUIT_CHOP, "SKILL", "Fruit Chop", "Swipe to Slice Flying Fruits • Combo Multipliers up to 8x", "8X 🍍", Color(0xFFFFC400), Icons.Default.Bolt, listOf(Color(0xFF3E2723), Color(0xFFFF6F00)), "game_fruit_chop_card", GameLogoType.FRUIT_CHOP, "990 Players Live", adminConfig.isFruitChopEnabled),
-            FeaturedGameItem(AppScreen.BLOCK_PUZZLE, "SKILL", "Block Puzzle", "8x8 Jewel Grid • Clear Full Rows & Columns for 12x", "12X 🧱", Color(0xFF00E5FF), Icons.Default.GridView, listOf(Color(0xFF0D47A1), Color(0xFF00838F)), "game_block_puzzle_card", GameLogoType.BLOCK_PUZZLE, "830 Players Live", adminConfig.isBlockPuzzleEnabled),
-            FeaturedGameItem(AppScreen.SURFER_SHARK, "SKILL", "Surfer Shark", "3-Lane Ocean Runner • Collect Gold Pearls & Dodge Mines", "8X 🦈", Color(0xFF18FFFF), Icons.Default.Waves, listOf(Color(0xFF006064), Color(0xFF0277BD)), "game_surfer_shark_card", GameLogoType.SURFER_SHARK, "1,020 Players Live", adminConfig.isSurferSharkEnabled),
-            FeaturedGameItem(AppScreen.BLACKJACK_21, "CASINO", "Blackjack 21", "Single & 3-Seat Multiplayer • Hit, Stand & Double 3:2", "21 ROYAL 🃏", EmeraldAccent, Icons.Default.Style, listOf(Color(0xFF064E2B), Color(0xFF00897B)), "game_blackjack_card", GameLogoType.BLACKJACK_21, "1,260 Players Live", adminConfig.isBlackjackEnabled),
-            FeaturedGameItem(AppScreen.TEXAS_HOLDEM_POKER, "CASINO", "Texas Hold'em", "Cash Tables & VIP Sit & Go Tournaments • 7-Card Showdown", "VIP POKER ♠️", GoldPrimary, Icons.Default.Casino, listOf(Color(0xFF1A237E), Color(0xFF4A148C)), "game_texas_poker_card", GameLogoType.TEXAS_HOLDEM_POKER, "1,540 Players Live", adminConfig.isTexasPokerEnabled),
-            FeaturedGameItem(AppScreen.DRAGONGEMS_CLASH, "CASINO", "DragonGems", "4-Reel Imperial Slots + Win Multiplier Reel & Extra Bet", "15X SLOTS", GoldPrimary, Icons.Default.AutoAwesome, listOf(Color(0xFF6A1B9A), Color(0xFFC62828)), "game_dragongems_card", GameLogoType.DRAGONGEMS_CLASH, "1,650 Players Live", adminConfig.isDragonGemsEnabled),
-            FeaturedGameItem(AppScreen.VORTEX, "CRASH", "Vortex Wheel", "3-Ring Fire, Earth & Water Concentric Wheel • Instant Cashout", "20.5X 🔥", Color(0xFFFF6D00), Icons.Default.Cyclone, listOf(Color(0xFF880E4F), Color(0xFF4A148C)), "game_vortex_card", GameLogoType.VORTEX, "1,380 Players Live", adminConfig.isVortexEnabled),
-            FeaturedGameItem(AppScreen.K3_LOTTERY, "CASINO", "K3 Dice", "3-Dice Sum (3–18) • Big/Small • Odd/Even • Any Triple 28x", "28X K3 🎲", Color(0xFFFF5252), Icons.Default.Casino, listOf(Color(0xFFD84315), Color(0xFFFF8F00)), "game_k3_lottery_card", GameLogoType.K3_LOTTERY, "2,120 Players Live", adminConfig.isK3Enabled),
-            FeaturedGameItem(AppScreen.FIVE_D_LOTTERY, "CASINO", "5D Lottery", "1:30 Min Draw • Big/Small, Green/Red/Violet & Number 9x", "5D 1:30 🔥", Color(0xFF00E676), Icons.Default.FormatListNumbered, listOf(Color(0xFF00695C), Color(0xFF00C853)), "game_5d_lottery_card", GameLogoType.FIVE_D_LOTTERY, "1,740 Players Live", adminConfig.is5DEnabled),
-            FeaturedGameItem(AppScreen.TRX_WIN, "CASINO", "TRX WinGo", "Tron Blockchain Hash Verifiable Draw • Red/Green/Violet & 0–9", "TRON ⚡", Color(0xFFE040FB), Icons.Default.CurrencyBitcoin, listOf(Color(0xFF4A148C), Color(0xFF7B1FA2)), "game_trx_win_card", GameLogoType.TRX_WIN, "1,930 Players Live", adminConfig.isTrxWinEnabled),
-            FeaturedGameItem(AppScreen.MOTO_RACING, "SKILL", "Moto Racing", "30s Superbike Finish Order (#1–#10) • Odd/Even & Podium 8x", "MOTO 🏍️", Color(0xFFFF6E40), Icons.Default.TwoWheeler, listOf(Color(0xFFBF360C), Color(0xFFE64A19)), "game_moto_racing_card", GameLogoType.MOTO_RACING, "1,290 Players Live", adminConfig.isMotoRacingEnabled),
-            FeaturedGameItem(AppScreen.DAMAN_KENO, "DAMAN", "Daman Keno", "Daman Lottery • Pick 1–8 Numbers (1–40) • 10-Ball Draw up to 50x", "50X 🎱", Color(0xFFE040FB), Icons.Default.GridOn, listOf(Color(0xFF4A148C), Color(0xFF7B1FA2)), "game_daman_keno_card", GameLogoType.DAMAN_KENO, "1,150 Players Live", adminConfig.isDamanKenoEnabled),
-            FeaturedGameItem(AppScreen.DAMAN_7UP_DOWN, "DAMAN", "7 Up Down", "Daman Casino • 2–6 Down (2x) • Lucky 7 (5x) • 8–12 Up (2x)", "5X 🎲", Color(0xFFFF5252), Icons.Default.Casino, listOf(Color(0xFF880E4F), Color(0xFFC62828)), "game_daman_7updown_card", GameLogoType.DAMAN_7UP_DOWN, "1,820 Players Live", adminConfig.isDaman7UpDownEnabled),
-            FeaturedGameItem(AppScreen.DAMAN_COIN_FLIP, "DAMAN", "Coin Flip", "Daman Original • Heads or Tails • 5x Win Streak up to 30x", "30X 🪙", GoldPrimary, Icons.Default.MonetizationOn, listOf(Color(0xFF3E2723), Color(0xFFF57F17)), "game_daman_coinflip_card", GameLogoType.DAMAN_COIN_FLIP, "1,370 Players Live", adminConfig.isDamanCoinFlipEnabled),
-            FeaturedGameItem(AppScreen.WINFIX_EXCHANGE_CRICKET, "WINFIX", "Cricket Exchange", "Winfix.one Exchange • Back / Lay Match & Session Fancy Markets", "BACK/LAY 🏏", Color(0xFF00E5FF), Icons.Default.SportsCricket, listOf(Color(0xFF062A44), Color(0xFF00838F)), "game_winfix_exchange_card", GameLogoType.WINFIX_EXCHANGE_CRICKET, "3,420 Players Live", adminConfig.isWinfixExchangeEnabled),
-            FeaturedGameItem(AppScreen.WINFIX_AAA, "WINFIX", "Amar Akbar Anthony", "Winfix.one Live Casino • Amar (A-6) • Akbar (7-10) • Anthony (J-K)", "3.95X 🎬", Color(0xFFE040FB), Icons.Default.Style, listOf(Color(0xFF4A148C), Color(0xFF880E4F)), "game_winfix_aaa_card", GameLogoType.WINFIX_AAA, "2,150 Players Live", adminConfig.isWinfixAaaEnabled),
-            FeaturedGameItem(AppScreen.WINFIX_32_CARDS, "WINFIX", "32 Cards", "Winfix.one Classic • Player 8, 9, 10 & 11 Fast Table Odds", "10.5X 🃏", Color(0xFFFFD54F), Icons.Default.Style, listOf(Color(0xFF1B5E20), Color(0xFF004D40)), "game_winfix_32cards_card", GameLogoType.WINFIX_32_CARDS, "1,860 Players Live", adminConfig.isWinfix32CardsEnabled),
-            FeaturedGameItem(AppScreen.WINFIX_TP_2020, "WINFIX", "Teen Patti 20-20", "Winfix.one Live • Player A vs Player B + Pair Plus Bonus 6x", "TP 20-20 ♠️", Color(0xFF00E676), Icons.Default.Casino, listOf(Color(0xFF004D40), Color(0xFF00796B)), "game_winfix_tp2020_card", GameLogoType.WINFIX_TP_2020, "2,640 Players Live", adminConfig.isWinfixTp2020Enabled),
-            FeaturedGameItem(AppScreen.WINFIX_ANDAR_BAHAR, "WINFIX", "Andar Bahar", "Winfix.one Live • Joker Card Reveal • Andar (1.9x) vs Bahar (2.0x)", "LIVE AB 🔴", Color(0xFFFF5252), Icons.Default.Style, listOf(Color(0xFF7F0000), Color(0xFFC62828)), "game_winfix_ab_card", GameLogoType.WINFIX_ANDAR_BAHAR, "2,310 Players Live", adminConfig.isWinfixAndarBaharEnabled),
-            FeaturedGameItem(AppScreen.WINFIX_LUCKY7, "WINFIX", "Lucky 7 Card", "Winfix.one Fast • Low (A-6), Lucky 7 (11x) or High (8-K) + Red/Black", "11X 7️⃣", GoldPrimary, Icons.Default.Casino, listOf(Color(0xFF3E2723), Color(0xFFBF360C)), "game_winfix_lucky7_card", GameLogoType.WINFIX_LUCKY7, "1,970 Players Live", adminConfig.isWinfixLucky7Enabled),
-            FeaturedGameItem(AppScreen.WINFIX_WORLI_MATKA, "WINFIX", "Worli Matka", "Winfix.one Matka • Single Digit 0-9 (9.5x) & Odd/Even Markets", "9.5X 🔮", Color(0xFFFF9100), Icons.Default.AutoAwesome, listOf(Color(0xFF311B92), Color(0xFF6A1B9A)), "game_winfix_matka_card", GameLogoType.WINFIX_WORLI_MATKA, "2,080 Players Live", adminConfig.isWinfixWorliMatkaEnabled),
-            FeaturedGameItem(AppScreen.WINFIX_BACCARAT, "WINFIX", "Baccarat Pro", "Winfix.one VIP Table • Player, Banker, Tie (8x) & Pair Side Bets", "8X VIP 👑", Color(0xFF00B0FF), Icons.Default.Casino, listOf(Color(0xFF0D47A1), Color(0xFF006064)), "game_winfix_baccarat_card", GameLogoType.WINFIX_BACCARAT, "1,790 Players Live", adminConfig.isWinfixBaccaratEnabled)
+            FeaturedGameItem(AppScreen.CRASH_DUEL_X, "CRASH", "CrashDuelX", "SmartSoft Wild West Tug-of-War • Sheriff vs Outlaw 3-Bet Crash", "DUEL X 🤠", Color(0xFFFFB300), Icons.Default.Bolt, listOf(Color(0xFF4A2511), Color(0xFFD08362)), "game_crash_duel_x_card", GameLogoType.CRASH_DUEL_X, "1,960 Players Live", true),
+            FeaturedGameItem(AppScreen.AVIATOR_JETX, "CRASH", "Turbo JetX", "Supersonic Jet Fighter • Galaxy Boost Multiplier", "JETX ⚡", Color(0xFFFFB300), Icons.Default.FlightTakeoff, listOf(Color(0xFF795548), Color(0xFFFF8F00)), "game_aviator_jetx_card", GameLogoType.TURBO_JETX, "1,120 Players Live", true, AviatorProvider.TURBO_JETX),
+            FeaturedGameItem(AppScreen.CAR_RACING, "CRASH", "Car Racing Aviator", "Nitro Supercar Curve • Dual Bets & Auto Cashout", "AVIATOR 🏎️", NeonGreen, Icons.Default.DirectionsCar, listOf(Color(0xFFBF360C), Color(0xFFE64A19)), "game_car_racing_card", GameLogoType.CAR_RACING, "2,140 Players Live", true),
+            FeaturedGameItem(AppScreen.CHICKEN_ROAD, "CRASH", "Chicken Road", "Cross 5 Lanes of Traffic • 10x Max Cashout", "10X CROSS 🐔", Color(0xFFFF9100), Icons.Default.DirectionsCar, listOf(Color(0xFFE65100), Color(0xFFFF9100)), "game_chicken_road_card", GameLogoType.CHICKEN_ROAD, "740 Players Live", true),
+            FeaturedGameItem(AppScreen.BALLOON_GAME, "CRASH", "Balloon", "Pump the Balloon Multiplier • Cashout Before POP!", "PUMP 🎈", Color(0xFFFFEB3B), Icons.Default.Bolt, listOf(Color(0xFFF57F17), Color(0xFFFFD54F)), "game_balloon_card", GameLogoType.BALLOON_GAME, "980 Players Live", true),
+            FeaturedGameItem(AppScreen.HOT_CRICKET, "CRASH", "CricketX", "Fiery Cricket Ball Multiplier • Auto Cashout & Auto Bet", "100X HOT 🏏", Color(0xFFFF5722), Icons.Default.SportsCricket, listOf(Color(0xFFB71C1C), Color(0xFFFF5722)), "game_hot_cricket_card", GameLogoType.HOT_CRICKET, "1,520 Players Live", true),
+            FeaturedGameItem(AppScreen.PLINKO_91, "ARCADE", "PlinkoX", "8-Row Glowing Peg Pyramid • Up to 29x Risk", "29X 🔵", Color(0xFF00E5FF), Icons.Default.Casino, listOf(Color(0xFF0D47A1), Color(0xFF00B0FF)), "game_plinko_91_card", GameLogoType.PLINKO_91, "1,940 Players Live", true),
+            FeaturedGameItem(AppScreen.MULTI_HOT_5, "CASINO", "Multi Hot 5", "5-Reel Blazing Vegas Slot • Flaming 7s & 150x Paylines", "HOT 🔥", Color(0xFFFF3D00), Icons.Default.Casino, listOf(Color(0xFFBF360C), Color(0xFFFF5722)), "game_multi_hot_5_card", GameLogoType.MULTI_HOT_5, "690 Players Live", true),
+            FeaturedGameItem(AppScreen.AVIATOR, "CRASH", "Spribe Aviator", "Classic Red Airplane • Instant Cashout • Live Radar", "HOT 🔥", NeonRed, Icons.Default.FlightTakeoff, listOf(Color(0xFF880E4F), Color(0xFFC2185B)), "game_aviator_card", GameLogoType.SPRIBE_AVIATOR, "1,480 Players Live", true, AviatorProvider.SPRIBE),
+            FeaturedGameItem(AppScreen.DAMAN_TOWER, "DAMAN", "TowerX", "8 Crystal Floors • Easy/Medium/Hard • Up to 50x", "50X 🏰", GoldPrimary, Icons.Default.Apartment, listOf(Color(0xFF311B92), Color(0xFF512DA8)), "game_daman_tower_card", GameLogoType.DAMAN_TOWER, "1,610 Players Live", true),
+            FeaturedGameItem(AppScreen.DAMAN_GOAL, "DAMAN", "FootballX", "5-Zone Penalty Kick vs Keeper • Up to 9.5x", "9.5X ⚽", Color(0xFF00B0FF), Icons.Default.SportsSoccer, listOf(Color(0xFF01579B), Color(0xFF0288D1)), "game_daman_goal_card", GameLogoType.DAMAN_GOAL, "1,290 Players Live", true),
+            FeaturedGameItem(AppScreen.FORTUNE_CATCH, "SKILL", "Fortune Catch", "Arcade Mechanical Claw • Grab Golden Chest 10x", "ARCADE 🦾", Color(0xFFFFD700), Icons.Default.Casino, listOf(Color(0xFF4A148C), Color(0xFFAB47BC)), "game_fortune_catch_card", GameLogoType.FORTUNE_CATCH, "530 Players Live", true),
+            FeaturedGameItem(AppScreen.CARX, "CRASH", "CarX", "SmartSoft Supercar Crash • Dual Range Bets up to 25000x", "25000X 🏁", Color(0xFFFF6D00), Icons.Default.DirectionsCar, listOf(Color(0xFFBF360C), Color(0xFFFF9100)), "game_carx_card", GameLogoType.CARX, "1,180 Players Live", true),
+            FeaturedGameItem(AppScreen.ROLLX_SMARTSOFT, "CASINO", "RollX", "Custom Win Probability Slider • 1.1x to 20.0x Instant Spin", "SLIDER 🟢", Color(0xFF00E676), Icons.Default.Casino, listOf(Color(0xFF1B5E20), Color(0xFF00C853)), "game_rollx_smart_card", GameLogoType.ROLLX_SMARTSOFT, "710 Players Live", true),
+            FeaturedGameItem(AppScreen.MINE_ISLAND, "CRASH", "Mine Island", "Hop Across Tropical Islands • 20x Golden Volcano", "20X VOLCANO 🏝️", Color(0xFF00E676), Icons.Default.Casino, listOf(Color(0xFF1B5E20), Color(0xFF00C853)), "game_mine_island_card", GameLogoType.MINE_ISLAND, "770 Players Live", true),
+            FeaturedGameItem(AppScreen.TRAINX, "CRASH", "TrainX Crash", "Desert Locomotive Multiplier • Buy Bonus ₹100 Option", "BONUS 🚂", Color(0xFFFF9800), Icons.Default.Bolt, listOf(Color(0xFFE65100), Color(0xFFFFB300)), "game_trainx_card", GameLogoType.TRAINX, "920 Players Live", true),
+            FeaturedGameItem(AppScreen.ROLLX_SPIN, "CASINO", "Rolex Spin & Win", "Luxury Rolex Wheel • 1.5X • 1.8X • 2.0X • 2.5X • 0.5X • 8X", "8X VIP 👑", Color(0xFFFFD700), Icons.Default.Casino, listOf(Color(0xFF212121), Color(0xFF757575)), "game_rollx_spin_card", GameLogoType.ROLLX_SPIN, "810 Players Live", true),
+            FeaturedGameItem(AppScreen.AVIATOR_SPACEMAN, "CRASH", "Pragmatic Spaceman", "Astronaut Spacewalk • Celestial Planets Multiplier", "SPACE 🚀", Color(0xFF7C4DFF), Icons.Default.FlightTakeoff, listOf(Color(0xFF311B92), Color(0xFF651FFF)), "game_aviator_spaceman_card", GameLogoType.PRAGMATIC_SPACEMAN, "960 Players Live", true, AviatorProvider.PRAGMATIC_SPACEMAN),
+            FeaturedGameItem(AppScreen.AVIATOR_EAGLE, "CRASH", "Eagle Aviator", "Soaring Golden Eagle • Live Aviator Curve • Instant Cashout", "EAGLE 🦅", Color(0xFFFF9100), Icons.Default.FlightTakeoff, listOf(Color(0xFF4A1803), Color(0xFFFF9100)), "game_aviator_eagle_card", GameLogoType.EAGLE_AVIATOR, "1,195 Players Live", true, AviatorProvider.EAGLE_CRASH),
+            FeaturedGameItem(AppScreen.LIMBO_91, "CRASH", "Limbo 91", "91 Club Original • Set Target Multiplier 1.1x–50x • Instant Roll", "100X 🚀", NeonGreen, Icons.Default.Bolt, listOf(Color(0xFF004D40), Color(0xFF00C853)), "game_limbo_91_card", GameLogoType.LIMBO_91, "2,180 Players Live", true),
+            FeaturedGameItem(AppScreen.DICE_91, "CASINO", "Dice 91", "91 Club Original • Roll Over / Under Slider • Custom Win Odds", "19.7X 🎲", GoldPrimary, Icons.Default.Casino, listOf(Color(0xFF4A148C), Color(0xFF880E4F)), "game_dice_91_card", GameLogoType.DICE_91, "1,670 Players Live", true),
+            FeaturedGameItem(AppScreen.MINES_GAME, "CRASH", "Mines Pro", "Find Diamonds • Avoid Hidden Bombs • Cashout Anytime", "DIAMOND 💎", Color(0xFF00E5FF), Icons.Default.Casino, listOf(Color(0xFF004D40), Color(0xFF00B0FF)), "game_mines_card", GameLogoType.MINES_GAME, "1,120 Players Live", true),
+            FeaturedGameItem(AppScreen.FRUITS_SLOT, "CASINO", "Lucky Fruits Slot", "Vegas 3-Reel Classic • 100x Triple 7 Jackpot", "100X JACKPOT 🍉", Color(0xFFFF3D00), Icons.Default.Casino, listOf(Color(0xFFB71C1C), Color(0xFFFF3D00)), "game_fruits_slot_card", GameLogoType.FRUITS_SLOT, "620 Players Live", true),
+            FeaturedGameItem(AppScreen.TORNADO_ROULETTE, "CASINO", "Tornado Roulette", "0-36 European Wheel • Lightning 50x-500x Tornado Cards", "500X ⚡", GoldPrimary, Icons.Default.Casino, listOf(Color(0xFF1A237E), Color(0xFF00838F)), "game_tornado_roulette_card", GameLogoType.TORNADO_ROULETTE, "1,310 Players Live", true),
+            FeaturedGameItem(AppScreen.LIVE_CASINO, "CASINO", "Live Casino Suite", "Lightning Roulette • Speed Baccarat • Hindi Andar Bahar • Blackjack", "500X LIVE DEALER", Color(0xFFE91E63), Icons.Default.Casino, listOf(Color(0xFF880E4F), Color(0xFFE91E63)), "game_live_casino_card", GameLogoType.LIVE_CASINO, "3,140 Players Live", true),
+            FeaturedGameItem(AppScreen.TEEN_PATTI, "CASINO", "Teen Patti Royal", "Classic 3-Card Indian Poker • Chaal & Blind", "HOT 🔥", NeonRed, Icons.Default.Style, listOf(Color(0xFF311B92), Color(0xFF512DA8)), "game_teen_patti_card", GameLogoType.TEEN_PATTI, "890 Players Live", true),
+            FeaturedGameItem(AppScreen.DRAGON_TIGER, "CASINO", "Dragon vs Tiger", "Fast 15-Sec Live Casino Table • 1:1 Payout", "FAST ⚡", GoldPrimary, Icons.Default.Bolt, listOf(Color(0xFF880E4F), Color(0xFFAD1457)), "game_dragon_tiger_card", GameLogoType.DRAGON_TIGER, "710 Players Live", true),
+            FeaturedGameItem(AppScreen.DAMAN_MEGA_FISHING, "DAMAN", "Mega Fishing", "Daman Fishing Arcade • Lock & Fire Harpoon Net • Dragon Boss 50x", "50X 🐠", Color(0xFF18FFFF), Icons.Default.Waves, listOf(Color(0xFF004D40), Color(0xFF00838F)), "game_daman_fishing_card", GameLogoType.DAMAN_MEGA_FISHING, "2,340 Players Live", true),
+            FeaturedGameItem(AppScreen.DAMAN_HILO, "DAMAN", "Daman Hi-Lo", "Daman Original • Predict Higher / Lower Cards • Cashout Anytime 24x", "24X 🃏", Color(0xFF00E676), Icons.Default.Style, listOf(Color(0xFF064E2B), Color(0xFF00C853)), "game_daman_hilo_card", GameLogoType.DAMAN_HILO, "1,480 Players Live", true),
+            FeaturedGameItem(AppScreen.DAMAN_JHANDI_MUNDA, "DAMAN", "Jhandi Munda", "Daman Traditional • 6 Dice Symbols • 2–6 Matches Pay 2x–6x", "6X 👑", Color(0xFFFF9100), Icons.Default.EmojiEvents, listOf(Color(0xFF4E342E), Color(0xFFE65100)), "game_daman_jhandi_card", GameLogoType.DAMAN_JHANDI_MUNDA, "1,940 Players Live", true),
+            FeaturedGameItem(AppScreen.COLOR_PARITY, "CASINO", "Color Prediction", "Red • Green • Violet • 30-Second Fast Rounds", "2X / 9X", NeonGreen, Icons.Default.ColorLens, listOf(Color(0xFF004D40), Color(0xFF00796B)), "game_color_card", GameLogoType.COLOR_PARITY, "620 Players Live", true),
+            FeaturedGameItem(AppScreen.BIG_SMALL, "CASINO", "Big vs Small", "बड़ा (5-9) या छोटा (0-4) • 2.0x Double & 9.0x Number Win", "WINGO 🔥", NeonGreen, Icons.Default.Casino, listOf(Color(0xFF004D40), Color(0xFF00796B)), "game_big_small_card", GameLogoType.BIG_SMALL_WINGO, "940 Players Live", true),
+            FeaturedGameItem(AppScreen.SPIN, "CASINO", "51CLUB Lucky Spin", "Mega Multiplier Wheel • Up to 10x Instant Jackpot", "10X WIN", GoldPrimary, Icons.Default.Casino, listOf(Color(0xFF3E2723), Color(0xFF5D4037)), "game_spin_card", GameLogoType.GANESH_SPIN, "340 Players Live", true),
+            FeaturedGameItem(AppScreen.ROYAL_RUMMY, "CASINO", "Royal Rummy", "Indian Points Rummy • Pure Sequence, Jokers & 2.8x Pot", "2.8X 🃏", Color(0xFF00E676), Icons.Default.Style, listOf(Color(0xFF064E2B), Color(0xFF00C853)), "game_royal_rummy_card", GameLogoType.ROYAL_RUMMY, "2,410 Players Live", true),
+            FeaturedGameItem(AppScreen.LUDO, "SKILL", "Ludo Real Money", "Live 1v1 Authentic Matches • Safe Stars • Win ₹36 to ₹920", "POPULAR 🎲", Color(0xFFFF9100), Icons.Default.Casino, listOf(Color(0xFFE65100), Color(0xFFFF9100)), "game_ludo_card", GameLogoType.LUDO, "1,840 Players Live", true),
+            FeaturedGameItem(AppScreen.EAGLE_GAME, "CRASH", "Golden Eagle Soar", "Soaring Eagle Multiplier • Cashout before dive", "50X SOAR 🦅", Color(0xFFFFD700), Icons.Default.Bolt, listOf(Color(0xFF78350F), Color(0xFFD97706)), "game_golden_eagle_card", GameLogoType.EAGLE_GAME, "890 Players Live", true),
+            FeaturedGameItem(AppScreen.AVIATOR_BALLOON_X, "CRASH", "Balloon X Crash", "High-Altitude Hot-Air Balloon • Rapid Multiplier", "FLY 🎈", Color(0xFF00B0FF), Icons.Default.FlightTakeoff, listOf(Color(0xFF01579B), Color(0xFF0091EA)), "game_aviator_balloonx_card", GameLogoType.SMARTSOFT_BALLOON, "840 Players Live", true, AviatorProvider.SMARTSOFT_BALLOON),
+            FeaturedGameItem(AppScreen.AVIATOR_BET_CRASH, "CRASH", "1xBet Crash", "High-Octane Rocket • Hyper-Speed Cashout Tables", "ROCKET 💎", NeonGreen, Icons.Default.FlightTakeoff, listOf(Color(0xFF004D40), Color(0xFF00C853)), "game_aviator_betcrash_card", GameLogoType.SPRIBE_AVIATOR, "1,290 Players Live", true, AviatorProvider.BET_CRASH),
+            FeaturedGameItem(AppScreen.CRICKET_BETTING, "CRICKET", "Live Cricket Betting", "Match & Session Odds • Ball-by-Ball Live", "LIVE 🏏", RoyalBlue, Icons.Default.SportsCricket, listOf(Color(0xFF004D40), Color(0xFF00897B)), "game_cricket_card", GameLogoType.CRICKET_BETTING, "560 Players Live", true),
+            FeaturedGameItem(AppScreen.FANTASY, "CRASH", "Fantasy Pro AI", "AI Team Predictor • Live Points • 2nd Inn • BGMI/Valo/FF", "AI + ₹10L", RoyalBlue, Icons.Default.EmojiEvents, listOf(Color(0xFF0D47A1), Color(0xFF1976D2)), "game_fantasy_card", GameLogoType.FANTASY_CRICKET, "2,450 Contestants", true),
+            FeaturedGameItem(AppScreen.BICHO, "CASINO", "Bicho Lottery", "25 Animals (01-00) • Simple/Double/Triple/Penta & Numbers", "60X 🦁", Color(0xFFFFB300), Icons.Default.Casino, listOf(Color(0xFF1B5E20), Color(0xFF558B2F)), "game_bicho_card", GameLogoType.BICHO, "860 Players Live", true),
+            FeaturedGameItem(AppScreen.TRIPLE_CHANCE, "CASINO", "Triple Chance", "3-Ring Concentric Wheel • Odd/Even • Low/High • 9x Blocks", "9X 🎯", Color(0xFFE040FB), Icons.Default.Casino, listOf(Color(0xFF4A148C), Color(0xFF7B1FA2)), "game_triple_chance_card", GameLogoType.TRIPLE_CHANCE, "640 Players Live", true),
+            FeaturedGameItem(AppScreen.MINI_ROULETTE, "CASINO", "Mini Roulette", "Fast 1-12 Casino Felt • Red/Black • Odd/Even • 11.4x Payout", "11.4X 🎡", Color(0xFF4CAF50), Icons.Default.Casino, listOf(Color(0xFF1B5E20), Color(0xFF2E7D32)), "game_mini_roulette_card", GameLogoType.MINI_ROULETTE, "590 Players Live", true),
+            FeaturedGameItem(AppScreen.FISH_PRAWN_CRAB, "CASINO", "Fish Prawn Crab", "6 Classic Symbols & 3 Dice Cup Roll • Up to 3:1 Triple Win", "3:1 DICE 🦀", Color(0xFFFF5252), Icons.Default.Casino, listOf(Color(0xFF7B1FA2), Color(0xFFC62828)), "game_fish_prawn_crab_card", GameLogoType.FISH_PRAWN_CRAB, "780 Players Live", true),
+            FeaturedGameItem(AppScreen.POKER_ROULETTE, "CASINO", "Poker Roulette", "Concentric Card & Suit Wheel • 10x Exact • Roadmap Stats", "10X ♠️", Color(0xFFAB47BC), Icons.Default.Style, listOf(Color(0xFF004D40), Color(0xFF6A1B9A)), "game_poker_roulette_card", GameLogoType.POKER_ROULETTE, "680 Players Live", true),
+            FeaturedGameItem(AppScreen.POOL_CHAMPS, "SKILL", "Pool Champs", "Aim & Sink Colored Balls • Real Physics • Up to 6x Payout", "6X 🎱", Color(0xFF00B0FF), Icons.Default.SportsBaseball, listOf(Color(0xFF01579B), Color(0xFF00838F)), "game_pool_champs_card", GameLogoType.POOL_CHAMPS, "1,230 Players Live", true),
+            FeaturedGameItem(AppScreen.SNAKES_NUMBERS, "SKILL", "Snakes & Ladders", "1-100 Board Race vs AI • Climb Ladders & Win 2.5x", "2.5X 🐍", Color(0xFF76FF03), Icons.Default.Casino, listOf(Color(0xFF1B5E20), Color(0xFF558B2F)), "game_snakes_numbers_card", GameLogoType.SNAKES_NUMBERS, "960 Players Live", true),
+            FeaturedGameItem(AppScreen.BINGO_SKILL, "SKILL", "Bingo Blitz", "5x5 Live Caller Card • Daub Numbers & Claim up to 8x", "8X 🔵", Color(0xFFE040FB), Icons.Default.GridOn, listOf(Color(0xFF4A148C), Color(0xFF8E24AA)), "game_bingo_skill_card", GameLogoType.BINGO_SKILL, "880 Players Live", true),
+            FeaturedGameItem(AppScreen.CARROM, "SKILL", "Carrom Royal", "1v1 Wooden Carrom Board • Pocket Coins & Red Queen 2.5x", "2.5X 🎯", Color(0xFFFFB300), Icons.Default.Adjust, listOf(Color(0xFF4E342E), Color(0xFF8D6E63)), "game_carrom_card", GameLogoType.CARROM, "1,410 Players Live", true),
+            FeaturedGameItem(AppScreen.FRUIT_DART, "SKILL", "Fruit Dart", "Spinning Fruit Wheel • 5 Darts • Cashout & Dodge Bombs", "ARCADE 🎯", Color(0xFFFF3D00), Icons.Default.TrackChanges, listOf(Color(0xFF1B5E20), Color(0xFFD84315)), "game_fruit_dart_card", GameLogoType.FRUIT_DART, "740 Players Live", true),
+            FeaturedGameItem(AppScreen.SPEED_CHESS, "SKILL", "Speed Chess", "8x8 Live Chess vs AI • Capture Pieces & Checkmate 5x", "5X ♟️", Color(0xFFAEEA00), Icons.Default.EmojiEvents, listOf(Color(0xFF263238), Color(0xFF33691E)), "game_speed_chess_card", GameLogoType.SPEED_CHESS, "1,110 Players Live", true),
+            FeaturedGameItem(AppScreen.FRUIT_CHOP, "SKILL", "Fruit Chop", "Swipe to Slice Flying Fruits • Combo Multipliers up to 8x", "8X 🍍", Color(0xFFFFC400), Icons.Default.Bolt, listOf(Color(0xFF3E2723), Color(0xFFFF6F00)), "game_fruit_chop_card", GameLogoType.FRUIT_CHOP, "990 Players Live", true),
+            FeaturedGameItem(AppScreen.BLOCK_PUZZLE, "SKILL", "Block Puzzle", "8x8 Jewel Grid • Clear Full Rows & Columns for 12x", "12X 🧱", Color(0xFF00E5FF), Icons.Default.GridView, listOf(Color(0xFF0D47A1), Color(0xFF00838F)), "game_block_puzzle_card", GameLogoType.BLOCK_PUZZLE, "830 Players Live", true),
+            FeaturedGameItem(AppScreen.SURFER_SHARK, "SKILL", "Surfer Shark", "3-Lane Ocean Runner • Collect Gold Pearls & Dodge Mines", "8X 🦈", Color(0xFF18FFFF), Icons.Default.Waves, listOf(Color(0xFF006064), Color(0xFF0277BD)), "game_surfer_shark_card", GameLogoType.SURFER_SHARK, "1,020 Players Live", true),
+            FeaturedGameItem(AppScreen.BLACKJACK_21, "CASINO", "Blackjack 21", "Single & 3-Seat Multiplayer • Hit, Stand & Double 3:2", "21 ROYAL 🃏", EmeraldAccent, Icons.Default.Style, listOf(Color(0xFF064E2B), Color(0xFF00897B)), "game_blackjack_card", GameLogoType.BLACKJACK_21, "1,260 Players Live", true),
+            FeaturedGameItem(AppScreen.TEXAS_HOLDEM_POKER, "CASINO", "Texas Hold'em", "Cash Tables & VIP Sit & Go Tournaments • 7-Card Showdown", "VIP POKER ♠️", GoldPrimary, Icons.Default.Casino, listOf(Color(0xFF1A237E), Color(0xFF4A148C)), "game_texas_poker_card", GameLogoType.TEXAS_HOLDEM_POKER, "1,540 Players Live", true),
+            FeaturedGameItem(AppScreen.DRAGONGEMS_CLASH, "CASINO", "DragonGems", "4-Reel Imperial Slots + Win Multiplier Reel & Extra Bet", "15X SLOTS", GoldPrimary, Icons.Default.AutoAwesome, listOf(Color(0xFF6A1B9A), Color(0xFFC62828)), "game_dragongems_card", GameLogoType.DRAGONGEMS_CLASH, "1,650 Players Live", true),
+            FeaturedGameItem(AppScreen.VORTEX, "CRASH", "Vortex Wheel", "3-Ring Fire, Earth & Water Concentric Wheel • Instant Cashout", "20.5X 🔥", Color(0xFFFF6D00), Icons.Default.Cyclone, listOf(Color(0xFF880E4F), Color(0xFF4A148C)), "game_vortex_card", GameLogoType.VORTEX, "1,380 Players Live", true),
+            FeaturedGameItem(AppScreen.K3_LOTTERY, "CASINO", "K3 Dice", "3-Dice Sum (3–18) • Big/Small • Odd/Even • Any Triple 28x", "28X K3 🎲", Color(0xFFFF5252), Icons.Default.Casino, listOf(Color(0xFFD84315), Color(0xFFFF8F00)), "game_k3_lottery_card", GameLogoType.K3_LOTTERY, "2,120 Players Live", true),
+            FeaturedGameItem(AppScreen.FIVE_D_LOTTERY, "CASINO", "5D Lottery", "1:30 Min Draw • Big/Small, Green/Red/Violet & Number 9x", "5D 1:30 🔥", Color(0xFF00E676), Icons.Default.FormatListNumbered, listOf(Color(0xFF00695C), Color(0xFF00C853)), "game_5d_lottery_card", GameLogoType.FIVE_D_LOTTERY, "1,740 Players Live", true),
+            FeaturedGameItem(AppScreen.TRX_WIN, "CASINO", "TRX WinGo", "Tron Blockchain Hash Verifiable Draw • Red/Green/Violet & 0–9", "TRON ⚡", Color(0xFFE040FB), Icons.Default.CurrencyBitcoin, listOf(Color(0xFF4A148C), Color(0xFF7B1FA2)), "game_trx_win_card", GameLogoType.TRX_WIN, "1,930 Players Live", true),
+            FeaturedGameItem(AppScreen.MOTO_RACING, "SKILL", "Moto Racing", "30s Superbike Finish Order (#1–#10) • Odd/Even & Podium 8x", "MOTO 🏍️", Color(0xFFFF6E40), Icons.Default.TwoWheeler, listOf(Color(0xFFBF360C), Color(0xFFE64A19)), "game_moto_racing_card", GameLogoType.MOTO_RACING, "1,290 Players Live", true),
+            FeaturedGameItem(AppScreen.DAMAN_KENO, "DAMAN", "Daman Keno", "Daman Lottery • Pick 1–8 Numbers (1–40) • 10-Ball Draw up to 50x", "50X 🎱", Color(0xFFE040FB), Icons.Default.GridOn, listOf(Color(0xFF4A148C), Color(0xFF7B1FA2)), "game_daman_keno_card", GameLogoType.DAMAN_KENO, "1,150 Players Live", true),
+            FeaturedGameItem(AppScreen.DAMAN_7UP_DOWN, "DAMAN", "7 Up Down", "Daman Casino • 2–6 Down (2x) • Lucky 7 (5x) • 8–12 Up (2x)", "5X 🎲", Color(0xFFFF5252), Icons.Default.Casino, listOf(Color(0xFF880E4F), Color(0xFFC62828)), "game_daman_7updown_card", GameLogoType.DAMAN_7UP_DOWN, "1,820 Players Live", true),
+            FeaturedGameItem(AppScreen.DAMAN_COIN_FLIP, "DAMAN", "Coin Flip", "Daman Original • Heads or Tails • 5x Win Streak up to 30x", "30X 🪙", GoldPrimary, Icons.Default.MonetizationOn, listOf(Color(0xFF3E2723), Color(0xFFF57F17)), "game_daman_coinflip_card", GameLogoType.DAMAN_COIN_FLIP, "1,370 Players Live", true),
+            FeaturedGameItem(AppScreen.WINFIX_EXCHANGE_CRICKET, "WINFIX", "Cricket Exchange", "Winfix.one Exchange • Back / Lay Match & Session Fancy Markets", "BACK/LAY 🏏", Color(0xFF00E5FF), Icons.Default.SportsCricket, listOf(Color(0xFF062A44), Color(0xFF00838F)), "game_winfix_exchange_card", GameLogoType.WINFIX_EXCHANGE_CRICKET, "3,420 Players Live", true),
+            FeaturedGameItem(AppScreen.WINFIX_AAA, "WINFIX", "Amar Akbar Anthony", "Winfix.one Live Casino • Amar (A-6) • Akbar (7-10) • Anthony (J-K)", "3.95X 🎬", Color(0xFFE040FB), Icons.Default.Style, listOf(Color(0xFF4A148C), Color(0xFF880E4F)), "game_winfix_aaa_card", GameLogoType.WINFIX_AAA, "2,150 Players Live", true),
+            FeaturedGameItem(AppScreen.WINFIX_32_CARDS, "WINFIX", "32 Cards", "Winfix.one Classic • Player 8, 9, 10 & 11 Fast Table Odds", "10.5X 🃏", Color(0xFFFFD54F), Icons.Default.Style, listOf(Color(0xFF1B5E20), Color(0xFF004D40)), "game_winfix_32cards_card", GameLogoType.WINFIX_32_CARDS, "1,860 Players Live", true),
+            FeaturedGameItem(AppScreen.WINFIX_TP_2020, "WINFIX", "Teen Patti 20-20", "Winfix.one Live • Player A vs Player B + Pair Plus Bonus 6x", "TP 20-20 ♠️", Color(0xFF00E676), Icons.Default.Casino, listOf(Color(0xFF004D40), Color(0xFF00796B)), "game_winfix_tp2020_card", GameLogoType.WINFIX_TP_2020, "2,640 Players Live", true),
+            FeaturedGameItem(AppScreen.WINFIX_ANDAR_BAHAR, "WINFIX", "Andar Bahar", "Winfix.one Live • Joker Card Reveal • Andar (1.9x) vs Bahar (2.0x)", "LIVE AB 🔴", Color(0xFFFF5252), Icons.Default.Style, listOf(Color(0xFF7F0000), Color(0xFFC62828)), "game_winfix_ab_card", GameLogoType.WINFIX_ANDAR_BAHAR, "2,310 Players Live", true),
+            FeaturedGameItem(AppScreen.WINFIX_LUCKY7, "WINFIX", "Lucky 7 Card", "Winfix.one Fast • Low (A-6), Lucky 7 (11x) or High (8-K) + Red/Black", "11X 7️⃣", GoldPrimary, Icons.Default.Casino, listOf(Color(0xFF3E2723), Color(0xFFBF360C)), "game_winfix_lucky7_card", GameLogoType.WINFIX_LUCKY7, "1,970 Players Live", true),
+            FeaturedGameItem(AppScreen.WINFIX_WORLI_MATKA, "WINFIX", "Worli Matka", "Winfix.one Matka • Single Digit 0-9 (9.5x) & Odd/Even Markets", "9.5X 🔮", Color(0xFFFF9100), Icons.Default.AutoAwesome, listOf(Color(0xFF311B92), Color(0xFF6A1B9A)), "game_winfix_matka_card", GameLogoType.WINFIX_WORLI_MATKA, "2,080 Players Live", true),
+            FeaturedGameItem(AppScreen.WINFIX_BACCARAT, "WINFIX", "Baccarat Pro", "Winfix.one VIP Table • Player, Banker, Tie (8x) & Pair Side Bets", "8X VIP 👑", Color(0xFF00B0FF), Icons.Default.Casino, listOf(Color(0xFF0D47A1), Color(0xFF006064)), "game_winfix_baccarat_card", GameLogoType.WINFIX_BACCARAT, "1,790 Players Live", true)
         ) + FiftyGamesCatalog.CLASSIC_TABLE_GAMES.map { def ->
             FeaturedGameItem(
                 screen = AppScreen.FIFTY_GAME_ARENA,
@@ -226,7 +227,7 @@ fun HomeScreen(
                 testTag = "game_50_${def.id}",
                 logoType = null,
                 livePlayers = def.livePlayers,
-                enabled = def.id !in adminConfig.disabledFiftyGameIds,
+                enabled = true,
                 customDrawableRes = def.logoResId,
                 fiftyGameId = def.id,
                 luxuryBackdropRes = null,
@@ -246,7 +247,7 @@ fun HomeScreen(
                 testTag = "game_50_${def.id}",
                 logoType = null,
                 livePlayers = def.livePlayers,
-                enabled = def.id !in adminConfig.disabledFiftyGameIds,
+                enabled = true,
                 customDrawableRes = def.luxuryBackdropResId,
                 fiftyGameId = def.id,
                 luxuryBackdropRes = null,
@@ -256,11 +257,154 @@ fun HomeScreen(
         }
     }
 
-    val filteredGames = remember(allFeaturedGames, searchQuery, selectedCategory, favoriteRoutes) {
+    val gameVisibilityKey = remember(
+        adminConfig.isCrashDuelXEnabled,
+        adminConfig.isAviatorEnabled,
+        adminConfig.isCarRacingEnabled,
+        adminConfig.isChickenRoadEnabled,
+        adminConfig.isBalloonEnabled,
+        adminConfig.isHotCricketEnabled,
+        adminConfig.isPlinko91Enabled,
+        adminConfig.isMultiHot5Enabled,
+        adminConfig.isDamanTowerEnabled,
+        adminConfig.isDamanGoalEnabled,
+        adminConfig.isFortuneCatchEnabled,
+        adminConfig.isCarXEnabled,
+        adminConfig.isRollxSmartEnabled,
+        adminConfig.isMineIslandEnabled,
+        adminConfig.isTrainXEnabled,
+        adminConfig.isRollxSpinEnabled,
+        adminConfig.isLimbo91Enabled,
+        adminConfig.isDice91Enabled,
+        adminConfig.isMinesEnabled,
+        adminConfig.isFruitsEnabled,
+        adminConfig.isTornadoRouletteEnabled,
+        adminConfig.isLiveCasinoEnabled,
+        adminConfig.isTeenPattiEnabled,
+        adminConfig.isDragonTigerEnabled,
+        adminConfig.isDamanFishingEnabled,
+        adminConfig.isDamanHiLoEnabled,
+        adminConfig.isDamanJhandiMundaEnabled,
+        adminConfig.isColorParityEnabled,
+        adminConfig.isBigSmallEnabled,
+        adminConfig.isSpinEnabled,
+        adminConfig.isRoyalRummyEnabled,
+        adminConfig.isLudoEnabled,
+        adminConfig.isEagleEnabled,
+        adminConfig.isCricketBettingEnabled,
+        adminConfig.isFantasyEnabled,
+        adminConfig.isBichoEnabled,
+        adminConfig.isTripleChanceEnabled,
+        adminConfig.isMiniRouletteEnabled,
+        adminConfig.isFishPrawnCrabEnabled,
+        adminConfig.isPokerRouletteEnabled,
+        adminConfig.isPoolChampsEnabled,
+        adminConfig.isSnakesNumbersEnabled,
+        adminConfig.isBingoSkillEnabled,
+        adminConfig.isCarromEnabled,
+        adminConfig.isFruitDartEnabled,
+        adminConfig.isSpeedChessEnabled,
+        adminConfig.isFruitChopEnabled,
+        adminConfig.isBlockPuzzleEnabled,
+        adminConfig.isSurferSharkEnabled,
+        adminConfig.isBlackjackEnabled,
+        adminConfig.isTexasPokerEnabled,
+        adminConfig.isDragonGemsEnabled,
+        adminConfig.isVortexEnabled,
+        adminConfig.isK3Enabled,
+        adminConfig.is5DEnabled,
+        adminConfig.isTrxWinEnabled,
+        adminConfig.isMotoRacingEnabled,
+        adminConfig.isDamanKenoEnabled,
+        adminConfig.isDaman7UpDownEnabled,
+        adminConfig.isDamanCoinFlipEnabled,
+        adminConfig.isWinfixExchangeEnabled,
+        adminConfig.isWinfixAaaEnabled,
+        adminConfig.isWinfix32CardsEnabled,
+        adminConfig.isWinfixTp2020Enabled,
+        adminConfig.isWinfixAndarBaharEnabled,
+        adminConfig.isWinfixLucky7Enabled,
+        adminConfig.isWinfixWorliMatkaEnabled,
+        adminConfig.isWinfixBaccaratEnabled,
+        adminConfig.disabledFiftyGameIds
+    ) {
+        adminConfig.disabledFiftyGameIds.hashCode() * 31 + listOf(
+            adminConfig.isCrashDuelXEnabled,
+            adminConfig.isAviatorEnabled,
+            adminConfig.isCarRacingEnabled,
+            adminConfig.isChickenRoadEnabled,
+            adminConfig.isBalloonEnabled,
+            adminConfig.isHotCricketEnabled,
+            adminConfig.isPlinko91Enabled,
+            adminConfig.isMultiHot5Enabled,
+            adminConfig.isDamanTowerEnabled,
+            adminConfig.isDamanGoalEnabled,
+            adminConfig.isFortuneCatchEnabled,
+            adminConfig.isCarXEnabled,
+            adminConfig.isRollxSmartEnabled,
+            adminConfig.isMineIslandEnabled,
+            adminConfig.isTrainXEnabled,
+            adminConfig.isRollxSpinEnabled,
+            adminConfig.isLimbo91Enabled,
+            adminConfig.isDice91Enabled,
+            adminConfig.isMinesEnabled,
+            adminConfig.isFruitsEnabled,
+            adminConfig.isTornadoRouletteEnabled,
+            adminConfig.isLiveCasinoEnabled,
+            adminConfig.isTeenPattiEnabled,
+            adminConfig.isDragonTigerEnabled,
+            adminConfig.isDamanFishingEnabled,
+            adminConfig.isDamanHiLoEnabled,
+            adminConfig.isDamanJhandiMundaEnabled,
+            adminConfig.isColorParityEnabled,
+            adminConfig.isBigSmallEnabled,
+            adminConfig.isSpinEnabled,
+            adminConfig.isRoyalRummyEnabled,
+            adminConfig.isLudoEnabled,
+            adminConfig.isEagleEnabled,
+            adminConfig.isCricketBettingEnabled,
+            adminConfig.isFantasyEnabled,
+            adminConfig.isBichoEnabled,
+            adminConfig.isTripleChanceEnabled,
+            adminConfig.isMiniRouletteEnabled,
+            adminConfig.isFishPrawnCrabEnabled,
+            adminConfig.isPokerRouletteEnabled,
+            adminConfig.isPoolChampsEnabled,
+            adminConfig.isSnakesNumbersEnabled,
+            adminConfig.isBingoSkillEnabled,
+            adminConfig.isCarromEnabled,
+            adminConfig.isFruitDartEnabled,
+            adminConfig.isSpeedChessEnabled,
+            adminConfig.isFruitChopEnabled,
+            adminConfig.isBlockPuzzleEnabled,
+            adminConfig.isSurferSharkEnabled,
+            adminConfig.isBlackjackEnabled,
+            adminConfig.isTexasPokerEnabled,
+            adminConfig.isDragonGemsEnabled,
+            adminConfig.isVortexEnabled,
+            adminConfig.isK3Enabled,
+            adminConfig.is5DEnabled,
+            adminConfig.isTrxWinEnabled,
+            adminConfig.isMotoRacingEnabled,
+            adminConfig.isDamanKenoEnabled,
+            adminConfig.isDaman7UpDownEnabled,
+            adminConfig.isDamanCoinFlipEnabled,
+            adminConfig.isWinfixExchangeEnabled,
+            adminConfig.isWinfixAaaEnabled,
+            adminConfig.isWinfix32CardsEnabled,
+            adminConfig.isWinfixTp2020Enabled,
+            adminConfig.isWinfixAndarBaharEnabled,
+            adminConfig.isWinfixLucky7Enabled,
+            adminConfig.isWinfixWorliMatkaEnabled,
+            adminConfig.isWinfixBaccaratEnabled
+        ).hashCode()
+    }
+
+    val filteredGames = remember(baseFeaturedGames, gameVisibilityKey, searchQuery, selectedCategory, favoriteRoutes) {
         val queryTrimmed = searchQuery.trim()
-        allFeaturedGames.filter { game ->
+        baseFeaturedGames.filter { game ->
             val favKey = game.fiftyGameId ?: game.screen.name
-            game.enabled &&
+            isHomeGameEnabled(game, adminConfig) &&
                 (selectedCategory == "ALL" ||
                     (selectedCategory == "50_NEW" && game.fiftyGameId != null) ||
                     (selectedCategory == "FAV" && favKey in favoriteRoutes) ||
@@ -1633,8 +1777,16 @@ fun CategoryExploreCard(
                         .padding(3.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Image(
-                        painter = painterResource(id = logoResId),
+                    val tileContext = LocalContext.current
+                    val cardLogoRequest = remember(logoResId) {
+                        ImageRequest.Builder(tileContext)
+                            .data(logoResId)
+                            .size(220, 220)
+                            .crossfade(false)
+                            .build()
+                    }
+                    AsyncImage(
+                        model = cardLogoRequest,
                         contentDescription = title,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
@@ -1926,6 +2078,82 @@ private fun AviatorTileLiveBadge(
                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
             )
         }
+    }
+}
+
+private fun isHomeGameEnabled(game: FeaturedGameItem, config: AdminConfig): Boolean {
+    if (game.fiftyGameId != null) return game.fiftyGameId !in config.disabledFiftyGameIds
+    return when (game.screen) {
+        AppScreen.CRASH_DUEL_X -> config.isCrashDuelXEnabled
+        AppScreen.AVIATOR_JETX, AppScreen.AVIATOR, AppScreen.AVIATOR_SPACEMAN,
+        AppScreen.AVIATOR_EAGLE, AppScreen.AVIATOR_BALLOON_X, AppScreen.AVIATOR_BET_CRASH -> config.isAviatorEnabled
+        AppScreen.CAR_RACING -> config.isCarRacingEnabled
+        AppScreen.CHICKEN_ROAD -> config.isChickenRoadEnabled
+        AppScreen.BALLOON_GAME -> config.isBalloonEnabled
+        AppScreen.HOT_CRICKET -> config.isHotCricketEnabled
+        AppScreen.PLINKO_91 -> config.isPlinko91Enabled
+        AppScreen.MULTI_HOT_5 -> config.isMultiHot5Enabled
+        AppScreen.DAMAN_TOWER -> config.isDamanTowerEnabled
+        AppScreen.DAMAN_GOAL -> config.isDamanGoalEnabled
+        AppScreen.FORTUNE_CATCH -> config.isFortuneCatchEnabled
+        AppScreen.CARX -> config.isCarXEnabled
+        AppScreen.ROLLX_SMARTSOFT -> config.isRollxSmartEnabled
+        AppScreen.MINE_ISLAND -> config.isMineIslandEnabled
+        AppScreen.TRAINX -> config.isTrainXEnabled
+        AppScreen.ROLLX_SPIN -> config.isRollxSpinEnabled
+        AppScreen.LIMBO_91 -> config.isLimbo91Enabled
+        AppScreen.DICE_91 -> config.isDice91Enabled
+        AppScreen.MINES_GAME -> config.isMinesEnabled
+        AppScreen.FRUITS_SLOT -> config.isFruitsEnabled
+        AppScreen.TORNADO_ROULETTE -> config.isTornadoRouletteEnabled
+        AppScreen.LIVE_CASINO -> config.isLiveCasinoEnabled
+        AppScreen.TEEN_PATTI -> config.isTeenPattiEnabled
+        AppScreen.DRAGON_TIGER -> config.isDragonTigerEnabled
+        AppScreen.DAMAN_MEGA_FISHING -> config.isDamanFishingEnabled
+        AppScreen.DAMAN_HILO -> config.isDamanHiLoEnabled
+        AppScreen.DAMAN_JHANDI_MUNDA -> config.isDamanJhandiMundaEnabled
+        AppScreen.COLOR_PARITY -> config.isColorParityEnabled
+        AppScreen.BIG_SMALL -> config.isBigSmallEnabled
+        AppScreen.SPIN -> config.isSpinEnabled
+        AppScreen.ROYAL_RUMMY -> config.isRoyalRummyEnabled
+        AppScreen.LUDO -> config.isLudoEnabled
+        AppScreen.EAGLE_GAME -> config.isEagleEnabled
+        AppScreen.CRICKET_BETTING -> config.isCricketBettingEnabled
+        AppScreen.FANTASY -> config.isFantasyEnabled
+        AppScreen.BICHO -> config.isBichoEnabled
+        AppScreen.TRIPLE_CHANCE -> config.isTripleChanceEnabled
+        AppScreen.MINI_ROULETTE -> config.isMiniRouletteEnabled
+        AppScreen.FISH_PRAWN_CRAB -> config.isFishPrawnCrabEnabled
+        AppScreen.POKER_ROULETTE -> config.isPokerRouletteEnabled
+        AppScreen.POOL_CHAMPS -> config.isPoolChampsEnabled
+        AppScreen.SNAKES_NUMBERS -> config.isSnakesNumbersEnabled
+        AppScreen.BINGO_SKILL -> config.isBingoSkillEnabled
+        AppScreen.CARROM -> config.isCarromEnabled
+        AppScreen.FRUIT_DART -> config.isFruitDartEnabled
+        AppScreen.SPEED_CHESS -> config.isSpeedChessEnabled
+        AppScreen.FRUIT_CHOP -> config.isFruitChopEnabled
+        AppScreen.BLOCK_PUZZLE -> config.isBlockPuzzleEnabled
+        AppScreen.SURFER_SHARK -> config.isSurferSharkEnabled
+        AppScreen.BLACKJACK_21 -> config.isBlackjackEnabled
+        AppScreen.TEXAS_HOLDEM_POKER -> config.isTexasPokerEnabled
+        AppScreen.DRAGONGEMS_CLASH -> config.isDragonGemsEnabled
+        AppScreen.VORTEX -> config.isVortexEnabled
+        AppScreen.K3_LOTTERY -> config.isK3Enabled
+        AppScreen.FIVE_D_LOTTERY -> config.is5DEnabled
+        AppScreen.TRX_WIN -> config.isTrxWinEnabled
+        AppScreen.MOTO_RACING -> config.isMotoRacingEnabled
+        AppScreen.DAMAN_KENO -> config.isDamanKenoEnabled
+        AppScreen.DAMAN_7UP_DOWN -> config.isDaman7UpDownEnabled
+        AppScreen.DAMAN_COIN_FLIP -> config.isDamanCoinFlipEnabled
+        AppScreen.WINFIX_EXCHANGE_CRICKET -> config.isWinfixExchangeEnabled
+        AppScreen.WINFIX_AAA -> config.isWinfixAaaEnabled
+        AppScreen.WINFIX_32_CARDS -> config.isWinfix32CardsEnabled
+        AppScreen.WINFIX_TP_2020 -> config.isWinfixTp2020Enabled
+        AppScreen.WINFIX_ANDAR_BAHAR -> config.isWinfixAndarBaharEnabled
+        AppScreen.WINFIX_LUCKY7 -> config.isWinfixLucky7Enabled
+        AppScreen.WINFIX_WORLI_MATKA -> config.isWinfixWorliMatkaEnabled
+        AppScreen.WINFIX_BACCARAT -> config.isWinfixBaccaratEnabled
+        else -> true
     }
 }
 

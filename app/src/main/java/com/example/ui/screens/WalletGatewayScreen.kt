@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.graphics.Bitmap
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
@@ -12,7 +13,9 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import coil.compose.AsyncImage
 import com.example.util.ImageUtils
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -3092,8 +3095,16 @@ fun PassbookTab(
 
     // Full-screen zoom modal for viewing deposit receipt screenshot
     if (previewReceiptBase64 != null) {
-        val zoomBmp = remember(previewReceiptBase64) {
-            ImageUtils.base64ToBitmap(previewReceiptBase64 ?: "")
+        val previewData = previewReceiptBase64 ?: ""
+        val zoomBmp by produceState<Bitmap?>(
+            initialValue = ImageUtils.peekSampledBitmap(previewData, 1440),
+            key1 = previewData
+        ) {
+            if (value == null && previewData.isNotBlank()) {
+                value = withContext(Dispatchers.Default) {
+                    ImageUtils.base64ToSampledBitmap(previewData, 1440)
+                }
+            }
         }
         AlertDialog(
             onDismissRequest = { previewReceiptBase64 = null },
@@ -3110,9 +3121,10 @@ fun PassbookTab(
                         .padding(6.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (zoomBmp != null) {
+                    val loadedZoomBmp = zoomBmp
+                    if (loadedZoomBmp != null) {
                         Image(
-                            bitmap = zoomBmp.asImageBitmap(),
+                            bitmap = loadedZoomBmp.asImageBitmap(),
                             contentDescription = strings.screenshotLabel,
                             contentScale = ContentScale.Fit,
                             modifier = Modifier.fillMaxSize()
@@ -3257,12 +3269,20 @@ fun PassbookCard(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         if (txn.receiptImageBase64.isNotBlank()) {
-                            val thumbBmp = remember(txn.receiptImageBase64) {
-                                ImageUtils.base64ToBitmap(txn.receiptImageBase64)
+                            val thumbBmp by produceState<Bitmap?>(
+                                initialValue = ImageUtils.peekSampledBitmap(txn.receiptImageBase64, 180),
+                                key1 = txn.receiptImageBase64
+                            ) {
+                                if (value == null && txn.receiptImageBase64.isNotBlank()) {
+                                    value = withContext(Dispatchers.Default) {
+                                        ImageUtils.base64ToSampledBitmap(txn.receiptImageBase64, 180)
+                                    }
+                                }
                             }
-                            if (thumbBmp != null) {
+                            val loadedThumbBmp = thumbBmp
+                            if (loadedThumbBmp != null) {
                                 Image(
-                                    bitmap = thumbBmp.asImageBitmap(),
+                                    bitmap = loadedThumbBmp.asImageBitmap(),
                                     contentDescription = strings.screenshotLabel,
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier

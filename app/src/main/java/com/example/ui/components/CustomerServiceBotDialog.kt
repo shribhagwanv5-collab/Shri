@@ -2,6 +2,7 @@ package com.example.ui.components
 
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -43,8 +44,10 @@ import com.example.model.ChatAttachmentType
 import com.example.model.SupportChatMessage
 import com.example.ui.theme.*
 import com.example.util.ImageUtils
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -807,14 +810,20 @@ fun SupportBubble(msg: SupportChatMessage) {
             Column(modifier = Modifier.padding(10.dp)) {
                 // If Photo Attachment
                 if (msg.attachmentType == ChatAttachmentType.PHOTO && msg.attachmentUri.isNotBlank()) {
-                    val bmp = remember(msg.attachmentUri) {
-                        if (msg.attachmentUri.startsWith("data:image") || msg.attachmentUri.length > 200) {
-                            ImageUtils.base64ToBitmap(msg.attachmentUri)
-                        } else null
+                    val bmp by produceState<Bitmap?>(
+                        initialValue = ImageUtils.peekSampledBitmap(msg.attachmentUri, 640),
+                        key1 = msg.attachmentUri
+                    ) {
+                        if (value == null && (msg.attachmentUri.startsWith("data:image") || msg.attachmentUri.length > 200)) {
+                            value = withContext(Dispatchers.Default) {
+                                ImageUtils.base64ToSampledBitmap(msg.attachmentUri, 640)
+                            }
+                        }
                     }
-                    if (bmp != null) {
+                    val loadedBmp = bmp
+                    if (loadedBmp != null) {
                         Image(
-                            bitmap = bmp.asImageBitmap(),
+                            bitmap = loadedBmp.asImageBitmap(),
                             contentDescription = "Attached Photo",
                             contentScale = ContentScale.Crop,
                             modifier = Modifier

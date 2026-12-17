@@ -11,6 +11,7 @@ import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -29,6 +30,14 @@ object SecurityCryptoHelper {
     private const val KEYSTORE_ALIAS = "club51_vault_aes_v1"
     private const val APP_DOMAIN_PEPPER = "51CLUB_VIP_AES_KEY_MATERIAL_V1"
     private val secureRandom = SecureRandom()
+
+    @Volatile
+    private var cachedKeystoreKey: SecretKey? = null
+
+    @Volatile
+    private var keystoreUnavailable: Boolean = false
+
+    private val fallbackKeyCache = ConcurrentHashMap<String, SecretKey>()
 
     fun generateSaltHex(byteLength: Int = 16): String {
         val bytes = ByteArray(byteLength.coerceAtLeast(8))
@@ -309,32 +318,49 @@ object SecurityCryptoHelper {
     }
 
     private fun getOrCreateKeystoreSecretKey(): SecretKey? {
-        return try {
-            val ks = KeyStore.getInstance("AndroidKeyStore")
-            ks.load(null)
-            (ks.getKey(KEYSTORE_ALIAS, null) as? SecretKey) ?: run {
-                val keyGen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
-                val spec = KeyGenParameterSpec.Builder(
-                    KEYSTORE_ALIAS,
-                    KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
-                )
-                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                    .setKeySize(256)
-                    .build()
-                keyGen.init(spec)
-                keyGen.generateKey()
+        cachedKeystoreKey?.let { return it }
+        if (keystoreUnavailable) return null
+        return synchronized(this) {
+            cachedKeystoreKey?.let { return it }
+            if (keystoreUnavailable) return null
+            try {
+                val ks = KeyStore.getInstance("AndroidKeyStore")
+                ks.load(null)
+                val key = (ks.getKey(KEYSTORE_ALIAS, null) as? SecretKey) ?: run {
+                    val keyGen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+                    val spec = KeyGenParameterSpec.Builder(
+                        KEYSTORE_ALIAS,
+                        KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+                    )
+                        .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                        .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                        .setKeySize(256)
+                        .build()
+                    keyGen.init(spec)
+                    keyGen.generateKey()
+                }
+                cachedKeystoreKey = key
+                key
+            } catch (_: java.security.KeyStoreException) {
+                keystoreUnavailable = true
+                null
+            } catch (_: java.security.NoSuchProviderException) {
+                keystoreUnavailable = true
+                null
+            } catch (_: Throwable) {
+                null
             }
-        } catch (_: Throwable) {
-            null
         }
     }
 
     private fun deriveFallbackAesKey(contextKey: String): SecretKey {
-        val digest = MessageDigest.getInstance("SHA-256")
-        val raw = "$APP_DOMAIN_PEPPER:${contextKey.trim().ifBlank { "default" }}".toByteArray(Charsets.UTF_8)
-        val keyBytes = digest.digest(raw)
-        return SecretKeySpec(keyBytes, "AES")
+        val normalized = contextKey.trim().ifBlank { "default" }
+        return fallbackKeyCache.getOrPut(normalized) {
+            val digest = MessageDigest.getInstance("SHA-256")
+            val raw = "$APP_DOMAIN_PEPPER:$normalized".toByteArray(Charsets.UTF_8)
+            val keyBytes = digest.digest(raw)
+            SecretKeySpec(keyBytes, "AES")
+        }
     }
 
     private fun constantTimeEquals(a: String, b: String): Boolean {

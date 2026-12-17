@@ -254,6 +254,46 @@ object ImageUtils {
         return trimmed
     }
 
+    private val receiptThumbnailCache = android.util.LruCache<Int, Bitmap>(16)
+
+    fun peekSampledBitmap(base64Str: String, maxDim: Int = 720): Bitmap? {
+        if (base64Str.isBlank()) return null
+        val key = 31 * base64Str.hashCode() + maxDim
+        return receiptThumbnailCache.get(key)
+    }
+
+    fun base64ToSampledBitmap(base64Str: String, maxDim: Int = 720): Bitmap? {
+        if (base64Str.isBlank()) return null
+        val cacheKey = 31 * base64Str.hashCode() + maxDim
+        receiptThumbnailCache.get(cacheKey)?.let { if (!it.isRecycled) return it }
+        return try {
+            val clean = if (base64Str.contains(",")) {
+                base64Str.substringAfter(",")
+            } else {
+                base64Str
+            }
+            val decodedBytes = Base64.decode(clean, Base64.DEFAULT)
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(decodedBytes, 0, decodedBytes.size, bounds)
+            var sampleSize = 1
+            while (bounds.outWidth / (sampleSize * 2) >= maxDim || bounds.outHeight / (sampleSize * 2) >= maxDim) {
+                sampleSize *= 2
+            }
+            val decodeOpts = BitmapFactory.Options().apply {
+                inSampleSize = sampleSize
+                inPreferredConfig = Bitmap.Config.RGB_565
+            }
+            val bmp = BitmapFactory.decodeByteArray(decodedBytes, 0, decodedBytes.size, decodeOpts)
+            if (bmp != null) {
+                receiptThumbnailCache.put(cacheKey, bmp)
+            }
+            bmp
+        } catch (e: Exception) {
+            Log.e(TAG, "Error decoding sampled Base64 to Bitmap: ${e.message}")
+            null
+        }
+    }
+
     /**
      * Decodes a Base64 string (with or without 'data:image/...;base64,' prefix) to a Bitmap.
      */

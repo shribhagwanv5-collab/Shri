@@ -24,6 +24,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -261,152 +262,166 @@ private fun ApiAnimatedStadiumBroadcastView(
             .aspectRatio(16f / 9.2f)
             .background(Color(0xFF04140B))
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val w = size.width
-            val h = size.height
+        Spacer(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawWithCache {
+                    val w = size.width
+                    val h = size.height
+                    val skyBrush = Brush.verticalGradient(
+                        listOf(Color(0xFF071124), Color(0xFF0B2918), Color(0xFF072110))
+                    )
+                    val leftLightCenter = Offset(w * 0.14f, h * 0.08f)
+                    val rightLightCenter = Offset(w * 0.86f, h * 0.08f)
+                    val lightRadius = (w * 0.32f).coerceAtLeast(1f)
+                    val leftLightBrush = Brush.radialGradient(
+                        listOf(Color(0xFFE0F7FA).copy(alpha = 0.22f), Color.Transparent),
+                        center = leftLightCenter,
+                        radius = lightRadius
+                    )
+                    val rightLightBrush = Brush.radialGradient(
+                        listOf(Color(0xFFE0F7FA).copy(alpha = 0.22f), Color.Transparent),
+                        center = rightLightCenter,
+                        radius = lightRadius
+                    )
+                    val ovalTop = h * 0.18f
+                    val ovalH = h * 0.72f
+                    val groundBrush = Brush.radialGradient(
+                        listOf(Color(0xFF157A3B), Color(0xFF0B4F24)),
+                        center = Offset(w / 2f, ovalTop + ovalH / 2f),
+                        radius = (w * 0.55f).coerceAtLeast(1f)
+                    )
+                    val pitchW = w * 0.14f
+                    val pitchH = ovalH * 0.52f
+                    val pitchX = (w - pitchW) / 2f
+                    val pitchY = ovalTop + (ovalH - pitchH) / 2f
+                    val pitchCorner = CornerRadius(4.dp.toPx(), 4.dp.toPx())
+                    val trailPath = Path()
+                    val boundaryTopLeft = Offset(w * 0.08f, ovalTop + 4.dp.toPx())
+                    val boundarySize = Size(w * 0.84f, ovalH - 8.dp.toPx())
+                    val boundaryStroke = Stroke(width = 1.6.dp.toPx())
+                    val innerTopLeft = Offset(w * 0.22f, ovalTop + ovalH * 0.16f)
+                    val innerSize = Size(w * 0.56f, ovalH * 0.68f)
+                    val innerStroke = Stroke(width = 1.dp.toPx())
+                    val stumpColor = Color(0xFFFFF8E1)
+                    val stumpStrokeW = 1.6.dp.toPx()
+                    val trailStroke = Stroke(width = 2.dp.toPx())
+                    val ballOutlineStroke = Stroke(width = 0.9.dp.toPx())
 
-            // Night stadium sky + floodlights
-            drawRect(
-                brush = Brush.verticalGradient(
-                    listOf(Color(0xFF071124), Color(0xFF0B2918), Color(0xFF072110))
-                )
-            )
-            // Left & right stadium floodlight glow cones
-            drawCircle(
-                brush = Brush.radialGradient(
-                    listOf(Color(0xFFE0F7FA).copy(alpha = 0.22f), Color.Transparent),
-                    center = Offset(w * 0.14f, h * 0.08f),
-                    radius = w * 0.32f
-                ),
-                radius = w * 0.32f,
-                center = Offset(w * 0.14f, h * 0.08f)
-            )
-            drawCircle(
-                brush = Brush.radialGradient(
-                    listOf(Color(0xFFE0F7FA).copy(alpha = 0.22f), Color.Transparent),
-                    center = Offset(w * 0.86f, h * 0.08f),
-                    radius = w * 0.32f
-                ),
-                radius = w * 0.32f,
-                center = Offset(w * 0.86f, h * 0.08f)
-            )
+                    onDrawBehind {
+                        // Night stadium sky + floodlights
+                        drawRect(brush = skyBrush)
+                        // Left & right stadium floodlight glow cones
+                        drawCircle(brush = leftLightBrush, radius = lightRadius, center = leftLightCenter)
+                        drawCircle(brush = rightLightBrush, radius = lightRadius, center = rightLightCenter)
 
-            // Green Cricket Ground Oval
-            val ovalTop = h * 0.18f
-            val ovalH = h * 0.72f
-            drawOval(
-                brush = Brush.radialGradient(
-                    listOf(Color(0xFF157A3B), Color(0xFF0B4F24)),
-                    center = Offset(w / 2f, ovalTop + ovalH / 2f),
-                    radius = w * 0.55f
-                ),
-                topLeft = Offset(w * 0.06f, ovalTop),
-                size = Size(w * 0.88f, ovalH)
-            )
-            // Boundary rope
-            drawOval(
-                color = Color.White.copy(alpha = 0.72f),
-                topLeft = Offset(w * 0.08f, ovalTop + 4.dp.toPx()),
-                size = Size(w * 0.84f, ovalH - 8.dp.toPx()),
-                style = Stroke(width = 1.6.dp.toPx())
-            )
-            // 30-yard inner circle
-            drawOval(
-                color = Color.White.copy(alpha = 0.28f),
-                topLeft = Offset(w * 0.22f, ovalTop + ovalH * 0.16f),
-                size = Size(w * 0.56f, ovalH * 0.68f),
-                style = Stroke(width = 1.dp.toPx())
-            )
+                        // Green Cricket Ground Oval
+                        drawOval(
+                            brush = groundBrush,
+                            topLeft = Offset(w * 0.06f, ovalTop),
+                            size = Size(w * 0.88f, ovalH)
+                        )
+                        // Boundary rope
+                        drawOval(
+                            color = Color.White.copy(alpha = 0.72f),
+                            topLeft = boundaryTopLeft,
+                            size = boundarySize,
+                            style = boundaryStroke
+                        )
+                        // 30-yard inner circle
+                        drawOval(
+                            color = Color.White.copy(alpha = 0.28f),
+                            topLeft = innerTopLeft,
+                            size = innerSize,
+                            style = innerStroke
+                        )
 
-            // Center 22-yard pitch strip
-            val pitchW = w * 0.14f
-            val pitchH = ovalH * 0.52f
-            val pitchX = (w - pitchW) / 2f
-            val pitchY = ovalTop + (ovalH - pitchH) / 2f
-            drawRoundRect(
-                color = Color(0xFFD7B679),
-                topLeft = Offset(pitchX, pitchY),
-                size = Size(pitchW, pitchH),
-                cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx())
-            )
+                        // Center 22-yard pitch strip
+                        drawRoundRect(
+                            color = Color(0xFFD7B679),
+                            topLeft = Offset(pitchX, pitchY),
+                            size = Size(pitchW, pitchH),
+                            cornerRadius = pitchCorner
+                        )
 
-            // Stumps top & bottom
-            val stumpColor = Color(0xFFFFF8E1)
-            for (s in -1..1) {
-                val sx = w / 2f + s * 3.5.dp.toPx()
-                drawLine(stumpColor, Offset(sx, pitchY + 6.dp.toPx()), Offset(sx, pitchY + 14.dp.toPx()), strokeWidth = 1.6.dp.toPx())
-                drawLine(stumpColor, Offset(sx, pitchY + pitchH - 14.dp.toPx()), Offset(sx, pitchY + pitchH - 6.dp.toPx()), strokeWidth = 1.6.dp.toPx())
-            }
+                        // Stumps top & bottom
+                        for (s in -1..1) {
+                            val sx = w / 2f + s * 3.5.dp.toPx()
+                            drawLine(stumpColor, Offset(sx, pitchY + 6.dp.toPx()), Offset(sx, pitchY + 14.dp.toPx()), strokeWidth = stumpStrokeW)
+                            drawLine(stumpColor, Offset(sx, pitchY + pitchH - 14.dp.toPx()), Offset(sx, pitchY + pitchH - 6.dp.toPx()), strokeWidth = stumpStrokeW)
+                        }
 
-            // Animated Bowler, Crimson Ball Delivery & Shot Arc
-            val pitchFraction = if (cycleProgress < 0.55f) cycleProgress / 0.55f else 1f
-            val ballStart = Offset(w / 2f, pitchY + 14.dp.toPx())
-            val ballBounce = Offset(w / 2f + 2.dp.toPx(), pitchY + pitchH * 0.72f)
-            val ballHitEnd = Offset(w * 0.82f, ovalTop + ovalH * 0.22f)
+                        // Animated Bowler, Crimson Ball Delivery & Shot Arc
+                        val phase = cycleProgress
+                        val pitchFraction = if (phase < 0.55f) phase / 0.55f else 1f
+                        val ballStart = Offset(w / 2f, pitchY + 14.dp.toPx())
+                        val ballBounce = Offset(w / 2f + 2.dp.toPx(), pitchY + pitchH * 0.72f)
+                        val ballHitEnd = Offset(w * 0.82f, ovalTop + ovalH * 0.22f)
 
-            val ballPos = if (cycleProgress < 0.55f) {
-                val t = pitchFraction
-                val bx = ballStart.x + (ballBounce.x - ballStart.x) * t
-                val by = ballStart.y + (ballBounce.y - ballStart.y) * t
-                Offset(bx, by)
-            } else {
-                val t = ((cycleProgress - 0.55f) / 0.45f).coerceIn(0f, 1f)
-                val arcLift = sin(t * PI).toFloat() * 38.dp.toPx()
-                Offset(
-                    x = ballBounce.x + (ballHitEnd.x - ballBounce.x) * t,
-                    y = ballBounce.y + (ballHitEnd.y - ballBounce.y) * t - arcLift
-                )
-            }
+                        val ballPos = if (phase < 0.55f) {
+                            val t = pitchFraction
+                            val bx = ballStart.x + (ballBounce.x - ballStart.x) * t
+                            val by = ballStart.y + (ballBounce.y - ballStart.y) * t
+                            Offset(bx, by)
+                        } else {
+                            val t = ((phase - 0.55f) / 0.45f).coerceIn(0f, 1f)
+                            val arcLift = sin(t * PI).toFloat() * 38.dp.toPx()
+                            Offset(
+                                x = ballBounce.x + (ballHitEnd.x - ballBounce.x) * t,
+                                y = ballBounce.y + (ballHitEnd.y - ballBounce.y) * t - arcLift
+                            )
+                        }
 
-            // Bowler marker
-            drawCircle(
-                color = Color(0xFF2979FF),
-                radius = 5.dp.toPx(),
-                center = Offset(w / 2f - 8.dp.toPx(), pitchY + 10.dp.toPx())
-            )
-            // Batsman marker + swing
-            drawCircle(
-                color = GoldPrimary,
-                radius = 5.5.dp.toPx(),
-                center = Offset(w / 2f + 6.dp.toPx(), pitchY + pitchH - 10.dp.toPx())
-            )
-            val batAngle = if (cycleProgress in 0.50f..0.72f) 0.9f else 0.25f
-            drawLine(
-                color = Color(0xFFFFECB3),
-                start = Offset(w / 2f + 6.dp.toPx(), pitchY + pitchH - 10.dp.toPx()),
-                end = Offset(
-                    w / 2f + 6.dp.toPx() + cos(batAngle) * 14.dp.toPx(),
-                    pitchY + pitchH - 10.dp.toPx() - sin(batAngle) * 14.dp.toPx()
-                ),
-                strokeWidth = 2.6.dp.toPx()
-            )
+                        // Bowler marker
+                        drawCircle(
+                            color = Color(0xFF2979FF),
+                            radius = 5.dp.toPx(),
+                            center = Offset(w / 2f - 8.dp.toPx(), pitchY + 10.dp.toPx())
+                        )
+                        // Batsman marker + swing
+                        drawCircle(
+                            color = GoldPrimary,
+                            radius = 5.5.dp.toPx(),
+                            center = Offset(w / 2f + 6.dp.toPx(), pitchY + pitchH - 10.dp.toPx())
+                        )
+                        val batAngle = if (phase in 0.50f..0.72f) 0.9f else 0.25f
+                        drawLine(
+                            color = Color(0xFFFFECB3),
+                            start = Offset(w / 2f + 6.dp.toPx(), pitchY + pitchH - 10.dp.toPx()),
+                            end = Offset(
+                                w / 2f + 6.dp.toPx() + cos(batAngle) * 14.dp.toPx(),
+                                pitchY + pitchH - 10.dp.toPx() - sin(batAngle) * 14.dp.toPx()
+                            ),
+                            strokeWidth = 2.6.dp.toPx()
+                        )
 
-            // Shot path trail
-            if (cycleProgress >= 0.55f) {
-                val trailPath = Path().apply {
-                    moveTo(ballBounce.x, ballBounce.y)
-                    quadraticBezierTo(w * 0.68f, ovalTop + ovalH * 0.24f, ballPos.x, ballPos.y)
+                        // Shot path trail
+                        if (phase >= 0.55f) {
+                            trailPath.reset()
+                            trailPath.moveTo(ballBounce.x, ballBounce.y)
+                            trailPath.quadraticBezierTo(w * 0.68f, ovalTop + ovalH * 0.24f, ballPos.x, ballPos.y)
+                            drawPath(
+                                path = trailPath,
+                                color = GoldLight.copy(alpha = 0.65f),
+                                style = trailStroke
+                            )
+                        }
+
+                        // Flying Red Leather Cricket Ball
+                        drawCircle(
+                            color = Color(0xFFD50000),
+                            radius = 4.5.dp.toPx(),
+                            center = ballPos
+                        )
+                        drawCircle(
+                            color = Color.White.copy(alpha = 0.7f),
+                            radius = 4.5.dp.toPx(),
+                            center = ballPos,
+                            style = ballOutlineStroke
+                        )
+                    }
                 }
-                drawPath(
-                    path = trailPath,
-                    color = GoldLight.copy(alpha = 0.65f),
-                    style = Stroke(width = 2.dp.toPx())
-                )
-            }
-
-            // Flying Red Leather Cricket Ball
-            drawCircle(
-                color = Color(0xFFD50000),
-                radius = 4.5.dp.toPx(),
-                center = ballPos
-            )
-            drawCircle(
-                color = Color.White.copy(alpha = 0.7f),
-                radius = 4.5.dp.toPx(),
-                center = ballPos,
-                style = Stroke(width = 0.9.dp.toPx())
-            )
-        }
+        )
 
         // Broadcast Top-Left LIVE HD Bug
         Row(

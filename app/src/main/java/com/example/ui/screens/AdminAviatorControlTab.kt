@@ -47,8 +47,6 @@ fun AviatorControlTab(
     transactions: List<TransactionRecord> = emptyList()
 ) {
     val context = LocalContext.current
-    val currentMultiplier by repository.aviatorMultiplier.collectAsState()
-    val countdown by repository.aviatorCountdown.collectAsState()
     val crashHistory by repository.crashHistory.collectAsState()
     val onlinePlayers by repository.aviatorOnlinePlayers.collectAsState()
     val patternStep by repository.aviator3Crash1HighStep.collectAsState()
@@ -114,9 +112,6 @@ fun AviatorControlTab(
         if (listSum > 0.0) listSum else activeFlightUserQueuedAmount
     }
     val totalLiveDavAmount = activePoolAmount + queuedPoolAmount
-    val liveLiability = remember(activePoolAmount, currentMultiplier, state) {
-        if (state == AviatorState.FLYING) activePoolAmount * currentMultiplier else activePoolAmount
-    }
     val aviatorNetHouseProfit = remember(transactions) {
         val avTxns = transactions.filter {
             val txt = "${it.paymentMethod} ${it.remarks}"
@@ -257,32 +252,11 @@ fun AviatorControlTab(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column {
-                                val multText = if (state == AviatorState.WAITING_BETS) {
-                                    "Takeoff in ${countdown}s"
-                                } else {
-                                    "${String.format(Locale.US, "%.2f", currentMultiplier)}x"
-                                }
-                                val multColor = when {
-                                    state == AviatorState.CRASHED -> NeonRed
-                                    state == AviatorState.WAITING_BETS -> GoldPrimary
-                                    currentMultiplier >= 10.0 -> Color(0xFFD500F9)
-                                    currentMultiplier >= 2.0 -> NeonGreen
-                                    else -> TextGold
-                                }
-                                Text(
-                                    text = multText,
-                                    color = multColor,
-                                    fontWeight = FontWeight.Black,
-                                    fontSize = if (state == AviatorState.WAITING_BETS) 20.sp else 30.sp
-                                )
-                                Text(
-                                    text = "🎯 Next Crash Target: ${String.format(Locale.US, "%.2f", targetCrashDisplay)}x",
-                                    color = ChampagneGold,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 11.sp
-                                )
-                            }
+                            AviatorLiveMultiplierReadout(
+                                repository = repository,
+                                state = state,
+                                targetCrashDisplay = targetCrashDisplay
+                            )
 
                             Surface(
                                 color = when (state) {
@@ -330,10 +304,10 @@ fun AviatorControlTab(
                             accent = if (totalLiveDavAmount > 0.0) NeonGreen else GoldPrimary,
                             modifier = Modifier.weight(1f)
                         )
-                        AviatorMetricChip(
-                            label = "Live Liability",
-                            value = "₹${liveLiability.toInt()}",
-                            accent = if (liveLiability > 500.0) NeonRed else WarningOrange,
+                        AviatorLiveLiabilityChip(
+                            repository = repository,
+                            state = state,
+                            activePoolAmount = activePoolAmount,
                             modifier = Modifier.weight(1f)
                         )
                         AviatorMetricChip(
@@ -435,16 +409,10 @@ fun AviatorControlTab(
                                         fontSize = 9.sp,
                                         fontWeight = FontWeight.Bold
                                     )
-                                    Text(
-                                        text = if (state == AviatorState.WAITING_BETS) {
-                                            "⏳ ${countdown}s • T:${String.format(Locale.US, "%.2f", targetCrashDisplay)}x"
-                                        } else {
-                                            "${if (state == AviatorState.CRASHED) "💥" else "🟢"} ${String.format(Locale.US, "%.2f", currentMultiplier)}x (T:${String.format(Locale.US, "%.2f", targetCrashDisplay)}x)"
-                                        },
-                                        color = if (state == AviatorState.CRASHED) NeonRed else if (state == AviatorState.FLYING) NeonGreen else GoldLight,
-                                        fontWeight = FontWeight.Black,
-                                        fontSize = 12.sp,
-                                        maxLines = 1
+                                    AviatorBannerCrashLiveText(
+                                        repository = repository,
+                                        state = state,
+                                        targetCrashDisplay = targetCrashDisplay
                                     )
                                 }
                                 Spacer(modifier = Modifier.width(8.dp))
@@ -489,29 +457,12 @@ fun AviatorControlTab(
                                         fontSize = 9.sp,
                                         fontWeight = FontWeight.Bold
                                     )
-                                    val davText = when {
-                                        activePoolAmount > 0.0 && state == AviatorState.FLYING ->
-                                            "🔴 ACTIVE ₹${activePoolAmount.toInt()} • Win ₹${(activePoolAmount * currentMultiplier).toInt()}" +
-                                                (leadLiveBet?.autoCashoutTarget?.let { " • Auto ${String.format(Locale.US, "%.2f", it)}x" } ?: "")
-                                        activePoolAmount > 0.0 ->
-                                            "🔴 ACTIVE ₹${activePoolAmount.toInt()}" +
-                                                (leadLiveBet?.autoCashoutTarget?.let { " • Auto ${String.format(Locale.US, "%.2f", it)}x" } ?: "")
-                                        queuedPoolAmount > 0.0 ->
-                                            "⏳ NEXT ROUND ₹${queuedPoolAmount.toInt()}" +
-                                                (leadLiveBet?.autoCashoutTarget?.let { " • Auto ${String.format(Locale.US, "%.2f", it)}x" } ?: "")
-                                        else -> "Waiting for player bet (कोई लाइव दाँव नहीं)"
-                                    }
-                                    Text(
-                                        text = davText,
-                                        color = when {
-                                            activePoolAmount > 0.0 -> NeonGreen
-                                            queuedPoolAmount > 0.0 -> Color(0xFF40C4FF)
-                                            else -> TextSecondary
-                                        },
-                                        fontWeight = FontWeight.Black,
-                                        fontSize = 12.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                    AviatorBannerLiveDavText(
+                                        repository = repository,
+                                        state = state,
+                                        activePoolAmount = activePoolAmount,
+                                        queuedPoolAmount = queuedPoolAmount,
+                                        autoCashoutTarget = leadLiveBet?.autoCashoutTarget
                                     )
                                 }
                                 Spacer(modifier = Modifier.width(8.dp))
@@ -644,12 +595,11 @@ fun AviatorControlTab(
                                 fontWeight = FontWeight.Black,
                                 fontSize = 13.sp
                             )
-                            Text(
-                                text = "Name • Game ID • Mobile • Live Dav ₹${totalLiveDavAmount.toInt()} • Live ${if (state == AviatorState.WAITING_BETS) "Bet ${countdown}s" else "${String.format(Locale.US, "%.2f", currentMultiplier)}x"} • Crash: ${crashHistory.size}",
-                                color = TextSecondary,
-                                fontSize = 10.sp,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
+                            AviatorMonitoringSummaryLine(
+                                repository = repository,
+                                state = state,
+                                totalLiveDavAmount = totalLiveDavAmount,
+                                crashHistorySize = crashHistory.size
                             )
                         }
                         Spacer(modifier = Modifier.width(8.dp))
@@ -767,11 +717,10 @@ fun AviatorControlTab(
                                         fontSize = 11.sp
                                     )
                                 }
-                                Text(
-                                    text = "Live Round: ${if (state == AviatorState.WAITING_BETS) "Betting (${countdown}s)" else "${String.format(Locale.US, "%.2f", currentMultiplier)}x (${state.name})"} • Target Crash: ${String.format(Locale.US, "%.2f", targetCrashDisplay)}x",
-                                    color = if (state == AviatorState.CRASHED) NeonRed else NeonGreen,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 11.sp
+                                AviatorEmptyRoundLine(
+                                    repository = repository,
+                                    state = state,
+                                    targetCrashDisplay = targetCrashDisplay
                                 )
                                 MonitoringEmptyPresenceText(
                                     effectiveInBg = effectiveInBg,
@@ -781,6 +730,7 @@ fun AviatorControlTab(
                             }
                         }
                     } else {
+                        val betPresenceNowMs = rememberOneSecondTickerMs(intervalMs = 5000L)
                         shownBets.take(15).forEach { bet ->
                             val isLive = bet.status == "ACTIVE"
                             val isQueued = bet.status == "QUEUED"
@@ -793,19 +743,6 @@ fun AviatorControlTab(
                                 "QUEUED" -> Color(0xFF40C4FF)
                                 "CASHED_OUT", "WON" -> GoldPrimary
                                 else -> NeonRed
-                            }
-                            val livePayout = if (isLive && state == AviatorState.FLYING) bet.amount * currentMultiplier else bet.winAmount
-                            val crashLiveText = when {
-                                isLive && state == AviatorState.FLYING ->
-                                    "Crash Live: 🟢 ${String.format(Locale.US, "%.2f", currentMultiplier)}x (Win ₹${livePayout.toInt()}) • Target: ${String.format(Locale.US, "%.2f", targetCrashDisplay)}x"
-                                isLive ->
-                                    "Crash Live: ⏳ Betting (${countdown}s) • Target: ${String.format(Locale.US, "%.2f", targetCrashDisplay)}x"
-                                isQueued ->
-                                    "Next Round Dav: ⏳ Queued ₹${bet.amount.toInt()} • Will enter next round automatically"
-                                bet.status == "CASHED_OUT" || bet.status == "WON" ->
-                                    "Crash Live: ✅ Cashed @ ${String.format(Locale.US, "%.2f", bet.cashedOutMultiplier ?: 1.0)}x (+₹${bet.winAmount.toInt()})"
-                                else ->
-                                    "Crash Live: 💥 Crashed / Lost"
                             }
                             Surface(
                                 color = when {
@@ -872,25 +809,20 @@ fun AviatorControlTab(
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
-                                        Text(
-                                            text = crashLiveText,
-                                            color = when {
-                                                bet.status == "CASHED_OUT" || bet.status == "WON" -> GoldLight
-                                                isLive && state == AviatorState.FLYING -> NeonGreen
-                                                isLive -> GoldPrimary
-                                                isQueued -> Color(0xFF80D8FF)
-                                                else -> NeonRed
-                                            },
-                                            fontWeight = FontWeight.SemiBold,
-                                            fontSize = 11.sp,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis
+                                        AviatorBetLiveStatusLine(
+                                            repository = repository,
+                                            state = state,
+                                            bet = bet,
+                                            isLive = isLive,
+                                            isQueued = isQueued,
+                                            targetCrashDisplay = targetCrashDisplay
                                         )
                                         MonitoringBetPresenceLine(
                                             betTimestampMs = bet.timestamp,
                                             rowInBg = matchedUser?.isInBackground ?: false,
                                             rowBgAtMs = matchedUser?.backgroundedAtMs ?: 0L,
-                                            rowWaitAtMs = matchedUser?.waitingStartedAtMs ?: 0L
+                                            rowWaitAtMs = matchedUser?.waitingStartedAtMs ?: 0L,
+                                            nowMs = betPresenceNowMs
                                         )
                                     }
 
@@ -976,13 +908,7 @@ fun AviatorControlTab(
                                 .defaultMinSize(minHeight = 52.dp)
                                 .testTag("admin_force_crash_now_btn")
                         ) {
-                            Text(
-                                text = "💥 CRASH NOW (${String.format(Locale.US, "%.2f", currentMultiplier)}x)",
-                                color = Color.White,
-                                fontWeight = FontWeight.Black,
-                                fontSize = 11.sp,
-                                maxLines = 1
-                            )
+                            AviatorCrashNowButtonLabel(repository = repository)
                         }
                         Button(
                             onClick = {
@@ -1842,10 +1768,205 @@ fun AviatorControlTab(
 }
 
 @Composable
-private fun rememberOneSecondTickerMs(): Long {
-    val nowState = produceState(initialValue = System.currentTimeMillis()) {
+private fun AviatorLiveMultiplierReadout(
+    repository: GameRepository,
+    state: AviatorState,
+    targetCrashDisplay: Double
+) {
+    val currentMultiplier by repository.aviatorMultiplier.collectAsState()
+    val countdown by repository.aviatorCountdown.collectAsState()
+    Column {
+        val multText = if (state == AviatorState.WAITING_BETS) {
+            "Takeoff in ${countdown}s"
+        } else {
+            "${String.format(Locale.US, "%.2f", currentMultiplier)}x"
+        }
+        val multColor = when {
+            state == AviatorState.CRASHED -> NeonRed
+            state == AviatorState.WAITING_BETS -> GoldPrimary
+            currentMultiplier >= 10.0 -> Color(0xFFD500F9)
+            currentMultiplier >= 2.0 -> NeonGreen
+            else -> TextGold
+        }
+        Text(
+            text = multText,
+            color = multColor,
+            fontWeight = FontWeight.Black,
+            fontSize = if (state == AviatorState.WAITING_BETS) 20.sp else 30.sp
+        )
+        Text(
+            text = "🎯 Next Crash Target: ${String.format(Locale.US, "%.2f", targetCrashDisplay)}x",
+            color = ChampagneGold,
+            fontWeight = FontWeight.Bold,
+            fontSize = 11.sp
+        )
+    }
+}
+
+@Composable
+private fun AviatorLiveLiabilityChip(
+    repository: GameRepository,
+    state: AviatorState,
+    activePoolAmount: Double,
+    modifier: Modifier = Modifier
+) {
+    val currentMultiplier by repository.aviatorMultiplier.collectAsState()
+    val liveLiability = if (state == AviatorState.FLYING) activePoolAmount * currentMultiplier else activePoolAmount
+    AviatorMetricChip(
+        label = "Live Liability",
+        value = "₹${liveLiability.toInt()}",
+        accent = if (liveLiability > 500.0) NeonRed else WarningOrange,
+        modifier = modifier
+    )
+}
+
+@Composable
+private fun AviatorBannerCrashLiveText(
+    repository: GameRepository,
+    state: AviatorState,
+    targetCrashDisplay: Double
+) {
+    val currentMultiplier by repository.aviatorMultiplier.collectAsState()
+    val countdown by repository.aviatorCountdown.collectAsState()
+    Text(
+        text = if (state == AviatorState.WAITING_BETS) {
+            "⏳ ${countdown}s • T:${String.format(Locale.US, "%.2f", targetCrashDisplay)}x"
+        } else {
+            "${if (state == AviatorState.CRASHED) "💥" else "🟢"} ${String.format(Locale.US, "%.2f", currentMultiplier)}x (T:${String.format(Locale.US, "%.2f", targetCrashDisplay)}x)"
+        },
+        color = if (state == AviatorState.CRASHED) NeonRed else if (state == AviatorState.FLYING) NeonGreen else GoldLight,
+        fontWeight = FontWeight.Black,
+        fontSize = 12.sp,
+        maxLines = 1
+    )
+}
+
+@Composable
+private fun AviatorBannerLiveDavText(
+    repository: GameRepository,
+    state: AviatorState,
+    activePoolAmount: Double,
+    queuedPoolAmount: Double,
+    autoCashoutTarget: Double?
+) {
+    val currentMultiplier by repository.aviatorMultiplier.collectAsState()
+    val davText = when {
+        activePoolAmount > 0.0 && state == AviatorState.FLYING ->
+            "🔴 ACTIVE ₹${activePoolAmount.toInt()} • Win ₹${(activePoolAmount * currentMultiplier).toInt()}" +
+                (autoCashoutTarget?.let { " • Auto ${String.format(Locale.US, "%.2f", it)}x" } ?: "")
+        activePoolAmount > 0.0 ->
+            "🔴 ACTIVE ₹${activePoolAmount.toInt()}" +
+                (autoCashoutTarget?.let { " • Auto ${String.format(Locale.US, "%.2f", it)}x" } ?: "")
+        queuedPoolAmount > 0.0 ->
+            "⏳ NEXT ROUND ₹${queuedPoolAmount.toInt()}" +
+                (autoCashoutTarget?.let { " • Auto ${String.format(Locale.US, "%.2f", it)}x" } ?: "")
+        else -> "Waiting for player bet (कोई लाइव दाँव नहीं)"
+    }
+    Text(
+        text = davText,
+        color = when {
+            activePoolAmount > 0.0 -> NeonGreen
+            queuedPoolAmount > 0.0 -> Color(0xFF40C4FF)
+            else -> TextSecondary
+        },
+        fontWeight = FontWeight.Black,
+        fontSize = 12.sp,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis
+    )
+}
+
+@Composable
+private fun AviatorMonitoringSummaryLine(
+    repository: GameRepository,
+    state: AviatorState,
+    totalLiveDavAmount: Double,
+    crashHistorySize: Int
+) {
+    val currentMultiplier by repository.aviatorMultiplier.collectAsState()
+    val countdown by repository.aviatorCountdown.collectAsState()
+    Text(
+        text = "Name • Game ID • Mobile • Live Dav ₹${totalLiveDavAmount.toInt()} • Live ${if (state == AviatorState.WAITING_BETS) "Bet ${countdown}s" else "${String.format(Locale.US, "%.2f", currentMultiplier)}x"} • Crash: $crashHistorySize",
+        color = TextSecondary,
+        fontSize = 10.sp,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis
+    )
+}
+
+@Composable
+private fun AviatorEmptyRoundLine(
+    repository: GameRepository,
+    state: AviatorState,
+    targetCrashDisplay: Double
+) {
+    val currentMultiplier by repository.aviatorMultiplier.collectAsState()
+    val countdown by repository.aviatorCountdown.collectAsState()
+    Text(
+        text = "Live Round: ${if (state == AviatorState.WAITING_BETS) "Betting (${countdown}s)" else "${String.format(Locale.US, "%.2f", currentMultiplier)}x (${state.name})"} • Target Crash: ${String.format(Locale.US, "%.2f", targetCrashDisplay)}x",
+        color = if (state == AviatorState.CRASHED) NeonRed else NeonGreen,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 11.sp
+    )
+}
+
+@Composable
+private fun AviatorBetLiveStatusLine(
+    repository: GameRepository,
+    state: AviatorState,
+    bet: AviatorLiveBetRecord,
+    isLive: Boolean,
+    isQueued: Boolean,
+    targetCrashDisplay: Double
+) {
+    val currentMultiplier by repository.aviatorMultiplier.collectAsState()
+    val countdown by repository.aviatorCountdown.collectAsState()
+    val livePayout = if (isLive && state == AviatorState.FLYING) bet.amount * currentMultiplier else bet.winAmount
+    val crashLiveText = when {
+        isLive && state == AviatorState.FLYING ->
+            "Crash Live: 🟢 ${String.format(Locale.US, "%.2f", currentMultiplier)}x (Win ₹${livePayout.toInt()}) • Target: ${String.format(Locale.US, "%.2f", targetCrashDisplay)}x"
+        isLive ->
+            "Crash Live: ⏳ Betting (${countdown}s) • Target: ${String.format(Locale.US, "%.2f", targetCrashDisplay)}x"
+        isQueued ->
+            "Next Round Dav: ⏳ Queued ₹${bet.amount.toInt()} • Will enter next round automatically"
+        bet.status == "CASHED_OUT" || bet.status == "WON" ->
+            "Crash Live: ✅ Cashed @ ${String.format(Locale.US, "%.2f", bet.cashedOutMultiplier ?: 1.0)}x (+₹${bet.winAmount.toInt()})"
+        else ->
+            "Crash Live: 💥 Crashed / Lost"
+    }
+    Text(
+        text = crashLiveText,
+        color = when {
+            bet.status == "CASHED_OUT" || bet.status == "WON" -> GoldLight
+            isLive && state == AviatorState.FLYING -> NeonGreen
+            isLive -> GoldPrimary
+            isQueued -> Color(0xFF80D8FF)
+            else -> NeonRed
+        },
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 11.sp,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis
+    )
+}
+
+@Composable
+private fun AviatorCrashNowButtonLabel(repository: GameRepository) {
+    val currentMultiplier by repository.aviatorMultiplier.collectAsState()
+    Text(
+        text = "💥 CRASH NOW (${String.format(Locale.US, "%.2f", currentMultiplier)}x)",
+        color = Color.White,
+        fontWeight = FontWeight.Black,
+        fontSize = 11.sp,
+        maxLines = 1
+    )
+}
+
+@Composable
+private fun rememberOneSecondTickerMs(intervalMs: Long = 2000L): Long {
+    val nowState = produceState(initialValue = System.currentTimeMillis(), key1 = intervalMs) {
         while (true) {
-            kotlinx.coroutines.delay(1000L)
+            kotlinx.coroutines.delay(intervalMs)
             value = System.currentTimeMillis()
         }
     }
@@ -1858,7 +1979,7 @@ private fun LiveSyncAgeHeaderLine(
     lastSyncEpochMs: Long,
     onlinePlayers: Int
 ) {
-    val nowMs = rememberOneSecondTickerMs()
+    val nowMs = rememberOneSecondTickerMs(intervalMs = 1500L)
     val syncAgeLabel = if (lastSyncEpochMs > 0L) {
         val sec = ((nowMs - lastSyncEpochMs) / 1000L).coerceAtLeast(0L)
         "Cloud Lead • ${sec}s ago"
@@ -2001,9 +2122,9 @@ private fun MonitoringBetPresenceLine(
     betTimestampMs: Long,
     rowInBg: Boolean,
     rowBgAtMs: Long,
-    rowWaitAtMs: Long
+    rowWaitAtMs: Long,
+    nowMs: Long
 ) {
-    val nowMs = rememberOneSecondTickerMs()
     val rowPresenceLine = buildString {
         append("Dav: ${formatElapsedAgoShort(betTimestampMs, nowMs)}")
         if (rowWaitAtMs > 0L) {

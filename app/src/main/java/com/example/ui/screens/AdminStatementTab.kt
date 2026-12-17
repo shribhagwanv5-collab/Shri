@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -391,11 +392,11 @@ fun AdminStatementTab(
             }
         }
 
-        // Screenshot-style Clean Light Merchant Statement Table (Horizontal Scrollable)
-        item {
+        // Screenshot-style Clean Light Merchant Statement Table (Virtualized Vertical + Synchronized Horizontal Scroll)
+        item(key = "stmt_header", contentType = "stmt_header") {
             Surface(
                 color = StmtCardWhite,
-                shape = RoundedCornerShape(12.dp),
+                shape = if (filteredTxns.isEmpty()) RoundedCornerShape(12.dp) else RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp),
                 border = BorderStroke(1.dp, StmtDivider),
                 shadowElevation = 2.dp,
                 modifier = Modifier
@@ -455,11 +456,20 @@ fun AdminStatementTab(
                                 )
                             }
                         }
-                    } else {
-                        filteredTxns.forEachIndexed { index, txn ->
-                            val user = userByMobile[txn.userMobile]
-                            val merchantId = user?.id?.ifBlank { "10000" } ?: "10000"
-                            val displayName = txn.userName.ifBlank { user?.name ?: "Player" }
+                    }
+                }
+            }
+        }
+
+        if (filteredTxns.isNotEmpty()) {
+            itemsIndexed(
+                items = filteredTxns,
+                key = { _, txn -> txn.id },
+                contentType = { _, _ -> "stmt_row" }
+            ) { index, txn ->
+                val user = userByMobile[txn.userMobile]
+                val merchantId = user?.id?.ifBlank { "10000" } ?: "10000"
+                val displayName = txn.userName.ifBlank { user?.name ?: "Player" }
                             val tagHandle = txn.userMobile.ifBlank { merchantId }
                             val isRefEntry = repository.isRefundEntry(txn)
                             val isRefundedOrig = repository.isTransactionRefunded(txn)
@@ -495,243 +505,248 @@ fun AdminStatementTab(
                             }
                             val displayUtr = txn.utrNumber.ifBlank { txn.txnHash.take(12).ifBlank { "—" } }
 
-                            Row(
-                                modifier = Modifier
-                                    .background(StmtCardWhite)
-                                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                // 1. Merchant / Account + Copy + Merchant ID + Blue Tag
-                                Column(modifier = Modifier.width(168.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(
-                                            text = displayName,
-                                            color = StmtTextDark,
-                                            fontWeight = FontWeight.SemiBold,
-                                            fontSize = 13.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f, fill = false)
-                                        )
-                                        IconButton(
-                                            onClick = {
-                                                clipboardManager.setText(AnnotatedString("$displayName ($merchantId)"))
-                                                Toast.makeText(context, "Copied: $displayName", Toast.LENGTH_SHORT).show()
-                                            }
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.ContentCopy,
-                                                contentDescription = "Copy Account Name",
-                                                tint = StmtTextMuted,
-                                                modifier = Modifier.size(14.dp)
-                                            )
-                                        }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(StmtCardWhite)
+                        .horizontalScroll(hScrollState)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .background(StmtCardWhite)
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        // 1. Merchant / Account + Copy + Merchant ID + Blue Tag
+                        Column(modifier = Modifier.width(168.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = displayName,
+                                    color = StmtTextDark,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 13.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                IconButton(
+                                    onClick = {
+                                        clipboardManager.setText(AnnotatedString("$displayName ($merchantId)"))
+                                        Toast.makeText(context, "Copied: $displayName", Toast.LENGTH_SHORT).show()
                                     }
-                                    Text(
-                                        text = "Merchant ID: $merchantId",
-                                        color = StmtTextMuted,
-                                        fontSize = 10.5.sp,
-                                        maxLines = 1
-                                    )
-                                    Surface(
-                                        color = StmtTagBg,
-                                        shape = RoundedCornerShape(50),
-                                        border = BorderStroke(0.8.dp, StmtTagBorder)
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.LocalOffer,
-                                                contentDescription = null,
-                                                tint = StmtTagText,
-                                                modifier = Modifier.size(10.dp)
-                                            )
-                                            Spacer(modifier = Modifier.width(4.dp))
-                                            Text(
-                                                text = tagHandle,
-                                                color = StmtTagText,
-                                                fontWeight = FontWeight.SemiBold,
-                                                fontSize = 10.sp,
-                                                maxLines = 1
-                                            )
-                                        }
-                                    }
-                                }
-
-                                // 2. Requested Amount
-                                Box(modifier = Modifier.width(84.dp)) {
-                                    Text(reqAmountText, color = StmtTextDark, fontWeight = FontWeight.Medium, fontSize = 13.sp)
-                                }
-
-                                // 3. Settled Amount
-                                Box(modifier = Modifier.width(84.dp)) {
-                                    Text(settledAmt, color = StmtTextDark, fontWeight = FontWeight.Medium, fontSize = 13.sp)
-                                }
-
-                                // 4. Status Pill
-                                Box(modifier = Modifier.width(96.dp)) {
-                                    StatementStatusPill(txn.status, isRefundedOrig || isRefEntry)
-                                }
-
-                                // 5. Type Pill
-                                Box(modifier = Modifier.width(96.dp)) {
-                                    StatementTypePill(txn.type, isRefEntry)
-                                }
-
-                                // 6. Mode
-                                Box(modifier = Modifier.width(86.dp)) {
-                                    Text(modeLabel, color = StmtTextDark, fontSize = 12.sp, lineHeight = 15.sp)
-                                }
-
-                                // 7. Channel
-                                Box(modifier = Modifier.width(112.dp)) {
-                                    Text(
-                                        text = channelName,
-                                        color = StmtTextDark,
-                                        fontSize = 12.sp,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-
-                                // 8. Fee
-                                Box(modifier = Modifier.width(56.dp)) {
-                                    Text(
-                                        text = if (txn.gstCharge > 0.0) "₹${txn.gstCharge.toInt()}" else "—",
-                                        color = StmtTextMuted,
-                                        fontSize = 12.sp
-                                    )
-                                }
-
-                                // 9. Created & Approved/Success Timestamps
-                                Column(modifier = Modifier.width(156.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text("Created: $createdStr", color = StmtTextMuted, fontSize = 11.sp, maxLines = 1)
-                                    Text("Success: $successStr", color = StmtTextMuted, fontSize = 11.sp, maxLines = 1)
-                                }
-
-                                // 10. Gateway Provider
-                                Box(modifier = Modifier.width(90.dp)) {
-                                    Text(gatewayProvider, color = StmtTextDark, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                                }
-
-                                // 11. Sub-account / Player
-                                Box(modifier = Modifier.width(112.dp)) {
-                                    Text(
-                                        text = displayName,
-                                        color = StmtTextDark,
-                                        fontSize = 12.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-
-                                // 12. Gateway Pay Status Pill
-                                Box(modifier = Modifier.width(96.dp)) {
-                                    StatementStatusPill(txn.status, isRefundedOrig || isRefEntry)
-                                }
-
-                                // 13. UTR / Reference Number
-                                Box(modifier = Modifier.width(132.dp)) {
-                                    Text(
-                                        text = displayUtr,
-                                        color = StmtTextDark,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 12.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.clickable(enabled = displayUtr != "—") {
-                                            clipboardManager.setText(AnnotatedString(displayUtr))
-                                            Toast.makeText(context, "UTR Copied: $displayUtr", Toast.LENGTH_SHORT).show()
-                                        }
-                                    )
-                                }
-
-                                // 14. UPI ID / Bank + Copy icon
-                                Row(
-                                    modifier = Modifier.width(184.dp),
-                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text(
-                                        text = displayUpi,
-                                        color = StmtTextDark,
-                                        fontSize = 12.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
+                                    Icon(
+                                        imageVector = Icons.Default.ContentCopy,
+                                        contentDescription = "Copy Account Name",
+                                        tint = StmtTextMuted,
+                                        modifier = Modifier.size(14.dp)
                                     )
-                                    if (displayUpi != "—") {
-                                        IconButton(
-                                            onClick = {
-                                                clipboardManager.setText(AnnotatedString(displayUpi))
-                                                Toast.makeText(context, "Copied: $displayUpi", Toast.LENGTH_SHORT).show()
-                                            }
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.ContentCopy,
-                                                contentDescription = "Copy UPI ID",
-                                                tint = StmtTextMuted,
-                                                modifier = Modifier.size(14.dp)
-                                            )
-                                        }
-                                    }
-                                }
-
-                                // 15. Quick Action (Approve/Reject for Pending, Refund for eligible txns)
-                                Box(modifier = Modifier.width(128.dp), contentAlignment = Alignment.CenterStart) {
-                                    when {
-                                        txn.status == TransactionStatus.PENDING -> {
-                                            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                                                IconButton(
-                                                    onClick = {
-                                                        repository.approveTransaction(txn.id, agentRemark = "Success")
-                                                        Toast.makeText(context, "Success: ₹${txn.amount.toInt()}", Toast.LENGTH_SHORT).show()
-                                                    }
-                                                ) {
-                                                    Icon(Icons.Default.Check, contentDescription = "Mark Success", tint = StmtSuccessText, modifier = Modifier.size(18.dp))
-                                                }
-                                                IconButton(
-                                                    onClick = {
-                                                        repository.rejectTransaction(txn.id, reason = "Rejected by Admin")
-                                                        Toast.makeText(context, "Rejected", Toast.LENGTH_SHORT).show()
-                                                    }
-                                                ) {
-                                                    Icon(Icons.Default.Close, contentDescription = "Reject", tint = StmtFailedText, modifier = Modifier.size(18.dp))
-                                                }
-                                                IconButton(
-                                                    onClick = { refundTargetTxn = txn }
-                                                ) {
-                                                    Icon(Icons.Default.Replay, contentDescription = "Refund", tint = StmtRefundText, modifier = Modifier.size(17.dp))
-                                                }
-                                            }
-                                        }
-                                        !isRefEntry && !isRefundedOrig && (txn.type == TransactionType.DEPOSIT || txn.type == TransactionType.WITHDRAWAL) -> {
-                                            OutlinedButton(
-                                                onClick = { refundTargetTxn = txn },
-                                                border = BorderStroke(1.dp, StmtRefundText.copy(alpha = 0.6f)),
-                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                                shape = RoundedCornerShape(6.dp),
-                                                modifier = Modifier.heightIn(min = 38.dp)
-                                            ) {
-                                                Icon(Icons.Default.Replay, contentDescription = null, tint = StmtRefundText, modifier = Modifier.size(14.dp))
-                                                Spacer(modifier = Modifier.width(4.dp))
-                                                Text("Refund", color = StmtRefundText, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                                            }
-                                        }
-                                        else -> {
-                                            Text("—", color = StmtTextMuted, fontSize = 13.sp)
-                                        }
-                                    }
                                 }
                             }
+                            Text(
+                                text = "Merchant ID: $merchantId",
+                                color = StmtTextMuted,
+                                fontSize = 10.5.sp,
+                                maxLines = 1
+                            )
+                            Surface(
+                                color = StmtTagBg,
+                                shape = RoundedCornerShape(50),
+                                border = BorderStroke(0.8.dp, StmtTagBorder)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.LocalOffer,
+                                        contentDescription = null,
+                                        tint = StmtTagText,
+                                        modifier = Modifier.size(10.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = tagHandle,
+                                        color = StmtTagText,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 10.sp,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
 
-                            if (index < filteredTxns.lastIndex) {
-                                HorizontalDivider(color = StmtDivider, thickness = 0.8.dp)
+                        // 2. Requested Amount
+                        Box(modifier = Modifier.width(84.dp)) {
+                            Text(reqAmountText, color = StmtTextDark, fontWeight = FontWeight.Medium, fontSize = 13.sp)
+                        }
+
+                        // 3. Settled Amount
+                        Box(modifier = Modifier.width(84.dp)) {
+                            Text(settledAmt, color = StmtTextDark, fontWeight = FontWeight.Medium, fontSize = 13.sp)
+                        }
+
+                        // 4. Status Pill
+                        Box(modifier = Modifier.width(96.dp)) {
+                            StatementStatusPill(txn.status, isRefundedOrig || isRefEntry)
+                        }
+
+                        // 5. Type Pill
+                        Box(modifier = Modifier.width(96.dp)) {
+                            StatementTypePill(txn.type, isRefEntry)
+                        }
+
+                        // 6. Mode
+                        Box(modifier = Modifier.width(86.dp)) {
+                            Text(modeLabel, color = StmtTextDark, fontSize = 12.sp, lineHeight = 15.sp)
+                        }
+
+                        // 7. Channel
+                        Box(modifier = Modifier.width(112.dp)) {
+                            Text(
+                                text = channelName,
+                                color = StmtTextDark,
+                                fontSize = 12.sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        // 8. Fee
+                        Box(modifier = Modifier.width(56.dp)) {
+                            Text(
+                                text = if (txn.gstCharge > 0.0) "₹${txn.gstCharge.toInt()}" else "—",
+                                color = StmtTextMuted,
+                                fontSize = 12.sp
+                            )
+                        }
+
+                        // 9. Created & Approved/Success Timestamps
+                        Column(modifier = Modifier.width(156.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text("Created: $createdStr", color = StmtTextMuted, fontSize = 11.sp, maxLines = 1)
+                            Text("Success: $successStr", color = StmtTextMuted, fontSize = 11.sp, maxLines = 1)
+                        }
+
+                        // 10. Gateway Provider
+                        Box(modifier = Modifier.width(90.dp)) {
+                            Text(gatewayProvider, color = StmtTextDark, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                        }
+
+                        // 11. Sub-account / Player
+                        Box(modifier = Modifier.width(112.dp)) {
+                            Text(
+                                text = displayName,
+                                color = StmtTextDark,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        // 12. Gateway Pay Status Pill
+                        Box(modifier = Modifier.width(96.dp)) {
+                            StatementStatusPill(txn.status, isRefundedOrig || isRefEntry)
+                        }
+
+                        // 13. UTR / Reference Number
+                        Box(modifier = Modifier.width(132.dp)) {
+                            Text(
+                                text = displayUtr,
+                                color = StmtTextDark,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.clickable(enabled = displayUtr != "—") {
+                                    clipboardManager.setText(AnnotatedString(displayUtr))
+                                    Toast.makeText(context, "UTR Copied: $displayUtr", Toast.LENGTH_SHORT).show()
+                                }
+                            )
+                        }
+
+                        // 14. UPI ID / Bank + Copy icon
+                        Row(
+                            modifier = Modifier.width(184.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = displayUpi,
+                                color = StmtTextDark,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (displayUpi != "—") {
+                                IconButton(
+                                    onClick = {
+                                        clipboardManager.setText(AnnotatedString(displayUpi))
+                                        Toast.makeText(context, "Copied: $displayUpi", Toast.LENGTH_SHORT).show()
+                                    }
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.ContentCopy,
+                                        contentDescription = "Copy UPI ID",
+                                        tint = StmtTextMuted,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        // 15. Quick Action (Approve/Reject for Pending, Refund for eligible txns)
+                        Box(modifier = Modifier.width(128.dp), contentAlignment = Alignment.CenterStart) {
+                            when {
+                                txn.status == TransactionStatus.PENDING -> {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        IconButton(
+                                            onClick = {
+                                                repository.approveTransaction(txn.id, agentRemark = "Success")
+                                                Toast.makeText(context, "Success: ₹${txn.amount.toInt()}", Toast.LENGTH_SHORT).show()
+                                            }
+                                        ) {
+                                            Icon(Icons.Default.Check, contentDescription = "Mark Success", tint = StmtSuccessText, modifier = Modifier.size(18.dp))
+                                        }
+                                        IconButton(
+                                            onClick = {
+                                                repository.rejectTransaction(txn.id, reason = "Rejected by Admin")
+                                                Toast.makeText(context, "Rejected", Toast.LENGTH_SHORT).show()
+                                            }
+                                        ) {
+                                            Icon(Icons.Default.Close, contentDescription = "Reject", tint = StmtFailedText, modifier = Modifier.size(18.dp))
+                                        }
+                                        IconButton(
+                                            onClick = { refundTargetTxn = txn }
+                                        ) {
+                                            Icon(Icons.Default.Replay, contentDescription = "Refund", tint = StmtRefundText, modifier = Modifier.size(17.dp))
+                                        }
+                                    }
+                                }
+                                !isRefEntry && !isRefundedOrig && (txn.type == TransactionType.DEPOSIT || txn.type == TransactionType.WITHDRAWAL) -> {
+                                    OutlinedButton(
+                                        onClick = { refundTargetTxn = txn },
+                                        border = BorderStroke(1.dp, StmtRefundText.copy(alpha = 0.6f)),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                        shape = RoundedCornerShape(6.dp),
+                                        modifier = Modifier.heightIn(min = 38.dp)
+                                    ) {
+                                        Icon(Icons.Default.Replay, contentDescription = null, tint = StmtRefundText, modifier = Modifier.size(14.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("Refund", color = StmtRefundText, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                                else -> {
+                                    Text("—", color = StmtTextMuted, fontSize = 13.sp)
+                                }
                             }
                         }
                     }
+
+                    HorizontalDivider(
+                        color = StmtDivider,
+                        thickness = if (index == filteredTxns.lastIndex) 1.dp else 0.8.dp
+                    )
                 }
             }
         }

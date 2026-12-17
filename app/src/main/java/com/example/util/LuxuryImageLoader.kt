@@ -17,13 +17,13 @@ object LuxuryImageLoader {
         val loader = ImageLoader.Builder(appContext)
             .memoryCache {
                 MemoryCache.Builder(appContext)
-                    .maxSizePercent(0.18)
+                    .maxSizePercent(0.24)
                     .build()
             }
             .diskCache {
                 DiskCache.Builder()
                     .directory(appContext.cacheDir.resolve("coil_luxury_cache"))
-                    .maxSizeBytes(6L * 1024L * 1024L)
+                    .maxSizeBytes(12L * 1024L * 1024L)
                     .build()
             }
             .bitmapConfig(Bitmap.Config.RGB_565)

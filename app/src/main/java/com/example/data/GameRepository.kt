@@ -53,6 +53,16 @@ private val FAKE_AVIATOR_USER_POOL = listOf(
 class GameRepository private constructor(private val context: Context) {
 
     private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+    private val cloudSyncExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread(r, "CloudSyncWorker").apply { isDaemon = true }
+    }
+    private val userPersistCacheLock = Any()
+    private val lastSavedUserSnapshot = HashMap<String, User>()
+    private val lastSavedPinHashCache = HashMap<String, Pair<String, String>>()
+    @Volatile
+    private var knownRegisteredMobilesCache: MutableSet<String>? = null
+    @Volatile
+    private var cachedRefundedState: Pair<List<TransactionRecord>, Set<String>>? = null
     private val prefs: SharedPreferences =
         context.getSharedPreferences("ganesh_games_pref", Context.MODE_PRIVATE)
 
@@ -62,6 +72,10 @@ class GameRepository private constructor(private val context: Context) {
     // Firestore instance for cross-device cloud sync
     private val firestore: FirebaseFirestore? by lazy {
         try {
+            if ("robolectric".equals(android.os.Build.FINGERPRINT, ignoreCase = true)) {
+                firestoreInitError = "Robolectric local test mode"
+                return@lazy null
+            }
             val initialized = com.example.util.ensureFirebaseInitialized(context)
             if (!initialized) {
                 val detail = com.example.util.lastFirebaseInitError
@@ -319,10 +333,15 @@ class GameRepository private constructor(private val context: Context) {
         return if (stored > 0L) minOf(sessionStartTimeMs, stored) else sessionStartTimeMs
     }
 
-    private fun markAdminSyncEpoch() {
-        if (isAdminMonitorOnly) {
-            prefs.edit().putLong("admin_last_seen_epoch_ms", System.currentTimeMillis()).apply()
-        }
+    @Volatile
+    private var lastAdminEpochWriteAtMs: Long = 0L
+
+    private fun markAdminSyncEpoch(force: Boolean = false) {
+        if (!isAdminMonitorOnly) return
+        val now = System.currentTimeMillis()
+        if (!force && (now - lastAdminEpochWriteAtMs) < 30_000L) return
+        lastAdminEpochWriteAtMs = now
+        prefs.edit().putLong("admin_last_seen_epoch_ms", now).apply()
     }
 
     private fun normalizedPhoneKey(mobile: String): String {
@@ -746,21 +765,35 @@ class GameRepository private constructor(private val context: Context) {
             isWaitingInGame && (forceResetWaiting || !lastReportedWasGameScreen || cur.waitingStartedAtMs <= 0L || !cur.currentScreenLabel.equals(cleanLabel, true)) -> now
             else -> cur.waitingStartedAtMs
         }
+        val labelChanged = !cur.currentScreenLabel.equals(cleanLabel, ignoreCase = false)
+        val waitingChanged = cur.waitingStartedAtMs != newWaitingAt
+        val bgChanged = cur.isInBackground
         lastReportedWasGameScreen = isWaitingInGame
-        val updated = cur.copy(
-            isInBackground = false,
-            lastActiveAtMs = now,
-            waitingStartedAtMs = newWaitingAt,
-            currentScreenLabel = cleanLabel
-        )
-        _currentUser.value = updated
-        updateUserInList(updated)
+
         _activeFlightUserInBackground.value = false
-        _activeFlightUserBackgroundedAtMs.value = updated.backgroundedAtMs
-        _activeFlightUserLastActiveAtMs.value = updated.lastActiveAtMs
-        _activeFlightUserWaitingSinceMs.value = updated.waitingStartedAtMs
-        _activeFlightUserLastBetAtMs.value = updated.lastBetAtMs
-        _activeFlightUserScreenLabel.value = updated.currentScreenLabel
+        _activeFlightUserBackgroundedAtMs.value = cur.backgroundedAtMs
+        _activeFlightUserLastActiveAtMs.value = now
+        _activeFlightUserWaitingSinceMs.value = newWaitingAt
+        _activeFlightUserLastBetAtMs.value = cur.lastBetAtMs
+        _activeFlightUserScreenLabel.value = cleanLabel
+
+        val updated = if (labelChanged || waitingChanged || bgChanged) {
+            val u = cur.copy(
+                isInBackground = false,
+                lastActiveAtMs = now,
+                waitingStartedAtMs = newWaitingAt,
+                currentScreenLabel = cleanLabel
+            )
+            _currentUser.value = u
+            // Update in-memory list cleanly without rewriting 40 SharedPreferences keys on navigation
+            val exists = _allUsers.value.any { it.mobileNumber == u.mobileNumber }
+            if (exists) {
+                _allUsers.value = _allUsers.value.map { if (it.mobileNumber == u.mobileNumber) u else it }
+            }
+            u
+        } else {
+            cur
+        }
 
         val fs = firestore ?: return
         if (updated.mobileNumber.isNotBlank()) {
@@ -797,17 +830,14 @@ class GameRepository private constructor(private val context: Context) {
         if (isAdminMonitorOnly) return
         val cur = _currentUser.value ?: return
         val now = System.currentTimeMillis()
-        val updated = cur.copy(
-            isInBackground = false,
-            lastActiveAtMs = now
-        )
-        _currentUser.value = updated
-        updateUserInList(updated)
-        _activeFlightUserInBackground.value = false
+        // Update lightweight telemetry without re-emitting full User flows or rewriting SharedPreferences
+        if (_activeFlightUserInBackground.value) {
+            _activeFlightUserInBackground.value = false
+        }
         _activeFlightUserLastActiveAtMs.value = now
         val fs = firestore ?: return
-        if (updated.mobileNumber.isNotBlank()) {
-            fs.collection("users").document(updated.mobileNumber).set(
+        if (cur.mobileNumber.isNotBlank()) {
+            fs.collection("users").document(cur.mobileNumber).set(
                 hashMapOf<String, Any>(
                     "isInBackground" to false,
                     "lastActiveAtMs" to now,
@@ -1336,24 +1366,36 @@ class GameRepository private constructor(private val context: Context) {
         val snapshot = synchronized(aviatorLock) {
             toPublicState(provider, runtimeFor(provider))
         }
-        providerMultiplierFlows[provider]?.value = snapshot.multiplier
-        _providerPublicStates.value = _providerPublicStates.value + (provider to snapshot)
+        if (providerMultiplierFlows[provider]?.value != snapshot.multiplier) {
+            providerMultiplierFlows[provider]?.value = snapshot.multiplier
+        }
+        val prevMap = _providerPublicStates.value
+        if (prevMap[provider] != snapshot) {
+            _providerPublicStates.value = prevMap + (provider to snapshot)
+        }
+        val nextPair = snapshot.state to snapshot.multiplier
+        val prevLive = _providerLiveSnapshots.value
+        if (prevLive[provider] != nextPair) {
+            _providerLiveSnapshots.value = prevLive + (provider to nextPair)
+        }
     }
 
     private fun publishAllProviderPublicStates() {
         val nextMap = synchronized(aviatorLock) {
             AviatorProvider.values().associateWith { p ->
                 val rt = runtimeFor(p)
-                providerMultiplierFlows[p]?.value = rt.multiplier
+                if (providerMultiplierFlows[p]?.value != rt.multiplier) {
+                    providerMultiplierFlows[p]?.value = rt.multiplier
+                }
                 toPublicState(p, rt)
             }
         }
         if (nextMap != _providerPublicStates.value) {
             _providerPublicStates.value = nextMap
-        }
-        val nextLive = nextMap.mapValues { (_, pub) -> pub.state to pub.multiplier }
-        if (nextLive != _providerLiveSnapshots.value) {
-            _providerLiveSnapshots.value = nextLive
+            val nextLive = nextMap.mapValues { (_, pub) -> pub.state to pub.multiplier }
+            if (nextLive != _providerLiveSnapshots.value) {
+                _providerLiveSnapshots.value = nextLive
+            }
         }
     }
 
@@ -2682,8 +2724,9 @@ class GameRepository private constructor(private val context: Context) {
                         current = _adminConfig.value.promoCodes
                     )
 
-                    val prevProvider = _adminConfig.value.selectedAviatorProvider
-                    _adminConfig.value = _adminConfig.value.copy(
+                    val prevConfig = _adminConfig.value
+                    val prevProvider = prevConfig.selectedAviatorProvider
+                    val nextConfig = prevConfig.copy(
                         crashMode = crashMode,
                         fixedNextCrashValue = fixedNextCrash,
                         selectedAviatorProvider = provider,
@@ -2700,133 +2743,134 @@ class GameRepository private constructor(private val context: Context) {
                         isCarRacingEnabled = isCarRacing,
                         isCricketBettingEnabled = isCricket,
                         isBigSmallEnabled = isBigSmall,
-                        isLudoEnabled = data["isLudoEnabled"] as? Boolean ?: _adminConfig.value.isLudoEnabled,
-                        isFruitsEnabled = data["isFruitsEnabled"] as? Boolean ?: _adminConfig.value.isFruitsEnabled,
-                        isEagleEnabled = data["isEagleEnabled"] as? Boolean ?: _adminConfig.value.isEagleEnabled,
-                        isChickenRoadEnabled = data["isChickenRoadEnabled"] as? Boolean ?: _adminConfig.value.isChickenRoadEnabled,
-                        isMinesEnabled = data["isMinesEnabled"] as? Boolean ?: _adminConfig.value.isMinesEnabled,
-                        isBalloonEnabled = data["isBalloonEnabled"] as? Boolean ?: _adminConfig.value.isBalloonEnabled,
-                        isFortuneCatchEnabled = data["isFortuneCatchEnabled"] as? Boolean ?: _adminConfig.value.isFortuneCatchEnabled,
-                        isRollxSpinEnabled = data["isRollxSpinEnabled"] as? Boolean ?: _adminConfig.value.isRollxSpinEnabled,
-                        isMultiHot5Enabled = data["isMultiHot5Enabled"] as? Boolean ?: _adminConfig.value.isMultiHot5Enabled,
-                        isMineIslandEnabled = data["isMineIslandEnabled"] as? Boolean ?: _adminConfig.value.isMineIslandEnabled,
-                        isLiveCasinoEnabled = data["isLiveCasinoEnabled"] as? Boolean ?: _adminConfig.value.isLiveCasinoEnabled,
-                        isHotCricketEnabled = data["isHotCricketEnabled"] as? Boolean ?: _adminConfig.value.isHotCricketEnabled,
-                        isTrainXEnabled = data["isTrainXEnabled"] as? Boolean ?: _adminConfig.value.isTrainXEnabled,
-                        isTornadoRouletteEnabled = data["isTornadoRouletteEnabled"] as? Boolean ?: _adminConfig.value.isTornadoRouletteEnabled,
-                        isCarXEnabled = data["isCarXEnabled"] as? Boolean ?: _adminConfig.value.isCarXEnabled,
-                        isBichoEnabled = data["isBichoEnabled"] as? Boolean ?: _adminConfig.value.isBichoEnabled,
-                        isRollxSmartEnabled = data["isRollxSmartEnabled"] as? Boolean ?: _adminConfig.value.isRollxSmartEnabled,
-                        isTripleChanceEnabled = data["isTripleChanceEnabled"] as? Boolean ?: _adminConfig.value.isTripleChanceEnabled,
-                        isMiniRouletteEnabled = data["isMiniRouletteEnabled"] as? Boolean ?: _adminConfig.value.isMiniRouletteEnabled,
-                        isFishPrawnCrabEnabled = data["isFishPrawnCrabEnabled"] as? Boolean ?: _adminConfig.value.isFishPrawnCrabEnabled,
-                        isPokerRouletteEnabled = data["isPokerRouletteEnabled"] as? Boolean ?: _adminConfig.value.isPokerRouletteEnabled,
-                        isBlackjackEnabled = data["isBlackjackEnabled"] as? Boolean ?: _adminConfig.value.isBlackjackEnabled,
-                        isTexasPokerEnabled = data["isTexasPokerEnabled"] as? Boolean ?: _adminConfig.value.isTexasPokerEnabled,
-                        isCrashDuelXEnabled = data["isCrashDuelXEnabled"] as? Boolean ?: _adminConfig.value.isCrashDuelXEnabled,
-                        blackjackPlayerWins = data["blackjackPlayerWins"] as? Boolean ?: _adminConfig.value.blackjackPlayerWins,
-                        blackjackOutcomeMode = data["blackjackOutcomeMode"] as? String ?: _adminConfig.value.blackjackOutcomeMode,
-                        texasPokerPlayerWins = data["texasPokerPlayerWins"] as? Boolean ?: _adminConfig.value.texasPokerPlayerWins,
-                        texasPokerOutcomeMode = data["texasPokerOutcomeMode"] as? String ?: _adminConfig.value.texasPokerOutcomeMode,
-                        crashDuelXPlayerWins = data["crashDuelXPlayerWins"] as? Boolean ?: _adminConfig.value.crashDuelXPlayerWins,
-                        crashDuelXOutcomeMode = data["crashDuelXOutcomeMode"] as? String ?: _adminConfig.value.crashDuelXOutcomeMode,
-                        isRoyalRummyEnabled = data["isRoyalRummyEnabled"] as? Boolean ?: _adminConfig.value.isRoyalRummyEnabled,
-                        isPoolChampsEnabled = data["isPoolChampsEnabled"] as? Boolean ?: _adminConfig.value.isPoolChampsEnabled,
-                        isSnakesNumbersEnabled = data["isSnakesNumbersEnabled"] as? Boolean ?: _adminConfig.value.isSnakesNumbersEnabled,
-                        isBingoSkillEnabled = data["isBingoSkillEnabled"] as? Boolean ?: _adminConfig.value.isBingoSkillEnabled,
-                        isCarromEnabled = data["isCarromEnabled"] as? Boolean ?: _adminConfig.value.isCarromEnabled,
-                        isFruitDartEnabled = data["isFruitDartEnabled"] as? Boolean ?: _adminConfig.value.isFruitDartEnabled,
-                        isSpeedChessEnabled = data["isSpeedChessEnabled"] as? Boolean ?: _adminConfig.value.isSpeedChessEnabled,
-                        isFruitChopEnabled = data["isFruitChopEnabled"] as? Boolean ?: _adminConfig.value.isFruitChopEnabled,
-                        isBlockPuzzleEnabled = data["isBlockPuzzleEnabled"] as? Boolean ?: _adminConfig.value.isBlockPuzzleEnabled,
-                        isSurferSharkEnabled = data["isSurferSharkEnabled"] as? Boolean ?: _adminConfig.value.isSurferSharkEnabled,
-                        lotteryClub91Suite = _adminConfig.value.lotteryClub91Suite.copy(
-                            isDragonGemsEnabled = data["isDragonGemsEnabled"] as? Boolean ?: _adminConfig.value.isDragonGemsEnabled,
-                            isVortexEnabled = data["isVortexEnabled"] as? Boolean ?: _adminConfig.value.isVortexEnabled,
-                            isK3Enabled = data["isK3Enabled"] as? Boolean ?: _adminConfig.value.isK3Enabled,
-                            is5DEnabled = data["is5DEnabled"] as? Boolean ?: _adminConfig.value.is5DEnabled,
-                            isTrxWinEnabled = data["isTrxWinEnabled"] as? Boolean ?: _adminConfig.value.isTrxWinEnabled,
-                            isMotoRacingEnabled = data["isMotoRacingEnabled"] as? Boolean ?: _adminConfig.value.isMotoRacingEnabled,
-                            isLimbo91Enabled = data["isLimbo91Enabled"] as? Boolean ?: _adminConfig.value.isLimbo91Enabled,
-                            isPlinko91Enabled = data["isPlinko91Enabled"] as? Boolean ?: _adminConfig.value.isPlinko91Enabled,
-                            isDice91Enabled = data["isDice91Enabled"] as? Boolean ?: _adminConfig.value.isDice91Enabled,
-                            dragonGemsPlayerWins = data["dragonGemsPlayerWins"] as? Boolean ?: _adminConfig.value.dragonGemsPlayerWins,
-                            dragonGemsOutcomeMode = data["dragonGemsOutcomeMode"] as? String ?: _adminConfig.value.dragonGemsOutcomeMode,
-                            vortexPlayerWins = data["vortexPlayerWins"] as? Boolean ?: _adminConfig.value.vortexPlayerWins,
-                            vortexOutcomeMode = data["vortexOutcomeMode"] as? String ?: _adminConfig.value.vortexOutcomeMode,
-                            k3PlayerWins = data["k3PlayerWins"] as? Boolean ?: _adminConfig.value.k3PlayerWins,
-                            k3OutcomeMode = data["k3OutcomeMode"] as? String ?: _adminConfig.value.k3OutcomeMode,
-                            fiveDPlayerWins = data["fiveDPlayerWins"] as? Boolean ?: _adminConfig.value.fiveDPlayerWins,
-                            fiveDOutcomeMode = data["fiveDOutcomeMode"] as? String ?: _adminConfig.value.fiveDOutcomeMode,
-                            trxWinPlayerWins = data["trxWinPlayerWins"] as? Boolean ?: _adminConfig.value.trxWinPlayerWins,
-                            trxWinOutcomeMode = data["trxWinOutcomeMode"] as? String ?: _adminConfig.value.trxWinOutcomeMode,
-                            motoRacingPlayerWins = data["motoRacingPlayerWins"] as? Boolean ?: _adminConfig.value.motoRacingPlayerWins,
-                            motoRacingOutcomeMode = data["motoRacingOutcomeMode"] as? String ?: _adminConfig.value.motoRacingOutcomeMode,
-                            limbo91PlayerWins = data["limbo91PlayerWins"] as? Boolean ?: _adminConfig.value.limbo91PlayerWins,
-                            limbo91OutcomeMode = data["limbo91OutcomeMode"] as? String ?: _adminConfig.value.limbo91OutcomeMode,
-                            plinko91PlayerWins = data["plinko91PlayerWins"] as? Boolean ?: _adminConfig.value.plinko91PlayerWins,
-                            plinko91OutcomeMode = data["plinko91OutcomeMode"] as? String ?: _adminConfig.value.plinko91OutcomeMode,
-                            dice91PlayerWins = data["dice91PlayerWins"] as? Boolean ?: _adminConfig.value.dice91PlayerWins,
-                            dice91OutcomeMode = data["dice91OutcomeMode"] as? String ?: _adminConfig.value.dice91OutcomeMode
+                        isLudoEnabled = data["isLudoEnabled"] as? Boolean ?: prevConfig.isLudoEnabled,
+                        isFruitsEnabled = data["isFruitsEnabled"] as? Boolean ?: prevConfig.isFruitsEnabled,
+                        isEagleEnabled = data["isEagleEnabled"] as? Boolean ?: prevConfig.isEagleEnabled,
+                        isChickenRoadEnabled = data["isChickenRoadEnabled"] as? Boolean ?: prevConfig.isChickenRoadEnabled,
+                        isMinesEnabled = data["isMinesEnabled"] as? Boolean ?: prevConfig.isMinesEnabled,
+                        isBalloonEnabled = data["isBalloonEnabled"] as? Boolean ?: prevConfig.isBalloonEnabled,
+                        isFortuneCatchEnabled = data["isFortuneCatchEnabled"] as? Boolean ?: prevConfig.isFortuneCatchEnabled,
+                        isRollxSpinEnabled = data["isRollxSpinEnabled"] as? Boolean ?: prevConfig.isRollxSpinEnabled,
+                        isMultiHot5Enabled = data["isMultiHot5Enabled"] as? Boolean ?: prevConfig.isMultiHot5Enabled,
+                        isMineIslandEnabled = data["isMineIslandEnabled"] as? Boolean ?: prevConfig.isMineIslandEnabled,
+                        isLiveCasinoEnabled = data["isLiveCasinoEnabled"] as? Boolean ?: prevConfig.isLiveCasinoEnabled,
+                        isHotCricketEnabled = data["isHotCricketEnabled"] as? Boolean ?: prevConfig.isHotCricketEnabled,
+                        isTrainXEnabled = data["isTrainXEnabled"] as? Boolean ?: prevConfig.isTrainXEnabled,
+                        isTornadoRouletteEnabled = data["isTornadoRouletteEnabled"] as? Boolean ?: prevConfig.isTornadoRouletteEnabled,
+                        isCarXEnabled = data["isCarXEnabled"] as? Boolean ?: prevConfig.isCarXEnabled,
+                        isBichoEnabled = data["isBichoEnabled"] as? Boolean ?: prevConfig.isBichoEnabled,
+                        isRollxSmartEnabled = data["isRollxSmartEnabled"] as? Boolean ?: prevConfig.isRollxSmartEnabled,
+                        isTripleChanceEnabled = data["isTripleChanceEnabled"] as? Boolean ?: prevConfig.isTripleChanceEnabled,
+                        isMiniRouletteEnabled = data["isMiniRouletteEnabled"] as? Boolean ?: prevConfig.isMiniRouletteEnabled,
+                        isFishPrawnCrabEnabled = data["isFishPrawnCrabEnabled"] as? Boolean ?: prevConfig.isFishPrawnCrabEnabled,
+                        isPokerRouletteEnabled = data["isPokerRouletteEnabled"] as? Boolean ?: prevConfig.isPokerRouletteEnabled,
+                        isBlackjackEnabled = data["isBlackjackEnabled"] as? Boolean ?: prevConfig.isBlackjackEnabled,
+                        isTexasPokerEnabled = data["isTexasPokerEnabled"] as? Boolean ?: prevConfig.isTexasPokerEnabled,
+                        isCrashDuelXEnabled = data["isCrashDuelXEnabled"] as? Boolean ?: prevConfig.isCrashDuelXEnabled,
+                        blackjackPlayerWins = data["blackjackPlayerWins"] as? Boolean ?: prevConfig.blackjackPlayerWins,
+                        blackjackOutcomeMode = data["blackjackOutcomeMode"] as? String ?: prevConfig.blackjackOutcomeMode,
+                        texasPokerPlayerWins = data["texasPokerPlayerWins"] as? Boolean ?: prevConfig.texasPokerPlayerWins,
+                        texasPokerOutcomeMode = data["texasPokerOutcomeMode"] as? String ?: prevConfig.texasPokerOutcomeMode,
+                        crashDuelXPlayerWins = data["crashDuelXPlayerWins"] as? Boolean ?: prevConfig.crashDuelXPlayerWins,
+                        crashDuelXOutcomeMode = data["crashDuelXOutcomeMode"] as? String ?: prevConfig.crashDuelXOutcomeMode,
+                        isRoyalRummyEnabled = data["isRoyalRummyEnabled"] as? Boolean ?: prevConfig.isRoyalRummyEnabled,
+                        isPoolChampsEnabled = data["isPoolChampsEnabled"] as? Boolean ?: prevConfig.isPoolChampsEnabled,
+                        isSnakesNumbersEnabled = data["isSnakesNumbersEnabled"] as? Boolean ?: prevConfig.isSnakesNumbersEnabled,
+                        isBingoSkillEnabled = data["isBingoSkillEnabled"] as? Boolean ?: prevConfig.isBingoSkillEnabled,
+                        isCarromEnabled = data["isCarromEnabled"] as? Boolean ?: prevConfig.isCarromEnabled,
+                        isFruitDartEnabled = data["isFruitDartEnabled"] as? Boolean ?: prevConfig.isFruitDartEnabled,
+                        isSpeedChessEnabled = data["isSpeedChessEnabled"] as? Boolean ?: prevConfig.isSpeedChessEnabled,
+                        isFruitChopEnabled = data["isFruitChopEnabled"] as? Boolean ?: prevConfig.isFruitChopEnabled,
+                        isBlockPuzzleEnabled = data["isBlockPuzzleEnabled"] as? Boolean ?: prevConfig.isBlockPuzzleEnabled,
+                        isSurferSharkEnabled = data["isSurferSharkEnabled"] as? Boolean ?: prevConfig.isSurferSharkEnabled,
+                        lotteryClub91Suite = prevConfig.lotteryClub91Suite.copy(
+                            isDragonGemsEnabled = data["isDragonGemsEnabled"] as? Boolean ?: prevConfig.isDragonGemsEnabled,
+                            isVortexEnabled = data["isVortexEnabled"] as? Boolean ?: prevConfig.isVortexEnabled,
+                            isK3Enabled = data["isK3Enabled"] as? Boolean ?: prevConfig.isK3Enabled,
+                            is5DEnabled = data["is5DEnabled"] as? Boolean ?: prevConfig.is5DEnabled,
+                            isTrxWinEnabled = data["isTrxWinEnabled"] as? Boolean ?: prevConfig.isTrxWinEnabled,
+                            isMotoRacingEnabled = data["isMotoRacingEnabled"] as? Boolean ?: prevConfig.isMotoRacingEnabled,
+                            isLimbo91Enabled = data["isLimbo91Enabled"] as? Boolean ?: prevConfig.isLimbo91Enabled,
+                            isPlinko91Enabled = data["isPlinko91Enabled"] as? Boolean ?: prevConfig.isPlinko91Enabled,
+                            isDice91Enabled = data["isDice91Enabled"] as? Boolean ?: prevConfig.isDice91Enabled,
+                            dragonGemsPlayerWins = data["dragonGemsPlayerWins"] as? Boolean ?: prevConfig.dragonGemsPlayerWins,
+                            dragonGemsOutcomeMode = data["dragonGemsOutcomeMode"] as? String ?: prevConfig.dragonGemsOutcomeMode,
+                            vortexPlayerWins = data["vortexPlayerWins"] as? Boolean ?: prevConfig.vortexPlayerWins,
+                            vortexOutcomeMode = data["vortexOutcomeMode"] as? String ?: prevConfig.vortexOutcomeMode,
+                            k3PlayerWins = data["k3PlayerWins"] as? Boolean ?: prevConfig.k3PlayerWins,
+                            k3OutcomeMode = data["k3OutcomeMode"] as? String ?: prevConfig.k3OutcomeMode,
+                            fiveDPlayerWins = data["fiveDPlayerWins"] as? Boolean ?: prevConfig.fiveDPlayerWins,
+                            fiveDOutcomeMode = data["fiveDOutcomeMode"] as? String ?: prevConfig.fiveDOutcomeMode,
+                            trxWinPlayerWins = data["trxWinPlayerWins"] as? Boolean ?: prevConfig.trxWinPlayerWins,
+                            trxWinOutcomeMode = data["trxWinOutcomeMode"] as? String ?: prevConfig.trxWinOutcomeMode,
+                            motoRacingPlayerWins = data["motoRacingPlayerWins"] as? Boolean ?: prevConfig.motoRacingPlayerWins,
+                            motoRacingOutcomeMode = data["motoRacingOutcomeMode"] as? String ?: prevConfig.motoRacingOutcomeMode,
+                            limbo91PlayerWins = data["limbo91PlayerWins"] as? Boolean ?: prevConfig.limbo91PlayerWins,
+                            limbo91OutcomeMode = data["limbo91OutcomeMode"] as? String ?: prevConfig.limbo91OutcomeMode,
+                            plinko91PlayerWins = data["plinko91PlayerWins"] as? Boolean ?: prevConfig.plinko91PlayerWins,
+                            plinko91OutcomeMode = data["plinko91OutcomeMode"] as? String ?: prevConfig.plinko91OutcomeMode,
+                            dice91PlayerWins = data["dice91PlayerWins"] as? Boolean ?: prevConfig.dice91PlayerWins,
+                            dice91OutcomeMode = data["dice91OutcomeMode"] as? String ?: prevConfig.dice91OutcomeMode
                         ),
-                        damanSuite = _adminConfig.value.damanSuite.copy(
-                            isDamanHiLoEnabled = data["isDamanHiLoEnabled"] as? Boolean ?: _adminConfig.value.isDamanHiLoEnabled,
-                            isDamanGoalEnabled = data["isDamanGoalEnabled"] as? Boolean ?: _adminConfig.value.isDamanGoalEnabled,
-                            isDamanTowerEnabled = data["isDamanTowerEnabled"] as? Boolean ?: _adminConfig.value.isDamanTowerEnabled,
-                            isDamanFishingEnabled = data["isDamanFishingEnabled"] as? Boolean ?: _adminConfig.value.isDamanFishingEnabled,
-                            isDamanKenoEnabled = data["isDamanKenoEnabled"] as? Boolean ?: _adminConfig.value.isDamanKenoEnabled,
-                            isDaman7UpDownEnabled = data["isDaman7UpDownEnabled"] as? Boolean ?: _adminConfig.value.isDaman7UpDownEnabled,
-                            isDamanJhandiMundaEnabled = data["isDamanJhandiMundaEnabled"] as? Boolean ?: _adminConfig.value.isDamanJhandiMundaEnabled,
-                            isDamanCoinFlipEnabled = data["isDamanCoinFlipEnabled"] as? Boolean ?: _adminConfig.value.isDamanCoinFlipEnabled,
-                            damanHiLoPlayerWins = data["damanHiLoPlayerWins"] as? Boolean ?: _adminConfig.value.damanHiLoPlayerWins,
-                            damanHiLoOutcomeMode = data["damanHiLoOutcomeMode"] as? String ?: _adminConfig.value.damanHiLoOutcomeMode,
-                            damanGoalPlayerWins = data["damanGoalPlayerWins"] as? Boolean ?: _adminConfig.value.damanGoalPlayerWins,
-                            damanGoalOutcomeMode = data["damanGoalOutcomeMode"] as? String ?: _adminConfig.value.damanGoalOutcomeMode,
-                            damanTowerPlayerWins = data["damanTowerPlayerWins"] as? Boolean ?: _adminConfig.value.damanTowerPlayerWins,
-                            damanTowerOutcomeMode = data["damanTowerOutcomeMode"] as? String ?: _adminConfig.value.damanTowerOutcomeMode,
-                            damanFishingPlayerWins = data["damanFishingPlayerWins"] as? Boolean ?: _adminConfig.value.damanFishingPlayerWins,
-                            damanFishingOutcomeMode = data["damanFishingOutcomeMode"] as? String ?: _adminConfig.value.damanFishingOutcomeMode,
-                            damanKenoPlayerWins = data["damanKenoPlayerWins"] as? Boolean ?: _adminConfig.value.damanKenoPlayerWins,
-                            damanKenoOutcomeMode = data["damanKenoOutcomeMode"] as? String ?: _adminConfig.value.damanKenoOutcomeMode,
-                            daman7UpDownPlayerWins = data["daman7UpDownPlayerWins"] as? Boolean ?: _adminConfig.value.daman7UpDownPlayerWins,
-                            daman7UpDownOutcomeMode = data["daman7UpDownOutcomeMode"] as? String ?: _adminConfig.value.daman7UpDownOutcomeMode,
-                            damanJhandiMundaPlayerWins = data["damanJhandiMundaPlayerWins"] as? Boolean ?: _adminConfig.value.damanJhandiMundaPlayerWins,
-                            damanJhandiMundaOutcomeMode = data["damanJhandiMundaOutcomeMode"] as? String ?: _adminConfig.value.damanJhandiMundaOutcomeMode,
-                            damanCoinFlipPlayerWins = data["damanCoinFlipPlayerWins"] as? Boolean ?: _adminConfig.value.damanCoinFlipPlayerWins,
-                            damanCoinFlipOutcomeMode = data["damanCoinFlipOutcomeMode"] as? String ?: _adminConfig.value.damanCoinFlipOutcomeMode
+                        damanSuite = prevConfig.damanSuite.copy(
+                            isDamanHiLoEnabled = data["isDamanHiLoEnabled"] as? Boolean ?: prevConfig.isDamanHiLoEnabled,
+                            isDamanGoalEnabled = data["isDamanGoalEnabled"] as? Boolean ?: prevConfig.isDamanGoalEnabled,
+                            isDamanTowerEnabled = data["isDamanTowerEnabled"] as? Boolean ?: prevConfig.isDamanTowerEnabled,
+                            isDamanFishingEnabled = data["isDamanFishingEnabled"] as? Boolean ?: prevConfig.isDamanFishingEnabled,
+                            isDamanKenoEnabled = data["isDamanKenoEnabled"] as? Boolean ?: prevConfig.isDamanKenoEnabled,
+                            isDaman7UpDownEnabled = data["isDaman7UpDownEnabled"] as? Boolean ?: prevConfig.isDaman7UpDownEnabled,
+                            isDamanJhandiMundaEnabled = data["isDamanJhandiMundaEnabled"] as? Boolean ?: prevConfig.isDamanJhandiMundaEnabled,
+                            isDamanCoinFlipEnabled = data["isDamanCoinFlipEnabled"] as? Boolean ?: prevConfig.isDamanCoinFlipEnabled,
+                            damanHiLoPlayerWins = data["damanHiLoPlayerWins"] as? Boolean ?: prevConfig.damanHiLoPlayerWins,
+                            damanHiLoOutcomeMode = data["damanHiLoOutcomeMode"] as? String ?: prevConfig.damanHiLoOutcomeMode,
+                            damanGoalPlayerWins = data["damanGoalPlayerWins"] as? Boolean ?: prevConfig.damanGoalPlayerWins,
+                            damanGoalOutcomeMode = data["damanGoalOutcomeMode"] as? String ?: prevConfig.damanGoalOutcomeMode,
+                            damanTowerPlayerWins = data["damanTowerPlayerWins"] as? Boolean ?: prevConfig.damanTowerPlayerWins,
+                            damanTowerOutcomeMode = data["damanTowerOutcomeMode"] as? String ?: prevConfig.damanTowerOutcomeMode,
+                            damanFishingPlayerWins = data["damanFishingPlayerWins"] as? Boolean ?: prevConfig.damanFishingPlayerWins,
+                            damanFishingOutcomeMode = data["damanFishingOutcomeMode"] as? String ?: prevConfig.damanFishingOutcomeMode,
+                            damanKenoPlayerWins = data["damanKenoPlayerWins"] as? Boolean ?: prevConfig.damanKenoPlayerWins,
+                            damanKenoOutcomeMode = data["damanKenoOutcomeMode"] as? String ?: prevConfig.damanKenoOutcomeMode,
+                            daman7UpDownPlayerWins = data["daman7UpDownPlayerWins"] as? Boolean ?: prevConfig.daman7UpDownPlayerWins,
+                            daman7UpDownOutcomeMode = data["daman7UpDownOutcomeMode"] as? String ?: prevConfig.daman7UpDownOutcomeMode,
+                            damanJhandiMundaPlayerWins = data["damanJhandiMundaPlayerWins"] as? Boolean ?: prevConfig.damanJhandiMundaPlayerWins,
+                            damanJhandiMundaOutcomeMode = data["damanJhandiMundaOutcomeMode"] as? String ?: prevConfig.damanJhandiMundaOutcomeMode,
+                            damanCoinFlipPlayerWins = data["damanCoinFlipPlayerWins"] as? Boolean ?: prevConfig.damanCoinFlipPlayerWins,
+                            damanCoinFlipOutcomeMode = data["damanCoinFlipOutcomeMode"] as? String ?: prevConfig.damanCoinFlipOutcomeMode
                         ),
-                        winfixSuite = _adminConfig.value.winfixSuite.copy(
-                            isWinfixExchangeEnabled = data["isWinfixExchangeEnabled"] as? Boolean ?: _adminConfig.value.isWinfixExchangeEnabled,
-                            isWinfixAaaEnabled = data["isWinfixAaaEnabled"] as? Boolean ?: _adminConfig.value.isWinfixAaaEnabled,
-                            isWinfix32CardsEnabled = data["isWinfix32CardsEnabled"] as? Boolean ?: _adminConfig.value.isWinfix32CardsEnabled,
-                            isWinfixTp2020Enabled = data["isWinfixTp2020Enabled"] as? Boolean ?: _adminConfig.value.isWinfixTp2020Enabled,
-                            isWinfixAndarBaharEnabled = data["isWinfixAndarBaharEnabled"] as? Boolean ?: _adminConfig.value.isWinfixAndarBaharEnabled,
-                            isWinfixLucky7Enabled = data["isWinfixLucky7Enabled"] as? Boolean ?: _adminConfig.value.isWinfixLucky7Enabled,
-                            isWinfixWorliMatkaEnabled = data["isWinfixWorliMatkaEnabled"] as? Boolean ?: _adminConfig.value.isWinfixWorliMatkaEnabled,
-                            isWinfixBaccaratEnabled = data["isWinfixBaccaratEnabled"] as? Boolean ?: _adminConfig.value.isWinfixBaccaratEnabled,
-                            winfixExchangePlayerWins = data["winfixExchangePlayerWins"] as? Boolean ?: _adminConfig.value.winfixExchangePlayerWins,
-                            winfixExchangeOutcomeMode = data["winfixExchangeOutcomeMode"] as? String ?: _adminConfig.value.winfixExchangeOutcomeMode,
-                            winfixAaaPlayerWins = data["winfixAaaPlayerWins"] as? Boolean ?: _adminConfig.value.winfixAaaPlayerWins,
-                            winfixAaaOutcomeMode = data["winfixAaaOutcomeMode"] as? String ?: _adminConfig.value.winfixAaaOutcomeMode,
-                            winfix32CardsPlayerWins = data["winfix32CardsPlayerWins"] as? Boolean ?: _adminConfig.value.winfix32CardsPlayerWins,
-                            winfix32CardsOutcomeMode = data["winfix32CardsOutcomeMode"] as? String ?: _adminConfig.value.winfix32CardsOutcomeMode,
-                            winfixTp2020PlayerWins = data["winfixTp2020PlayerWins"] as? Boolean ?: _adminConfig.value.winfixTp2020PlayerWins,
-                            winfixTp2020OutcomeMode = data["winfixTp2020OutcomeMode"] as? String ?: _adminConfig.value.winfixTp2020OutcomeMode,
-                            winfixAndarBaharPlayerWins = data["winfixAndarBaharPlayerWins"] as? Boolean ?: _adminConfig.value.winfixAndarBaharPlayerWins,
-                            winfixAndarBaharOutcomeMode = data["winfixAndarBaharOutcomeMode"] as? String ?: _adminConfig.value.winfixAndarBaharOutcomeMode,
-                            winfixLucky7PlayerWins = data["winfixLucky7PlayerWins"] as? Boolean ?: _adminConfig.value.winfixLucky7PlayerWins,
-                            winfixLucky7OutcomeMode = data["winfixLucky7OutcomeMode"] as? String ?: _adminConfig.value.winfixLucky7OutcomeMode,
-                            winfixWorliMatkaPlayerWins = data["winfixWorliMatkaPlayerWins"] as? Boolean ?: _adminConfig.value.winfixWorliMatkaPlayerWins,
-                            winfixWorliMatkaOutcomeMode = data["winfixWorliMatkaOutcomeMode"] as? String ?: _adminConfig.value.winfixWorliMatkaOutcomeMode,
-                            winfixBaccaratPlayerWins = data["winfixBaccaratPlayerWins"] as? Boolean ?: _adminConfig.value.winfixBaccaratPlayerWins,
-                            winfixBaccaratOutcomeMode = data["winfixBaccaratOutcomeMode"] as? String ?: _adminConfig.value.winfixBaccaratOutcomeMode
+                        winfixSuite = prevConfig.winfixSuite.copy(
+                            isWinfixExchangeEnabled = data["isWinfixExchangeEnabled"] as? Boolean ?: prevConfig.isWinfixExchangeEnabled,
+                            isWinfixAaaEnabled = data["isWinfixAaaEnabled"] as? Boolean ?: prevConfig.isWinfixAaaEnabled,
+                            isWinfix32CardsEnabled = data["isWinfix32CardsEnabled"] as? Boolean ?: prevConfig.isWinfix32CardsEnabled,
+                            isWinfixTp2020Enabled = data["isWinfixTp2020Enabled"] as? Boolean ?: prevConfig.isWinfixTp2020Enabled,
+                            isWinfixAndarBaharEnabled = data["isWinfixAndarBaharEnabled"] as? Boolean ?: prevConfig.isWinfixAndarBaharEnabled,
+                            isWinfixLucky7Enabled = data["isWinfixLucky7Enabled"] as? Boolean ?: prevConfig.isWinfixLucky7Enabled,
+                            isWinfixWorliMatkaEnabled = data["isWinfixWorliMatkaEnabled"] as? Boolean ?: prevConfig.isWinfixWorliMatkaEnabled,
+                            isWinfixBaccaratEnabled = data["isWinfixBaccaratEnabled"] as? Boolean ?: prevConfig.isWinfixBaccaratEnabled,
+                            winfixExchangePlayerWins = data["winfixExchangePlayerWins"] as? Boolean ?: prevConfig.winfixExchangePlayerWins,
+                            winfixExchangeOutcomeMode = data["winfixExchangeOutcomeMode"] as? String ?: prevConfig.winfixExchangeOutcomeMode,
+                            winfixAaaPlayerWins = data["winfixAaaPlayerWins"] as? Boolean ?: prevConfig.winfixAaaPlayerWins,
+                            winfixAaaOutcomeMode = data["winfixAaaOutcomeMode"] as? String ?: prevConfig.winfixAaaOutcomeMode,
+                            winfix32CardsPlayerWins = data["winfix32CardsPlayerWins"] as? Boolean ?: prevConfig.winfix32CardsPlayerWins,
+                            winfix32CardsOutcomeMode = data["winfix32CardsOutcomeMode"] as? String ?: prevConfig.winfix32CardsOutcomeMode,
+                            winfixTp2020PlayerWins = data["winfixTp2020PlayerWins"] as? Boolean ?: prevConfig.winfixTp2020PlayerWins,
+                            winfixTp2020OutcomeMode = data["winfixTp2020OutcomeMode"] as? String ?: prevConfig.winfixTp2020OutcomeMode,
+                            winfixAndarBaharPlayerWins = data["winfixAndarBaharPlayerWins"] as? Boolean ?: prevConfig.winfixAndarBaharPlayerWins,
+                            winfixAndarBaharOutcomeMode = data["winfixAndarBaharOutcomeMode"] as? String ?: prevConfig.winfixAndarBaharOutcomeMode,
+                            winfixLucky7PlayerWins = data["winfixLucky7PlayerWins"] as? Boolean ?: prevConfig.winfixLucky7PlayerWins,
+                            winfixLucky7OutcomeMode = data["winfixLucky7OutcomeMode"] as? String ?: prevConfig.winfixLucky7OutcomeMode,
+                            winfixWorliMatkaPlayerWins = data["winfixWorliMatkaPlayerWins"] as? Boolean ?: prevConfig.winfixWorliMatkaPlayerWins,
+                            winfixWorliMatkaOutcomeMode = data["winfixWorliMatkaOutcomeMode"] as? String ?: prevConfig.winfixWorliMatkaOutcomeMode,
+                            winfixBaccaratPlayerWins = data["winfixBaccaratPlayerWins"] as? Boolean ?: prevConfig.winfixBaccaratPlayerWins,
+                            winfixBaccaratOutcomeMode = data["winfixBaccaratOutcomeMode"] as? String ?: prevConfig.winfixBaccaratOutcomeMode
                         ),
                         masterPin = run {
                             val rawCloudPin = (data["masterPinHash"] as? String)?.takeIf { SecurityCryptoHelper.isHashedPin(it) }
                                 ?: (data["masterPin"] as? String)?.takeIf { it.length == 4 || SecurityCryptoHelper.isHashedPin(it) }
                             when {
-                                rawCloudPin == null -> _adminConfig.value.masterPin
+                                rawCloudPin == null -> prevConfig.masterPin
                                 SecurityCryptoHelper.isHashedPin(rawCloudPin) -> rawCloudPin
+                                SecurityCryptoHelper.verifyPin(rawCloudPin, prevConfig.masterPin) -> prevConfig.masterPin
                                 else -> SecurityCryptoHelper.hashPin(rawCloudPin)
                             }
                         },
@@ -2852,185 +2896,185 @@ class GameRepository private constructor(private val context: Context) {
                         isDailyBonusEnabled = isDailyBonus,
 
                         // All Games Outcome Rigging & Player Wins (खिलाड़ी जीतेगा YES / हारेगा NO)
-                        aviatorPlayerWins = data["aviatorPlayerWins"] as? Boolean ?: _adminConfig.value.aviatorPlayerWins,
-                        aviatorOutcomeMode = data["aviatorOutcomeMode"] as? String ?: _adminConfig.value.aviatorOutcomeMode,
-                        isAviatorAutoCrashAboveEnabled = data["isAviatorAutoCrashAboveEnabled"] as? Boolean ?: _adminConfig.value.isAviatorAutoCrashAboveEnabled,
-                        aviatorAutoCrashAboveAmount = (data["aviatorAutoCrashAboveAmount"] as? Number)?.toDouble() ?: _adminConfig.value.aviatorAutoCrashAboveAmount,
-                        aviatorAutoCrashTargetValue = (data["aviatorAutoCrashTargetValue"] as? Number)?.toDouble() ?: _adminConfig.value.aviatorAutoCrashTargetValue,
-                        isThreeCrashOneHighPatternEnabled = data["isThreeCrashOneHighPatternEnabled"] as? Boolean ?: _adminConfig.value.isThreeCrashOneHighPatternEnabled,
-                        aviatorCrashPatternCount = ((data["aviatorCrashPatternCount"] as? Number)?.toInt() ?: _adminConfig.value.aviatorCrashPatternCount).coerceIn(1, 10),
-                        autoKillPlayer = data["autoKillPlayer"] as? Boolean ?: _adminConfig.value.autoKillPlayer,
-                        aviatorStealthLossEnabled = data["aviatorStealthLossEnabled"] as? Boolean ?: _adminConfig.value.aviatorStealthLossEnabled,
-                        aviatorCrashOnCashoutTap = data["aviatorCrashOnCashoutTap"] as? Boolean ?: _adminConfig.value.aviatorCrashOnCashoutTap,
-                        aviatorStealthMaxMult = ((data["aviatorStealthMaxMult"] as? Number)?.toDouble() ?: _adminConfig.value.aviatorStealthMaxMult).coerceIn(1.15, 2.50),
-                        aviatorStealthStrategy = (data["aviatorStealthStrategy"] as? String)?.takeIf { it.isNotBlank() } ?: _adminConfig.value.aviatorStealthStrategy,
+                        aviatorPlayerWins = data["aviatorPlayerWins"] as? Boolean ?: prevConfig.aviatorPlayerWins,
+                        aviatorOutcomeMode = data["aviatorOutcomeMode"] as? String ?: prevConfig.aviatorOutcomeMode,
+                        isAviatorAutoCrashAboveEnabled = data["isAviatorAutoCrashAboveEnabled"] as? Boolean ?: prevConfig.isAviatorAutoCrashAboveEnabled,
+                        aviatorAutoCrashAboveAmount = (data["aviatorAutoCrashAboveAmount"] as? Number)?.toDouble() ?: prevConfig.aviatorAutoCrashAboveAmount,
+                        aviatorAutoCrashTargetValue = (data["aviatorAutoCrashTargetValue"] as? Number)?.toDouble() ?: prevConfig.aviatorAutoCrashTargetValue,
+                        isThreeCrashOneHighPatternEnabled = data["isThreeCrashOneHighPatternEnabled"] as? Boolean ?: prevConfig.isThreeCrashOneHighPatternEnabled,
+                        aviatorCrashPatternCount = ((data["aviatorCrashPatternCount"] as? Number)?.toInt() ?: prevConfig.aviatorCrashPatternCount).coerceIn(1, 10),
+                        autoKillPlayer = data["autoKillPlayer"] as? Boolean ?: prevConfig.autoKillPlayer,
+                        aviatorStealthLossEnabled = data["aviatorStealthLossEnabled"] as? Boolean ?: prevConfig.aviatorStealthLossEnabled,
+                        aviatorCrashOnCashoutTap = data["aviatorCrashOnCashoutTap"] as? Boolean ?: prevConfig.aviatorCrashOnCashoutTap,
+                        aviatorStealthMaxMult = ((data["aviatorStealthMaxMult"] as? Number)?.toDouble() ?: prevConfig.aviatorStealthMaxMult).coerceIn(1.15, 2.50),
+                        aviatorStealthStrategy = (data["aviatorStealthStrategy"] as? String)?.takeIf { it.isNotBlank() } ?: prevConfig.aviatorStealthStrategy,
                         providerCrashOverrides = (data["providerCrashOverrides"] as? Map<*, *>)?.entries
                             ?.mapNotNull { (k, v) -> if (k is String && v is Number) k to v.toDouble() else null }
-                            ?.toMap() ?: _adminConfig.value.providerCrashOverrides,
+                            ?.toMap() ?: prevConfig.providerCrashOverrides,
 
-                        bigSmallPlayerWins = data["bigSmallPlayerWins"] as? Boolean ?: _adminConfig.value.bigSmallPlayerWins,
+                        bigSmallPlayerWins = data["bigSmallPlayerWins"] as? Boolean ?: prevConfig.bigSmallPlayerWins,
                         bigSmallOutcomeMode = data["bigSmallOutcomeMode"] as? String
                             ?: (data["bigSmallPlayerWins"] as? Boolean)?.let { if (it) "PLAYER_WIN" else "HOUSE_WIN" }
-                            ?: _adminConfig.value.bigSmallOutcomeMode,
+                            ?: prevConfig.bigSmallOutcomeMode,
                         bigSmallOverride = bigSmallChoice,
                         bigSmallNumberOverride = bigSmallNum,
 
-                        colorParityPlayerWins = data["colorParityPlayerWins"] as? Boolean ?: _adminConfig.value.colorParityPlayerWins,
+                        colorParityPlayerWins = data["colorParityPlayerWins"] as? Boolean ?: prevConfig.colorParityPlayerWins,
                         colorParityOutcomeMode = data["colorParityOutcomeMode"] as? String
                             ?: (data["colorParityPlayerWins"] as? Boolean)?.let { if (it) "PLAYER_WIN" else "HOUSE_WIN" }
-                            ?: _adminConfig.value.colorParityOutcomeMode,
+                            ?: prevConfig.colorParityOutcomeMode,
                         colorPredictionOverride = colorOverride,
                         colorPredictionNumberOverride = numOverride,
 
-                        spinPlayerWins = data["spinPlayerWins"] as? Boolean ?: _adminConfig.value.spinPlayerWins,
+                        spinPlayerWins = data["spinPlayerWins"] as? Boolean ?: prevConfig.spinPlayerWins,
                         spinOutcomeMode = data["spinOutcomeMode"] as? String
                             ?: (data["spinPlayerWins"] as? Boolean)?.let { if (it) "PLAYER_WIN" else "HOUSE_WIN" }
-                            ?: _adminConfig.value.spinOutcomeMode,
+                            ?: prevConfig.spinOutcomeMode,
 
-                        teenPattiPlayerWins = data["teenPattiPlayerWins"] as? Boolean ?: _adminConfig.value.teenPattiPlayerWins,
+                        teenPattiPlayerWins = data["teenPattiPlayerWins"] as? Boolean ?: prevConfig.teenPattiPlayerWins,
                         teenPattiMode = teenPattiMode,
 
-                        dragonTigerPlayerWins = data["dragonTigerPlayerWins"] as? Boolean ?: _adminConfig.value.dragonTigerPlayerWins,
+                        dragonTigerPlayerWins = data["dragonTigerPlayerWins"] as? Boolean ?: prevConfig.dragonTigerPlayerWins,
                         dragonTigerOutcomeMode = data["dragonTigerOutcomeMode"] as? String
                             ?: (data["dragonTigerPlayerWins"] as? Boolean)?.let { if (it) "PLAYER_WIN" else "HOUSE_WIN" }
-                            ?: _adminConfig.value.dragonTigerOutcomeMode,
+                            ?: prevConfig.dragonTigerOutcomeMode,
                         dragonTigerOverride = dragonTiger,
 
-                        carRacingPlayerWins = data["carRacingPlayerWins"] as? Boolean ?: _adminConfig.value.carRacingPlayerWins,
+                        carRacingPlayerWins = data["carRacingPlayerWins"] as? Boolean ?: prevConfig.carRacingPlayerWins,
                         carRacingOutcomeMode = data["carRacingOutcomeMode"] as? String
                             ?: (data["carRacingPlayerWins"] as? Boolean)?.let { if (it) "PLAYER_WIN" else "HOUSE_WIN" }
-                            ?: _adminConfig.value.carRacingOutcomeMode,
+                            ?: prevConfig.carRacingOutcomeMode,
                         carRacingOverride = carRacing,
                         carRacingForcedCrash = (data["carRacingForcedCrash"] as? Number)?.toDouble()?.takeIf { it >= 1.01 },
 
-                        cricketPlayerWins = data["cricketPlayerWins"] as? Boolean ?: _adminConfig.value.cricketPlayerWins,
+                        cricketPlayerWins = data["cricketPlayerWins"] as? Boolean ?: prevConfig.cricketPlayerWins,
                         cricketOutcomeMode = data["cricketOutcomeMode"] as? String
                             ?: (data["cricketPlayerWins"] as? Boolean)?.let { if (it) "PLAYER_WIN" else "HOUSE_WIN" }
-                            ?: _adminConfig.value.cricketOutcomeMode,
+                            ?: prevConfig.cricketOutcomeMode,
                         cricketBallOverride = cricketBall,
 
                         ludoPlayerWins = data["ludoPlayerWins"] as? Boolean ?: (data["ludoRigMode"] == "PLAYER_WIN"),
                         ludoRigMode = try { LudoRigMode.valueOf(data["ludoRigMode"] as? String ?: "BOT_WIN") } catch (_: Exception) { LudoRigMode.BOT_WIN },
                         ludoDiceOverride = (data["ludoDiceOverride"] as? Number)?.toInt()?.takeIf { it in 1..6 },
 
-                        fruitsPlayerWins = data["fruitsPlayerWins"] as? Boolean ?: _adminConfig.value.fruitsPlayerWins,
-                        fruitsOutcomeMode = data["fruitsOutcomeMode"] as? String ?: _adminConfig.value.fruitsOutcomeMode,
+                        fruitsPlayerWins = data["fruitsPlayerWins"] as? Boolean ?: prevConfig.fruitsPlayerWins,
+                        fruitsOutcomeMode = data["fruitsOutcomeMode"] as? String ?: prevConfig.fruitsOutcomeMode,
 
-                        eaglePlayerWins = data["eaglePlayerWins"] as? Boolean ?: _adminConfig.value.eaglePlayerWins,
-                        eagleCrashTarget = (data["eagleCrashTarget"] as? Number)?.toDouble() ?: _adminConfig.value.eagleCrashTarget,
-                        eagleRigMode = data["eagleRigMode"] as? String ?: _adminConfig.value.eagleRigMode,
+                        eaglePlayerWins = data["eaglePlayerWins"] as? Boolean ?: prevConfig.eaglePlayerWins,
+                        eagleCrashTarget = (data["eagleCrashTarget"] as? Number)?.toDouble() ?: prevConfig.eagleCrashTarget,
+                        eagleRigMode = data["eagleRigMode"] as? String ?: prevConfig.eagleRigMode,
 
-                        chickenRoadPlayerWins = data["chickenRoadPlayerWins"] as? Boolean ?: _adminConfig.value.chickenRoadPlayerWins,
+                        chickenRoadPlayerWins = data["chickenRoadPlayerWins"] as? Boolean ?: prevConfig.chickenRoadPlayerWins,
                         chickenRoadOutcomeMode = data["chickenRoadOutcomeMode"] as? String
                             ?: (data["chickenRoadPlayerWins"] as? Boolean)?.let { if (it) "PLAYER_WIN" else "HOUSE_WIN" }
-                            ?: _adminConfig.value.chickenRoadOutcomeMode,
-                        chickenSafeLanes = (data["chickenSafeLanes"] as? Number)?.toInt() ?: _adminConfig.value.chickenSafeLanes,
+                            ?: prevConfig.chickenRoadOutcomeMode,
+                        chickenSafeLanes = (data["chickenSafeLanes"] as? Number)?.toInt() ?: prevConfig.chickenSafeLanes,
 
-                        minesPlayerWins = data["minesPlayerWins"] as? Boolean ?: _adminConfig.value.minesPlayerWins,
-                        minesRigMode = data["minesRigMode"] as? String ?: _adminConfig.value.minesRigMode,
+                        minesPlayerWins = data["minesPlayerWins"] as? Boolean ?: prevConfig.minesPlayerWins,
+                        minesRigMode = data["minesRigMode"] as? String ?: prevConfig.minesRigMode,
 
-                        balloonPlayerWins = data["balloonPlayerWins"] as? Boolean ?: _adminConfig.value.balloonPlayerWins,
+                        balloonPlayerWins = data["balloonPlayerWins"] as? Boolean ?: prevConfig.balloonPlayerWins,
                         balloonOutcomeMode = data["balloonOutcomeMode"] as? String
                             ?: (data["balloonPlayerWins"] as? Boolean)?.let { if (it) "PLAYER_WIN" else "HOUSE_WIN" }
-                            ?: _adminConfig.value.balloonOutcomeMode,
-                        balloonPopTarget = (data["balloonPopTarget"] as? Number)?.toDouble() ?: _adminConfig.value.balloonPopTarget,
+                            ?: prevConfig.balloonOutcomeMode,
+                        balloonPopTarget = (data["balloonPopTarget"] as? Number)?.toDouble() ?: prevConfig.balloonPopTarget,
 
-                        fortuneCatchPlayerWins = data["fortuneCatchPlayerWins"] as? Boolean ?: _adminConfig.value.fortuneCatchPlayerWins,
+                        fortuneCatchPlayerWins = data["fortuneCatchPlayerWins"] as? Boolean ?: prevConfig.fortuneCatchPlayerWins,
                         fortuneCatchOutcomeMode = data["fortuneCatchOutcomeMode"] as? String
                             ?: (data["fortuneCatchPlayerWins"] as? Boolean)?.let { if (it) "PLAYER_WIN" else "HOUSE_WIN" }
-                            ?: _adminConfig.value.fortuneCatchOutcomeMode,
-                        fortuneCatchMultiplier = (data["fortuneCatchMultiplier"] as? Number)?.toDouble() ?: _adminConfig.value.fortuneCatchMultiplier,
+                            ?: prevConfig.fortuneCatchOutcomeMode,
+                        fortuneCatchMultiplier = (data["fortuneCatchMultiplier"] as? Number)?.toDouble() ?: prevConfig.fortuneCatchMultiplier,
 
-                        rollxSpinPlayerWins = data["rollxSpinPlayerWins"] as? Boolean ?: _adminConfig.value.rollxSpinPlayerWins,
+                        rollxSpinPlayerWins = data["rollxSpinPlayerWins"] as? Boolean ?: prevConfig.rollxSpinPlayerWins,
                         rollxSpinOutcomeMode = data["rollxSpinOutcomeMode"] as? String
                             ?: (data["rollxSpinPlayerWins"] as? Boolean)?.let { if (it) "PLAYER_WIN" else "HOUSE_WIN" }
-                            ?: _adminConfig.value.rollxSpinOutcomeMode,
-                        rollxSpinWinningSector = (data["rollxSpinWinningSector"] as? Number)?.toInt() ?: _adminConfig.value.rollxSpinWinningSector,
+                            ?: prevConfig.rollxSpinOutcomeMode,
+                        rollxSpinWinningSector = (data["rollxSpinWinningSector"] as? Number)?.toInt() ?: prevConfig.rollxSpinWinningSector,
 
-                        multiHot5PlayerWins = data["multiHot5PlayerWins"] as? Boolean ?: _adminConfig.value.multiHot5PlayerWins,
-                        multiHot5Mode = data["multiHot5Mode"] as? String ?: _adminConfig.value.multiHot5Mode,
+                        multiHot5PlayerWins = data["multiHot5PlayerWins"] as? Boolean ?: prevConfig.multiHot5PlayerWins,
+                        multiHot5Mode = data["multiHot5Mode"] as? String ?: prevConfig.multiHot5Mode,
 
-                        mineIslandPlayerWins = data["mineIslandPlayerWins"] as? Boolean ?: _adminConfig.value.mineIslandPlayerWins,
+                        mineIslandPlayerWins = data["mineIslandPlayerWins"] as? Boolean ?: prevConfig.mineIslandPlayerWins,
                         mineIslandOutcomeMode = data["mineIslandOutcomeMode"] as? String
                             ?: (data["mineIslandPlayerWins"] as? Boolean)?.let { if (it) "PLAYER_WIN" else "HOUSE_WIN" }
-                            ?: _adminConfig.value.mineIslandOutcomeMode,
-                        mineIslandSafeIslands = (data["mineIslandSafeIslands"] as? Number)?.toInt() ?: _adminConfig.value.mineIslandSafeIslands,
+                            ?: prevConfig.mineIslandOutcomeMode,
+                        mineIslandSafeIslands = (data["mineIslandSafeIslands"] as? Number)?.toInt() ?: prevConfig.mineIslandSafeIslands,
 
-                        liveCasinoPlayerWins = data["liveCasinoPlayerWins"] as? Boolean ?: _adminConfig.value.liveCasinoPlayerWins,
+                        liveCasinoPlayerWins = data["liveCasinoPlayerWins"] as? Boolean ?: prevConfig.liveCasinoPlayerWins,
                         liveCasinoOutcomeMode = data["liveCasinoOutcomeMode"] as? String
-                            ?: if (data["liveCasinoPlayerWins"] as? Boolean == true) "PLAYER_WIN" else _adminConfig.value.liveCasinoOutcomeMode,
+                            ?: if (data["liveCasinoPlayerWins"] as? Boolean == true) "PLAYER_WIN" else prevConfig.liveCasinoOutcomeMode,
                         disabledCasinoTables = (data["disabledCasinoTables"] as? List<*>)?.mapNotNull { it as? String }
-                            ?: _adminConfig.value.disabledCasinoTables,
+                            ?: prevConfig.disabledCasinoTables,
                         casinoTableOutcomes = (data["casinoTableOutcomes"] as? Map<*, *>)?.entries
                             ?.mapNotNull { (k, v) -> if (k is String && v is String) k to v else null }
-                            ?.toMap() ?: _adminConfig.value.casinoTableOutcomes,
+                            ?.toMap() ?: prevConfig.casinoTableOutcomes,
 
-                        hotCricketPlayerWins = data["hotCricketPlayerWins"] as? Boolean ?: _adminConfig.value.hotCricketPlayerWins,
-                        hotCricketOutcomeMode = data["hotCricketOutcomeMode"] as? String ?: _adminConfig.value.hotCricketOutcomeMode,
-                        hotCricketFixedCrash = (data["hotCricketFixedCrash"] as? Number)?.toDouble() ?: _adminConfig.value.hotCricketFixedCrash,
+                        hotCricketPlayerWins = data["hotCricketPlayerWins"] as? Boolean ?: prevConfig.hotCricketPlayerWins,
+                        hotCricketOutcomeMode = data["hotCricketOutcomeMode"] as? String ?: prevConfig.hotCricketOutcomeMode,
+                        hotCricketFixedCrash = (data["hotCricketFixedCrash"] as? Number)?.toDouble() ?: prevConfig.hotCricketFixedCrash,
 
-                        trainXPlayerWins = data["trainXPlayerWins"] as? Boolean ?: _adminConfig.value.trainXPlayerWins,
-                        trainXOutcomeMode = data["trainXOutcomeMode"] as? String ?: _adminConfig.value.trainXOutcomeMode,
+                        trainXPlayerWins = data["trainXPlayerWins"] as? Boolean ?: prevConfig.trainXPlayerWins,
+                        trainXOutcomeMode = data["trainXOutcomeMode"] as? String ?: prevConfig.trainXOutcomeMode,
 
-                        tornadoRoulettePlayerWins = data["tornadoRoulettePlayerWins"] as? Boolean ?: _adminConfig.value.tornadoRoulettePlayerWins,
-                        tornadoRouletteOutcomeMode = data["tornadoRouletteOutcomeMode"] as? String ?: _adminConfig.value.tornadoRouletteOutcomeMode,
-                        tornadoRouletteForcedNumber = (data["tornadoRouletteForcedNumber"] as? Number)?.toInt() ?: _adminConfig.value.tornadoRouletteForcedNumber,
+                        tornadoRoulettePlayerWins = data["tornadoRoulettePlayerWins"] as? Boolean ?: prevConfig.tornadoRoulettePlayerWins,
+                        tornadoRouletteOutcomeMode = data["tornadoRouletteOutcomeMode"] as? String ?: prevConfig.tornadoRouletteOutcomeMode,
+                        tornadoRouletteForcedNumber = (data["tornadoRouletteForcedNumber"] as? Number)?.toInt() ?: prevConfig.tornadoRouletteForcedNumber,
 
-                        carXPlayerWins = data["carXPlayerWins"] as? Boolean ?: _adminConfig.value.carXPlayerWins,
-                        carXOutcomeMode = data["carXOutcomeMode"] as? String ?: _adminConfig.value.carXOutcomeMode,
+                        carXPlayerWins = data["carXPlayerWins"] as? Boolean ?: prevConfig.carXPlayerWins,
+                        carXOutcomeMode = data["carXOutcomeMode"] as? String ?: prevConfig.carXOutcomeMode,
 
-                        bichoPlayerWins = data["bichoPlayerWins"] as? Boolean ?: _adminConfig.value.bichoPlayerWins,
-                        bichoOutcomeMode = data["bichoOutcomeMode"] as? String ?: _adminConfig.value.bichoOutcomeMode,
-                        bichoForcedAnimal = (data["bichoForcedAnimal"] as? Number)?.toInt() ?: _adminConfig.value.bichoForcedAnimal,
+                        bichoPlayerWins = data["bichoPlayerWins"] as? Boolean ?: prevConfig.bichoPlayerWins,
+                        bichoOutcomeMode = data["bichoOutcomeMode"] as? String ?: prevConfig.bichoOutcomeMode,
+                        bichoForcedAnimal = (data["bichoForcedAnimal"] as? Number)?.toInt() ?: prevConfig.bichoForcedAnimal,
 
-                        rollxSmartPlayerWins = data["rollxSmartPlayerWins"] as? Boolean ?: _adminConfig.value.rollxSmartPlayerWins,
-                        rollxSmartOutcomeMode = data["rollxSmartOutcomeMode"] as? String ?: _adminConfig.value.rollxSmartOutcomeMode,
+                        rollxSmartPlayerWins = data["rollxSmartPlayerWins"] as? Boolean ?: prevConfig.rollxSmartPlayerWins,
+                        rollxSmartOutcomeMode = data["rollxSmartOutcomeMode"] as? String ?: prevConfig.rollxSmartOutcomeMode,
 
-                        tripleChancePlayerWins = data["tripleChancePlayerWins"] as? Boolean ?: _adminConfig.value.tripleChancePlayerWins,
-                        tripleChanceOutcomeMode = data["tripleChanceOutcomeMode"] as? String ?: _adminConfig.value.tripleChanceOutcomeMode,
-                        tripleChanceForcedCode = data["tripleChanceForcedCode"] as? String ?: _adminConfig.value.tripleChanceForcedCode,
+                        tripleChancePlayerWins = data["tripleChancePlayerWins"] as? Boolean ?: prevConfig.tripleChancePlayerWins,
+                        tripleChanceOutcomeMode = data["tripleChanceOutcomeMode"] as? String ?: prevConfig.tripleChanceOutcomeMode,
+                        tripleChanceForcedCode = data["tripleChanceForcedCode"] as? String ?: prevConfig.tripleChanceForcedCode,
 
-                        miniRoulettePlayerWins = data["miniRoulettePlayerWins"] as? Boolean ?: _adminConfig.value.miniRoulettePlayerWins,
-                        miniRouletteOutcomeMode = data["miniRouletteOutcomeMode"] as? String ?: _adminConfig.value.miniRouletteOutcomeMode,
-                        miniRouletteForcedNumber = (data["miniRouletteForcedNumber"] as? Number)?.toInt() ?: _adminConfig.value.miniRouletteForcedNumber,
+                        miniRoulettePlayerWins = data["miniRoulettePlayerWins"] as? Boolean ?: prevConfig.miniRoulettePlayerWins,
+                        miniRouletteOutcomeMode = data["miniRouletteOutcomeMode"] as? String ?: prevConfig.miniRouletteOutcomeMode,
+                        miniRouletteForcedNumber = (data["miniRouletteForcedNumber"] as? Number)?.toInt() ?: prevConfig.miniRouletteForcedNumber,
 
-                        fishPrawnCrabPlayerWins = data["fishPrawnCrabPlayerWins"] as? Boolean ?: _adminConfig.value.fishPrawnCrabPlayerWins,
-                        fishPrawnCrabOutcomeMode = data["fishPrawnCrabOutcomeMode"] as? String ?: _adminConfig.value.fishPrawnCrabOutcomeMode,
+                        fishPrawnCrabPlayerWins = data["fishPrawnCrabPlayerWins"] as? Boolean ?: prevConfig.fishPrawnCrabPlayerWins,
+                        fishPrawnCrabOutcomeMode = data["fishPrawnCrabOutcomeMode"] as? String ?: prevConfig.fishPrawnCrabOutcomeMode,
 
-                        pokerRoulettePlayerWins = data["pokerRoulettePlayerWins"] as? Boolean ?: _adminConfig.value.pokerRoulettePlayerWins,
-                        pokerRouletteOutcomeMode = data["pokerRouletteOutcomeMode"] as? String ?: _adminConfig.value.pokerRouletteOutcomeMode,
+                        pokerRoulettePlayerWins = data["pokerRoulettePlayerWins"] as? Boolean ?: prevConfig.pokerRoulettePlayerWins,
+                        pokerRouletteOutcomeMode = data["pokerRouletteOutcomeMode"] as? String ?: prevConfig.pokerRouletteOutcomeMode,
 
-                        royalRummyPlayerWins = data["royalRummyPlayerWins"] as? Boolean ?: _adminConfig.value.royalRummyPlayerWins,
-                        royalRummyOutcomeMode = data["royalRummyOutcomeMode"] as? String ?: _adminConfig.value.royalRummyOutcomeMode,
-                        poolChampsPlayerWins = data["poolChampsPlayerWins"] as? Boolean ?: _adminConfig.value.poolChampsPlayerWins,
-                        poolChampsOutcomeMode = data["poolChampsOutcomeMode"] as? String ?: _adminConfig.value.poolChampsOutcomeMode,
-                        snakesNumbersPlayerWins = data["snakesNumbersPlayerWins"] as? Boolean ?: _adminConfig.value.snakesNumbersPlayerWins,
-                        snakesNumbersOutcomeMode = data["snakesNumbersOutcomeMode"] as? String ?: _adminConfig.value.snakesNumbersOutcomeMode,
-                        bingoSkillPlayerWins = data["bingoSkillPlayerWins"] as? Boolean ?: _adminConfig.value.bingoSkillPlayerWins,
-                        bingoSkillOutcomeMode = data["bingoSkillOutcomeMode"] as? String ?: _adminConfig.value.bingoSkillOutcomeMode,
-                        carromPlayerWins = data["carromPlayerWins"] as? Boolean ?: _adminConfig.value.carromPlayerWins,
-                        carromOutcomeMode = data["carromOutcomeMode"] as? String ?: _adminConfig.value.carromOutcomeMode,
-                        fruitDartPlayerWins = data["fruitDartPlayerWins"] as? Boolean ?: _adminConfig.value.fruitDartPlayerWins,
-                        fruitDartOutcomeMode = data["fruitDartOutcomeMode"] as? String ?: _adminConfig.value.fruitDartOutcomeMode,
-                        speedChessPlayerWins = data["speedChessPlayerWins"] as? Boolean ?: _adminConfig.value.speedChessPlayerWins,
-                        speedChessOutcomeMode = data["speedChessOutcomeMode"] as? String ?: _adminConfig.value.speedChessOutcomeMode,
-                        fruitChopPlayerWins = data["fruitChopPlayerWins"] as? Boolean ?: _adminConfig.value.fruitChopPlayerWins,
-                        fruitChopOutcomeMode = data["fruitChopOutcomeMode"] as? String ?: _adminConfig.value.fruitChopOutcomeMode,
-                        blockPuzzlePlayerWins = data["blockPuzzlePlayerWins"] as? Boolean ?: _adminConfig.value.blockPuzzlePlayerWins,
-                        blockPuzzleOutcomeMode = data["blockPuzzleOutcomeMode"] as? String ?: _adminConfig.value.blockPuzzleOutcomeMode,
-                        surferSharkPlayerWins = data["surferSharkPlayerWins"] as? Boolean ?: _adminConfig.value.surferSharkPlayerWins,
-                        surferSharkOutcomeMode = data["surferSharkOutcomeMode"] as? String ?: _adminConfig.value.surferSharkOutcomeMode,
+                        royalRummyPlayerWins = data["royalRummyPlayerWins"] as? Boolean ?: prevConfig.royalRummyPlayerWins,
+                        royalRummyOutcomeMode = data["royalRummyOutcomeMode"] as? String ?: prevConfig.royalRummyOutcomeMode,
+                        poolChampsPlayerWins = data["poolChampsPlayerWins"] as? Boolean ?: prevConfig.poolChampsPlayerWins,
+                        poolChampsOutcomeMode = data["poolChampsOutcomeMode"] as? String ?: prevConfig.poolChampsOutcomeMode,
+                        snakesNumbersPlayerWins = data["snakesNumbersPlayerWins"] as? Boolean ?: prevConfig.snakesNumbersPlayerWins,
+                        snakesNumbersOutcomeMode = data["snakesNumbersOutcomeMode"] as? String ?: prevConfig.snakesNumbersOutcomeMode,
+                        bingoSkillPlayerWins = data["bingoSkillPlayerWins"] as? Boolean ?: prevConfig.bingoSkillPlayerWins,
+                        bingoSkillOutcomeMode = data["bingoSkillOutcomeMode"] as? String ?: prevConfig.bingoSkillOutcomeMode,
+                        carromPlayerWins = data["carromPlayerWins"] as? Boolean ?: prevConfig.carromPlayerWins,
+                        carromOutcomeMode = data["carromOutcomeMode"] as? String ?: prevConfig.carromOutcomeMode,
+                        fruitDartPlayerWins = data["fruitDartPlayerWins"] as? Boolean ?: prevConfig.fruitDartPlayerWins,
+                        fruitDartOutcomeMode = data["fruitDartOutcomeMode"] as? String ?: prevConfig.fruitDartOutcomeMode,
+                        speedChessPlayerWins = data["speedChessPlayerWins"] as? Boolean ?: prevConfig.speedChessPlayerWins,
+                        speedChessOutcomeMode = data["speedChessOutcomeMode"] as? String ?: prevConfig.speedChessOutcomeMode,
+                        fruitChopPlayerWins = data["fruitChopPlayerWins"] as? Boolean ?: prevConfig.fruitChopPlayerWins,
+                        fruitChopOutcomeMode = data["fruitChopOutcomeMode"] as? String ?: prevConfig.fruitChopOutcomeMode,
+                        blockPuzzlePlayerWins = data["blockPuzzlePlayerWins"] as? Boolean ?: prevConfig.blockPuzzlePlayerWins,
+                        blockPuzzleOutcomeMode = data["blockPuzzleOutcomeMode"] as? String ?: prevConfig.blockPuzzleOutcomeMode,
+                        surferSharkPlayerWins = data["surferSharkPlayerWins"] as? Boolean ?: prevConfig.surferSharkPlayerWins,
+                        surferSharkOutcomeMode = data["surferSharkOutcomeMode"] as? String ?: prevConfig.surferSharkOutcomeMode,
 
                         otpBackendProxyUrl = if (data.containsKey("otpBackendProxyUrl")) {
                             (data["otpBackendProxyUrl"] as? String).orEmpty().trim()
                                 .takeIf { it.isBlank() || SecurityCryptoHelper.isSafeHttpsUrl(it) }
-                                ?: _adminConfig.value.otpBackendProxyUrl
+                                ?: prevConfig.otpBackendProxyUrl
                         } else {
-                            _adminConfig.value.otpBackendProxyUrl
+                            prevConfig.otpBackendProxyUrl
                         },
-                        isGmailAlertEnabled = data["isGmailAlertEnabled"] as? Boolean ?: _adminConfig.value.isGmailAlertEnabled,
-                        isGmailOtpEnabled = data["isGmailOtpEnabled"] as? Boolean ?: _adminConfig.value.isGmailOtpEnabled,
-                        requireGmailOtpOnLogin = data["requireGmailOtpOnLogin"] as? Boolean ?: _adminConfig.value.requireGmailOtpOnLogin,
+                        isGmailAlertEnabled = data["isGmailAlertEnabled"] as? Boolean ?: prevConfig.isGmailAlertEnabled,
+                        isGmailOtpEnabled = data["isGmailOtpEnabled"] as? Boolean ?: prevConfig.isGmailOtpEnabled,
+                        requireGmailOtpOnLogin = data["requireGmailOtpOnLogin"] as? Boolean ?: prevConfig.requireGmailOtpOnLogin,
                         adminAlertGmail = run {
                             val cloudGmail = (data["adminAlertGmail"] as? String)?.trim().orEmpty()
                             if (cloudGmail.equals("shribhagwanv5@gmail.com", ignoreCase = true) &&
@@ -3044,147 +3088,150 @@ class GameRepository private constructor(private val context: Context) {
                                     .set(hashMapOf("adminAlertGmail" to "techboy8416@gmail.com"), SetOptions.merge())
                                 "techboy8416@gmail.com"
                             } else {
-                                cloudGmail.takeIf { it.isNotBlank() } ?: _adminConfig.value.adminAlertGmail
+                                cloudGmail.takeIf { it.isNotBlank() } ?: prevConfig.adminAlertGmail
                             }
                         },
-                        sendGmailToPlayer = data["sendGmailToPlayer"] as? Boolean ?: _adminConfig.value.sendGmailToPlayer,
-                        sendGmailToAdmin = data["sendGmailToAdmin"] as? Boolean ?: _adminConfig.value.sendGmailToAdmin,
+                        sendGmailToPlayer = data["sendGmailToPlayer"] as? Boolean ?: prevConfig.sendGmailToPlayer,
+                        sendGmailToAdmin = data["sendGmailToAdmin"] as? Boolean ?: prevConfig.sendGmailToAdmin,
                         gmailWebhookUrl = if (data.containsKey("gmailWebhookUrl")) {
                             (data["gmailWebhookUrl"] as? String).orEmpty().trim()
                                 .takeIf { it.isBlank() || SecurityCryptoHelper.isSafeHttpsUrl(it) }
-                                ?: _adminConfig.value.gmailWebhookUrl
+                                ?: prevConfig.gmailWebhookUrl
                         } else {
-                            _adminConfig.value.gmailWebhookUrl
+                            prevConfig.gmailWebhookUrl
                         },
-                        gmailOtpConfig = _adminConfig.value.gmailOtpConfig.copy(
+                        gmailOtpConfig = prevConfig.gmailOtpConfig.copy(
                             provider = (data["gmailOtpProvider"] as? String)?.takeIf { it.isNotBlank() }
-                                ?: _adminConfig.value.gmailOtpProvider,
+                                ?: prevConfig.gmailOtpProvider,
                             otpLength = (data["gmailOtpLength"] as? Number)?.toInt()?.let { if (it == 4) 4 else 6 }
-                                ?: _adminConfig.value.gmailOtpLength,
+                                ?: prevConfig.gmailOtpLength,
                             expiryMinutes = (data["gmailOtpExpiryMinutes"] as? Number)?.toInt()?.coerceIn(1, 30)
-                                ?: _adminConfig.value.gmailOtpExpiryMinutes,
+                                ?: prevConfig.gmailOtpExpiryMinutes,
                             smtpHost = (data["gmailSmtpHost"] as? String)?.takeIf { it.isNotBlank() }
-                                ?: _adminConfig.value.gmailSmtpHost,
+                                ?: prevConfig.gmailSmtpHost,
                             smtpPort = (data["gmailSmtpPort"] as? Number)?.toInt()?.let { if (it == 587) 587 else 465 }
-                                ?: _adminConfig.value.gmailSmtpPort,
+                                ?: prevConfig.gmailSmtpPort,
                             smtpEmail = if (data.containsKey("gmailSmtpEmail")) {
                                 (data["gmailSmtpEmail"] as? String).orEmpty().trim()
                             } else {
-                                _adminConfig.value.gmailSmtpEmail
+                                prevConfig.gmailSmtpEmail
                             },
                             emailApiService = (data["emailApiService"] as? String)?.takeIf { it.isNotBlank() }
-                                ?: _adminConfig.value.emailApiService,
+                                ?: prevConfig.emailApiService,
                             emailApiSenderEmail = if (data.containsKey("emailApiSenderEmail")) {
                                 (data["emailApiSenderEmail"] as? String).orEmpty().trim()
                             } else {
-                                _adminConfig.value.emailApiSenderEmail
+                                prevConfig.emailApiSenderEmail
                             },
                             emailApiDomain = if (data.containsKey("emailApiDomain")) {
                                 (data["emailApiDomain"] as? String).orEmpty().trim()
                             } else {
-                                _adminConfig.value.emailApiDomain
+                                prevConfig.emailApiDomain
                             }
                         ),
 
-                        isWhatsAppOtpEnabled = data["isWhatsAppOtpEnabled"] as? Boolean ?: _adminConfig.value.isWhatsAppOtpEnabled,
-                        requireWhatsAppOtpOnLogin = data["requireWhatsAppOtpOnLogin"] as? Boolean ?: _adminConfig.value.requireWhatsAppOtpOnLogin,
-                        requireWhatsAppOtpOnSignup = data["requireWhatsAppOtpOnSignup"] as? Boolean ?: _adminConfig.value.requireWhatsAppOtpOnSignup,
-                        adminWhatsAppNumber = data["adminWhatsAppNumber"] as? String ?: _adminConfig.value.adminWhatsAppNumber,
+                        isWhatsAppOtpEnabled = data["isWhatsAppOtpEnabled"] as? Boolean ?: prevConfig.isWhatsAppOtpEnabled,
+                        requireWhatsAppOtpOnLogin = data["requireWhatsAppOtpOnLogin"] as? Boolean ?: prevConfig.requireWhatsAppOtpOnLogin,
+                        requireWhatsAppOtpOnSignup = data["requireWhatsAppOtpOnSignup"] as? Boolean ?: prevConfig.requireWhatsAppOtpOnSignup,
+                        adminWhatsAppNumber = data["adminWhatsAppNumber"] as? String ?: prevConfig.adminWhatsAppNumber,
 
-                        isCryptoMiningEnabled = data["isCryptoMiningEnabled"] as? Boolean ?: _adminConfig.value.isCryptoMiningEnabled,
-                        cryptoMonthlyReturnPct = (data["cryptoMonthlyReturnPct"] as? Number)?.toDouble() ?: _adminConfig.value.cryptoMonthlyReturnPct,
-                        withdrawalGstPercent = (data["withdrawalGstPercent"] as? Number)?.toDouble() ?: _adminConfig.value.withdrawalGstPercent,
+                        isCryptoMiningEnabled = data["isCryptoMiningEnabled"] as? Boolean ?: prevConfig.isCryptoMiningEnabled,
+                        cryptoMonthlyReturnPct = (data["cryptoMonthlyReturnPct"] as? Number)?.toDouble() ?: prevConfig.cryptoMonthlyReturnPct,
+                        withdrawalGstPercent = (data["withdrawalGstPercent"] as? Number)?.toDouble() ?: prevConfig.withdrawalGstPercent,
                         enabledCryptoCoins = (data["enabledCryptoCoins"] as? List<*>)?.mapNotNull { (it as? String)?.trim()?.uppercase() }
-                            ?.takeIf { it.isNotEmpty() } ?: _adminConfig.value.enabledCryptoCoins,
-                        isLiveMiningVideoEnabled = data["isLiveMiningVideoEnabled"] as? Boolean ?: _adminConfig.value.isLiveMiningVideoEnabled,
-                        btcLiveStreamUrl = (data["btcLiveStreamUrl"] as? String)?.takeIf { it.isNotBlank() } ?: _adminConfig.value.btcLiveStreamUrl,
-                        btcMiningApyPct = (data["btcMiningApyPct"] as? Number)?.toDouble() ?: _adminConfig.value.btcMiningApyPct,
-                        btcHashrateMultiplier = (data["btcHashrateMultiplier"] as? Number)?.toDouble() ?: _adminConfig.value.btcHashrateMultiplier,
-                        btcPoolDifficultyLabel = (data["btcPoolDifficultyLabel"] as? String)?.takeIf { it.isNotBlank() } ?: _adminConfig.value.btcPoolDifficultyLabel,
+                            ?.takeIf { it.isNotEmpty() } ?: prevConfig.enabledCryptoCoins,
+                        isLiveMiningVideoEnabled = data["isLiveMiningVideoEnabled"] as? Boolean ?: prevConfig.isLiveMiningVideoEnabled,
+                        btcLiveStreamUrl = (data["btcLiveStreamUrl"] as? String)?.takeIf { it.isNotBlank() } ?: prevConfig.btcLiveStreamUrl,
+                        btcMiningApyPct = (data["btcMiningApyPct"] as? Number)?.toDouble() ?: prevConfig.btcMiningApyPct,
+                        btcHashrateMultiplier = (data["btcHashrateMultiplier"] as? Number)?.toDouble() ?: prevConfig.btcHashrateMultiplier,
+                        btcPoolDifficultyLabel = (data["btcPoolDifficultyLabel"] as? String)?.takeIf { it.isNotBlank() } ?: prevConfig.btcPoolDifficultyLabel,
                         customMiningPlans = if (data.containsKey("customMiningPlansJson")) {
                             val rawPlansJson = data["customMiningPlansJson"] as? String
                             if (rawPlansJson.isNullOrBlank()) emptyList()
                             else DashboardPlanCatalog.deserializePlans(rawPlansJson)
                         } else {
-                            _adminConfig.value.customMiningPlans
+                            prevConfig.customMiningPlans
                         },
-                        isENachMandateEnabled = data["isENachMandateEnabled"] as? Boolean ?: _adminConfig.value.isENachMandateEnabled,
-                        requireManualENachApproval = data["requireManualENachApproval"] as? Boolean ?: _adminConfig.value.requireManualENachApproval,
+                        isENachMandateEnabled = data["isENachMandateEnabled"] as? Boolean ?: prevConfig.isENachMandateEnabled,
+                        requireManualENachApproval = data["requireManualENachApproval"] as? Boolean ?: prevConfig.requireManualENachApproval,
                         cricketMatches = if (data.containsKey("cricketMatchesJson")) {
                             val rawCricJson = data["cricketMatchesJson"] as? String
                             AdminCricketMatchCodec.deserialize(rawCricJson) ?: emptyList()
                         } else {
-                            _adminConfig.value.cricketMatches
+                            prevConfig.cricketMatches
                         },
                         disabledFiftyGameIds = if (data.containsKey("disabledFiftyGameIds")) {
                             (data["disabledFiftyGameIds"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
                         } else {
-                            _adminConfig.value.disabledFiftyGameIds
+                            prevConfig.disabledFiftyGameIds
                         },
                         fiftyGamesOutcomeMode = (data["fiftyGamesOutcomeMode"] as? String)?.takeIf { it.isNotBlank() }
-                            ?: _adminConfig.value.fiftyGamesOutcomeMode,
+                            ?: prevConfig.fiftyGamesOutcomeMode,
                         nonAviatorMasterMode = (data["nonAviatorMasterMode"] as? String)?.takeIf { it.isNotBlank() }
-                            ?: _adminConfig.value.nonAviatorMasterMode
+                            ?: prevConfig.nonAviatorMasterMode
                     )
 
-                    saveAdminConfigGameControlsLocal(_adminConfig.value)
-                    val safeMasterHash = if (SecurityCryptoHelper.isHashedPin(_adminConfig.value.masterPin)) {
-                        _adminConfig.value.masterPin
-                    } else {
-                        SecurityCryptoHelper.hashPin(_adminConfig.value.masterPin)
-                    }
-                    prefs.edit()
-                        .putString("master_pin_hash", safeMasterHash)
-                        .remove("master_pin")
-                        .putString("merchant_upi", merchantUpi)
-                        .putString("merchant_upi_2", merchantUpi2)
-                        .putString("merchant_upi_3", merchantUpi3)
-                        .putBoolean("auto_rotate_upi_enabled", autoRotateUpi)
-                        .putString("banner_title", bTitle)
-                        .putString("banner_subtitle", bSubtitle)
-                        .putString("banner_badge", bBadge)
-                        .putString("banner_theme", bTheme)
-                        .putString("banner_custom_img", bCustomImg)
-                        .putString("home_banners_json", serializeHomeBanners(cloudHomeBanners))
-                        .putString("admin_promo_codes_json", serializePromoCodes(cloudPromoCodes))
-                        .putBoolean("crypto_mining_enabled", _adminConfig.value.isCryptoMiningEnabled)
-                        .putFloat("crypto_monthly_return_pct", _adminConfig.value.cryptoMonthlyReturnPct.toFloat())
-                        .putFloat("withdrawal_gst_percent", _adminConfig.value.withdrawalGstPercent.toFloat())
-                        .putString("crypto_enabled_coins", _adminConfig.value.enabledCryptoCoins.joinToString(","))
-                        .putBoolean("btc_live_mining_video_enabled", _adminConfig.value.isLiveMiningVideoEnabled)
-                        .putString("btc_live_stream_url", _adminConfig.value.btcLiveStreamUrl)
-                        .putFloat("btc_mining_apy_pct", _adminConfig.value.btcMiningApyPct.toFloat())
-                        .putFloat("btc_hashrate_multiplier", _adminConfig.value.btcHashrateMultiplier.toFloat())
-                        .putString("btc_pool_difficulty_label", _adminConfig.value.btcPoolDifficultyLabel)
-                        .putString("custom_mining_plans_json", DashboardPlanCatalog.serializePlans(_adminConfig.value.customMiningPlans))
-                        .putBoolean("enach_mandate_enabled", _adminConfig.value.isENachMandateEnabled)
-                        .putBoolean("enach_manual_approval", _adminConfig.value.requireManualENachApproval)
-                        .putString("cricket_matches_json", AdminCricketMatchCodec.serialize(_adminConfig.value.cricketMatches))
-                        .putString("otp_backend_proxy_url", _adminConfig.value.otpBackendProxyUrl)
-                        .putBoolean("gmail_alert_enabled", _adminConfig.value.isGmailAlertEnabled)
-                        .putBoolean("gmail_otp_enabled", _adminConfig.value.isGmailOtpEnabled)
-                        .putBoolean("gmail_otp_req_login", _adminConfig.value.requireGmailOtpOnLogin)
-                        .putString("admin_alert_gmail", _adminConfig.value.adminAlertGmail)
-                        .putBoolean("gmail_send_player", _adminConfig.value.sendGmailToPlayer)
-                        .putBoolean("gmail_send_admin", _adminConfig.value.sendGmailToAdmin)
-                        .putString("gmail_webhook_url", _adminConfig.value.gmailWebhookUrl)
-                        .putString("gmail_otp_provider", _adminConfig.value.gmailOtpProvider)
-                        .putInt("gmail_otp_length", _adminConfig.value.gmailOtpLength)
-                        .putInt("gmail_otp_expiry_minutes", _adminConfig.value.gmailOtpExpiryMinutes)
-                        .putString("gmail_smtp_host", _adminConfig.value.gmailSmtpHost)
-                        .putInt("gmail_smtp_port", _adminConfig.value.gmailSmtpPort)
-                        .putString("gmail_smtp_email", _adminConfig.value.gmailSmtpEmail)
-                        .putString("email_api_service", _adminConfig.value.emailApiService)
-                        .putString("email_api_sender_email", _adminConfig.value.emailApiSenderEmail)
-                        .putString("email_api_domain", _adminConfig.value.emailApiDomain)
-                        .putBoolean("wa_otp_enabled", _adminConfig.value.isWhatsAppOtpEnabled)
-                        .putBoolean("wa_otp_req_login", _adminConfig.value.requireWhatsAppOtpOnLogin)
-                        .putBoolean("wa_otp_req_signup", _adminConfig.value.requireWhatsAppOtpOnSignup)
-                        .putString("wa_admin_number", _adminConfig.value.adminWhatsAppNumber)
-                        .apply()
+                    if (nextConfig != prevConfig) {
+                        _adminConfig.value = nextConfig
+                        saveAdminConfigGameControlsLocal(nextConfig)
+                        val safeMasterHash = if (SecurityCryptoHelper.isHashedPin(nextConfig.masterPin)) {
+                            nextConfig.masterPin
+                        } else {
+                            SecurityCryptoHelper.hashPin(nextConfig.masterPin)
+                        }
+                        prefs.edit()
+                            .putString("master_pin_hash", safeMasterHash)
+                            .remove("master_pin")
+                            .putString("merchant_upi", merchantUpi)
+                            .putString("merchant_upi_2", merchantUpi2)
+                            .putString("merchant_upi_3", merchantUpi3)
+                            .putBoolean("auto_rotate_upi_enabled", autoRotateUpi)
+                            .putString("banner_title", bTitle)
+                            .putString("banner_subtitle", bSubtitle)
+                            .putString("banner_badge", bBadge)
+                            .putString("banner_theme", bTheme)
+                            .putString("banner_custom_img", bCustomImg)
+                            .putString("home_banners_json", serializeHomeBanners(cloudHomeBanners))
+                            .putString("admin_promo_codes_json", serializePromoCodes(cloudPromoCodes))
+                            .putBoolean("crypto_mining_enabled", nextConfig.isCryptoMiningEnabled)
+                            .putFloat("crypto_monthly_return_pct", nextConfig.cryptoMonthlyReturnPct.toFloat())
+                            .putFloat("withdrawal_gst_percent", nextConfig.withdrawalGstPercent.toFloat())
+                            .putString("crypto_enabled_coins", nextConfig.enabledCryptoCoins.joinToString(","))
+                            .putBoolean("btc_live_mining_video_enabled", nextConfig.isLiveMiningVideoEnabled)
+                            .putString("btc_live_stream_url", nextConfig.btcLiveStreamUrl)
+                            .putFloat("btc_mining_apy_pct", nextConfig.btcMiningApyPct.toFloat())
+                            .putFloat("btc_hashrate_multiplier", nextConfig.btcHashrateMultiplier.toFloat())
+                            .putString("btc_pool_difficulty_label", nextConfig.btcPoolDifficultyLabel)
+                            .putString("custom_mining_plans_json", DashboardPlanCatalog.serializePlans(nextConfig.customMiningPlans))
+                            .putBoolean("enach_mandate_enabled", nextConfig.isENachMandateEnabled)
+                            .putBoolean("enach_manual_approval", nextConfig.requireManualENachApproval)
+                            .putString("cricket_matches_json", AdminCricketMatchCodec.serialize(nextConfig.cricketMatches))
+                            .putString("otp_backend_proxy_url", nextConfig.otpBackendProxyUrl)
+                            .putBoolean("gmail_alert_enabled", nextConfig.isGmailAlertEnabled)
+                            .putBoolean("gmail_otp_enabled", nextConfig.isGmailOtpEnabled)
+                            .putBoolean("gmail_otp_req_login", nextConfig.requireGmailOtpOnLogin)
+                            .putString("admin_alert_gmail", nextConfig.adminAlertGmail)
+                            .putBoolean("gmail_send_player", nextConfig.sendGmailToPlayer)
+                            .putBoolean("gmail_send_admin", nextConfig.sendGmailToAdmin)
+                            .putString("gmail_webhook_url", nextConfig.gmailWebhookUrl)
+                            .putString("gmail_otp_provider", nextConfig.gmailOtpProvider)
+                            .putInt("gmail_otp_length", nextConfig.gmailOtpLength)
+                            .putInt("gmail_otp_expiry_minutes", nextConfig.gmailOtpExpiryMinutes)
+                            .putString("gmail_smtp_host", nextConfig.gmailSmtpHost)
+                            .putInt("gmail_smtp_port", nextConfig.gmailSmtpPort)
+                            .putString("gmail_smtp_email", nextConfig.gmailSmtpEmail)
+                            .putString("email_api_service", nextConfig.emailApiService)
+                            .putString("email_api_sender_email", nextConfig.emailApiSenderEmail)
+                            .putString("email_api_domain", nextConfig.emailApiDomain)
+                            .putBoolean("wa_otp_enabled", nextConfig.isWhatsAppOtpEnabled)
+                            .putBoolean("wa_otp_req_login", nextConfig.requireWhatsAppOtpOnLogin)
+                            .putBoolean("wa_otp_req_signup", nextConfig.requireWhatsAppOtpOnSignup)
+                            .putString("wa_admin_number", nextConfig.adminWhatsAppNumber)
+                            .apply()
 
-                    if (prevProvider != provider) {
-                        syncActiveProviderToPublicFlows(provider)
+                        if (prevProvider != provider) {
+                            syncActiveProviderToPublicFlows(provider)
+                        }
                     }
 
                     // Real-Time Immediate Crash / High Flight Triggers from Admin Panel (Clock-skew safe)
@@ -3398,7 +3445,7 @@ class GameRepository private constructor(private val context: Context) {
             .whereEqualTo("type", TransactionType.DEPOSIT.name)
             .whereEqualTo("status", TransactionStatus.PENDING.name)
             .get(Source.SERVER)
-            .addOnSuccessListener { snapshot ->
+            .addOnSuccessListener(cloudSyncExecutor) { snapshot ->
                 if (snapshot == null) return@addOnSuccessListener
                 _isCloudConnected.value = true
                 val serverPending = snapshot.documents
@@ -3424,6 +3471,7 @@ class GameRepository private constructor(private val context: Context) {
                     val mergedSorted = existingById.values.sortedByDescending { it.timestamp }
                     _transactions.value = mergedSorted
                     saveTransactionsLocal(mergedSorted)
+                    markAdminSyncEpoch(force = true)
                 }
                 serverPending.forEach { pendingTxn ->
                     maybeEmitPaymentRingtoneForTxn(
@@ -3434,7 +3482,7 @@ class GameRepository private constructor(private val context: Context) {
                 }
                 markAdminSyncEpoch()
             }
-            .addOnFailureListener { e ->
+            .addOnFailureListener(cloudSyncExecutor) { e ->
                 Log.w("GameRepo", "refreshPendingDepositsFromServer failed: ${e.message}")
             }
     }
@@ -3443,8 +3491,16 @@ class GameRepository private constructor(private val context: Context) {
         try {
             val cloudTxns = docs.mapNotNull { doc -> parseTransactionDoc(doc) }
             if (cloudTxns.isNotEmpty()) {
+                val now = System.currentTimeMillis()
                 val filtered = filterTransactionsForMode(cloudTxns)
-                val sorted = filtered.sortedByDescending { it.timestamp }
+                val cloudIds = filtered.mapTo(HashSet(filtered.size * 2)) { it.id }
+                val pendingLocal = _transactions.value.filter { local ->
+                    local.id !in cloudIds && (now - local.timestamp) <= 120_000L
+                }
+                val sorted = filterTransactionsForMode(pendingLocal + filtered)
+                    .distinctBy { it.id }
+                    .sortedByDescending { it.timestamp }
+                    .take(250)
                 val prevSnapshotMap = synchronized(txnRingtoneLock) {
                     knownTxnStatuses.toMap()
                 }
@@ -3511,7 +3567,7 @@ class GameRepository private constructor(private val context: Context) {
 
         // 1. Listen to global Admin Config in Firestore (Live controls across all phones)
         adminConfigListener = fs.collection("system").document("adminConfig")
-            .addSnapshotListener { snapshot, error ->
+            .addSnapshotListener(cloudSyncExecutor) { snapshot, error ->
                 if (error != null) {
                     Log.e("GameRepo", "adminConfigListener error: ${error.message}")
                     _cloudSyncError.value = error.localizedMessage ?: "Admin config cloud sync error"
@@ -3525,19 +3581,21 @@ class GameRepository private constructor(private val context: Context) {
         transactionsListener = fs.collection("transactions")
             .orderBy("timestamp", com.google.firebase.firestore.Query.Direction.DESCENDING)
             .limit(150)
-            .addSnapshotListener { snapshot, error ->
+            .addSnapshotListener(cloudSyncExecutor) { snapshot, error ->
                 if (error != null) {
                     Log.e("GameRepo", "transactionsListener error: ${error.message}")
+                    _cloudSyncError.value = error.localizedMessage ?: "Transactions cloud sync error"
                     return@addSnapshotListener
                 }
                 if (snapshot == null) return@addSnapshotListener
                 _isCloudConnected.value = true
+                _cloudSyncError.value = null
                 applyTransactionsSnapshot(snapshot.documents)
             }
 
         // 3. Listen to all Users in Firestore for Admin & Cross-Device balance sync
         allUsersListener = fs.collection("users")
-            .addSnapshotListener { snapshot, error ->
+            .addSnapshotListener(cloudSyncExecutor) { snapshot, error ->
                 if (error != null) {
                     Log.e("GameRepo", "allUsersListener error: ${error.message}")
                     _cloudSyncError.value = error.localizedMessage ?: "Users cloud sync error"
@@ -3545,8 +3603,26 @@ class GameRepository private constructor(private val context: Context) {
                 }
                 if (snapshot == null) return@addSnapshotListener
 
+                val existingUsersByMobile = HashMap<String, User>(_allUsers.value.size * 2)
+                _allUsers.value.forEach { existingUser ->
+                    existingUsersByMobile[existingUser.mobileNumber] = existingUser
+                    val norm = existingUser.mobileNumber.filter { ch -> ch.isDigit() }.takeLast(10)
+                    if (norm.length == 10 && !existingUsersByMobile.containsKey(norm)) {
+                        existingUsersByMobile[norm] = existingUser
+                    }
+                }
+                val txnFallbackNamesByMobile = HashMap<String, String>()
+                _transactions.value.forEach { txn ->
+                    if (txn.userMobile.isNotBlank() && !isGenericPlaceholderUserName(txn.userName)) {
+                        val norm = txn.userMobile.filter { ch -> ch.isDigit() }.takeLast(10)
+                        val key = if (norm.length == 10) norm else txn.userMobile
+                        if (!txnFallbackNamesByMobile.containsKey(key)) {
+                            txnFallbackNamesByMobile[key] = txn.userName
+                        }
+                    }
+                }
                 val parsedCloudUsers = snapshot.documents.mapNotNull { doc ->
-                    parseFirestoreUserDoc(doc)
+                    parseFirestoreUserDoc(doc, existingUsersByMobile, txnFallbackNamesByMobile)
                 }
 
                 // Do not let an empty cache snapshot falsely mark cloud live or wipe local users before server responds
@@ -3565,7 +3641,7 @@ class GameRepository private constructor(private val context: Context) {
                 }
                 for (cloudUser in parsedCloudUsers) {
                     val mobile = cloudUser.mobileNumber
-                    val localUser = _allUsers.value.find { it.mobileNumber == mobile } ?: loadUserFromPrefs(mobile)
+                    val localUser = existingUsersByMobile[mobile] ?: loadUserFromPrefs(mobile)
                     val resolvedCloudUser = if (
                         localUser != null &&
                         isGenericPlaceholderUserName(cloudUser.name) &&
@@ -3583,8 +3659,7 @@ class GameRepository private constructor(private val context: Context) {
                         val localUpdatedAt = prefs.getLong("u_${mobile}_updated_at", 0L)
                         val lastAppliedAdminAt = prefs.getLong("u_${mobile}_applied_admin_at", 0L)
                         val hasUnappliedAdminAdjustment = cloudAdminAt > 0L &&
-                            cloudAdminAt != lastAppliedAdminAt &&
-                            cloudAdminAt >= localUpdatedAt
+                            cloudAdminAt != lastAppliedAdminAt
 
                         val keepLocal = !hasUnappliedAdminAdjustment && (
                             (localUser.wallet.totalBalance > 0.0 &&
@@ -3677,7 +3752,7 @@ class GameRepository private constructor(private val context: Context) {
                     if (!isAdminMonitorOnly && cur != null) {
                         val updatedCur = sortedUsers.find { it.mobileNumber == cur.mobileNumber || it.id == cur.id }
                         if (updatedCur != null) {
-                            if (updatedCur != cur) {
+                            if (updatedCur.copy(lastActiveAtMs = cur.lastActiveAtMs) != cur) {
                                 _currentUser.value = updatedCur
                             }
                             val doc = docsByMobile[updatedCur.mobileNumber]
@@ -3694,7 +3769,7 @@ class GameRepository private constructor(private val context: Context) {
         supportChatListener = fs.collection("support_chats")
             .orderBy("timestamp", com.google.firebase.firestore.Query.Direction.DESCENDING)
             .limit(100)
-            .addSnapshotListener { snapshot, error ->
+            .addSnapshotListener(cloudSyncExecutor) { snapshot, error ->
                 if (error != null || snapshot == null) return@addSnapshotListener
                 try {
                     val cloudMsgs = snapshot.documents.mapNotNull { doc ->
@@ -3740,7 +3815,7 @@ class GameRepository private constructor(private val context: Context) {
         aviatorBetsListener = fs.collection("aviatorBets")
             .orderBy("timestamp", com.google.firebase.firestore.Query.Direction.DESCENDING)
             .limit(80)
-            .addSnapshotListener { snapshot, error ->
+            .addSnapshotListener(cloudSyncExecutor) { snapshot, error ->
                 if (error != null || snapshot == null) return@addSnapshotListener
                 try {
                     val now = System.currentTimeMillis()
@@ -3908,7 +3983,7 @@ class GameRepository private constructor(private val context: Context) {
         aviatorHistoryListener = fs.collection("aviator_history")
             .orderBy("timestamp", com.google.firebase.firestore.Query.Direction.DESCENDING)
             .limit(75)
-            .addSnapshotListener { snapshot, error ->
+            .addSnapshotListener(cloudSyncExecutor) { snapshot, error ->
                 if (error != null || snapshot == null) return@addSnapshotListener
                 try {
                     val grouped = mutableMapOf<AviatorProvider, MutableList<Pair<AviatorHistoryItem, Long>>>()
@@ -3956,7 +4031,7 @@ class GameRepository private constructor(private val context: Context) {
         // 7. Cross-Device Real-Time Aviator Engine Synchronization (scoped by providerId)
         // Admin Monitor AND non-leader Player instances follow the authoritative active Player Game ID in lockstep.
         aviatorStateListener = fs.collection("games").document("aviator_state")
-            .addSnapshotListener { snapshot, error ->
+            .addSnapshotListener(cloudSyncExecutor) { snapshot, error ->
                 if (error != null) {
                     Log.e("GameRepo", "aviatorStateListener error: ${error.message}")
                     _cloudSyncError.value = error.localizedMessage ?: "Aviator sync error"
@@ -4074,6 +4149,8 @@ class GameRepository private constructor(private val context: Context) {
                         _lastAviatorSyncEpochMs.value = System.currentTimeMillis()
                     }
 
+                    val prevRuntimeState = rt.state
+                    val prevRuntimeRoundId = rt.roundId
                     rt.targetCrash = remoteTargetCrash
                     rt.lastObservedRemoteMult = remoteMult
                     if (remoteServerHash.isNotBlank()) rt.roundServerHash = remoteServerHash
@@ -4160,9 +4237,19 @@ class GameRepository private constructor(private val context: Context) {
                         }
                     }
 
-                    publishProviderPublicState(remoteProvider)
-                    if (remoteProvider == _adminConfig.value.selectedAviatorProvider) {
-                        syncActiveProviderToPublicFlows(remoteProvider)
+                    val steadyFlyingHeartbeat = prevRuntimeState == AviatorState.FLYING &&
+                        rt.state == AviatorState.FLYING &&
+                        prevRuntimeRoundId == rt.roundId
+                    if (steadyFlyingHeartbeat) {
+                        providerMultiplierFlows[remoteProvider]?.value = rt.multiplier
+                        if (remoteProvider == _adminConfig.value.selectedAviatorProvider && _aviatorMultiplier.value != rt.multiplier) {
+                            _aviatorMultiplier.value = rt.multiplier
+                        }
+                    } else {
+                        publishProviderPublicState(remoteProvider)
+                        if (remoteProvider == _adminConfig.value.selectedAviatorProvider) {
+                            syncActiveProviderToPublicFlows(remoteProvider)
+                        }
                     }
                 } catch (e: Exception) {
                     Log.e("GameRepo", "Error parsing live aviator_state: ${e.message}")
@@ -4173,7 +4260,7 @@ class GameRepository private constructor(private val context: Context) {
         emailAlertsListener = fs.collection("email_alerts")
             .orderBy("timestamp", com.google.firebase.firestore.Query.Direction.DESCENDING)
             .limit(40)
-            .addSnapshotListener { snapshot, error ->
+            .addSnapshotListener(cloudSyncExecutor) { snapshot, error ->
                 if (error != null || snapshot == null) return@addSnapshotListener
                 try {
                     val logs = snapshot.documents.mapNotNull { doc ->
@@ -4204,7 +4291,7 @@ class GameRepository private constructor(private val context: Context) {
         whatsappOtpListener = fs.collection("whatsapp_otp_logs")
             .orderBy("timestamp", com.google.firebase.firestore.Query.Direction.DESCENDING)
             .limit(40)
-            .addSnapshotListener { snapshot, error ->
+            .addSnapshotListener(cloudSyncExecutor) { snapshot, error ->
                 if (error != null || snapshot == null) return@addSnapshotListener
                 try {
                     val waLogs = snapshot.documents.mapNotNull { doc ->
@@ -4235,7 +4322,7 @@ class GameRepository private constructor(private val context: Context) {
     private fun attachMiningCloudListeners(fs: FirebaseFirestore) {
         if (cryptoPositionsListener == null) {
             cryptoPositionsListener = fs.collection("crypto_investments")
-                .addSnapshotListener { snapshot, error ->
+                .addSnapshotListener(cloudSyncExecutor) { snapshot, error ->
                     if (error != null || snapshot == null) return@addSnapshotListener
                     try {
                         val cloudPositions = snapshot.documents.mapNotNull { doc ->
@@ -4295,7 +4382,7 @@ class GameRepository private constructor(private val context: Context) {
 
         if (eNachMandatesListener == null) {
             eNachMandatesListener = fs.collection("e_nach_mandates")
-                .addSnapshotListener { snapshot, error ->
+                .addSnapshotListener(cloudSyncExecutor) { snapshot, error ->
                     if (error != null || snapshot == null) return@addSnapshotListener
                     try {
                         val cloudMandates = snapshot.documents.mapNotNull { doc ->
@@ -4431,6 +4518,23 @@ class GameRepository private constructor(private val context: Context) {
     }
 
     fun saveUserLocal(user: User) {
+        val prevSaved = synchronized(userPersistCacheLock) {
+            lastSavedUserSnapshot[user.mobileNumber]
+        }
+        val needsActiveSessionWrite =
+            (_currentUser.value?.mobileNumber == user.mobileNumber &&
+                prefs.getString("active_session_mobile", null) != user.mobileNumber)
+        if (prevSaved != null && !needsActiveSessionWrite && prefs.contains("u_${user.mobileNumber}_id")) {
+            if (prevSaved == user) return
+            // Skip rewriting 40 SharedPreferences keys if only the ephemeral lastActiveAtMs heartbeat changed
+            if (prevSaved.copy(lastActiveAtMs = user.lastActiveAtMs) == user) {
+                synchronized(userPersistCacheLock) {
+                    lastSavedUserSnapshot[user.mobileNumber] = user
+                }
+                return
+            }
+        }
+
         val safeDep = sanitizeMoney(user.wallet.depositBalance)
         val safeWin = sanitizeMoney(user.wallet.winningsBalance)
         val safeBon = sanitizeMoney(user.wallet.bonusBalance)
@@ -4444,14 +4548,31 @@ class GameRepository private constructor(private val context: Context) {
         editor.putString("u_${user.mobileNumber}_mobile", user.mobileNumber)
         editor.remove("u_${user.mobileNumber}_pin")
         if (user.securityPin.isNotBlank()) {
+            val cachedPinEntry = synchronized(userPersistCacheLock) {
+                lastSavedPinHashCache[user.mobileNumber]
+            }
             val existingPinHash = prefs.getString("u_${user.mobileNumber}_pin_hash", null)
-            val pinHash = if (existingPinHash != null && SecurityCryptoHelper.verifyPin(user.securityPin, existingPinHash)) {
-                existingPinHash
+            val existingPinEnc = prefs.getString("u_${user.mobileNumber}_pin_enc", null)
+            val pinHash = when {
+                cachedPinEntry != null && cachedPinEntry.first == user.securityPin && existingPinHash == cachedPinEntry.second ->
+                    cachedPinEntry.second
+                existingPinHash != null && !existingPinEnc.isNullOrBlank() &&
+                    SecurityCryptoHelper.decryptSensitive(existingPinEnc, user.mobileNumber) == user.securityPin ->
+                    existingPinHash
+                existingPinHash != null && SecurityCryptoHelper.verifyPin(user.securityPin, existingPinHash) ->
+                    existingPinHash
+                else -> SecurityCryptoHelper.hashPin(user.securityPin)
+            }
+            val pinEnc = if (cachedPinEntry != null && cachedPinEntry.first == user.securityPin && !existingPinEnc.isNullOrBlank()) {
+                existingPinEnc
             } else {
-                SecurityCryptoHelper.hashPin(user.securityPin)
+                SecurityCryptoHelper.encryptSensitive(user.securityPin, user.mobileNumber)
+            }
+            synchronized(userPersistCacheLock) {
+                lastSavedPinHashCache[user.mobileNumber] = user.securityPin to pinHash
             }
             editor.putString("u_${user.mobileNumber}_pin_hash", pinHash)
-            editor.putString("u_${user.mobileNumber}_pin_enc", SecurityCryptoHelper.encryptSensitive(user.securityPin, user.mobileNumber))
+            editor.putString("u_${user.mobileNumber}_pin_enc", pinEnc)
         }
         editor.putFloat("u_${user.mobileNumber}_dep", safeDep.toFloat())
         editor.putFloat("u_${user.mobileNumber}_win", safeWin.toFloat())
@@ -4475,7 +4596,9 @@ class GameRepository private constructor(private val context: Context) {
         editor.putString("u_${user.mobileNumber}_ref_earnings_str", safeRef.toString())
         editor.putString("u_${user.mobileNumber}_ref_by", user.referredBy)
         editor.putString("u_${user.mobileNumber}_reg_date", user.registeredDate)
-        editor.putString("u_${user.mobileNumber}_bank_acc", SecurityCryptoHelper.encryptSensitive(user.savedBank.accountNumber, user.mobileNumber))
+        if (prevSaved?.savedBank?.accountNumber != user.savedBank.accountNumber || !prefs.contains("u_${user.mobileNumber}_bank_acc")) {
+            editor.putString("u_${user.mobileNumber}_bank_acc", SecurityCryptoHelper.encryptSensitive(user.savedBank.accountNumber, user.mobileNumber))
+        }
         editor.putString("u_${user.mobileNumber}_bank_ifsc", user.savedBank.ifscCode)
         editor.putString("u_${user.mobileNumber}_bank_holder", user.savedBank.holderName)
         editor.putString("u_${user.mobileNumber}_bank_name", user.savedBank.bankName)
@@ -4490,8 +4613,12 @@ class GameRepository private constructor(private val context: Context) {
         editor.putString("u_${user.mobileNumber}_avatar_id", user.avatarId.ifBlank { "vip_queen" })
         editor.putString("u_${user.mobileNumber}_custom_avatar_b64", user.customAvatarBase64)
         editor.putString("u_${user.mobileNumber}_kyc_full_name", user.kycFullName)
-        editor.putString("u_${user.mobileNumber}_kyc_pan", SecurityCryptoHelper.encryptSensitive(user.kycPanNumber, user.mobileNumber))
-        editor.putString("u_${user.mobileNumber}_kyc_aadhaar", SecurityCryptoHelper.encryptSensitive(user.kycAadhaarNumber, user.mobileNumber))
+        if (prevSaved?.kycPanNumber != user.kycPanNumber || !prefs.contains("u_${user.mobileNumber}_kyc_pan")) {
+            editor.putString("u_${user.mobileNumber}_kyc_pan", SecurityCryptoHelper.encryptSensitive(user.kycPanNumber, user.mobileNumber))
+        }
+        if (prevSaved?.kycAadhaarNumber != user.kycAadhaarNumber || !prefs.contains("u_${user.mobileNumber}_kyc_aadhaar")) {
+            editor.putString("u_${user.mobileNumber}_kyc_aadhaar", SecurityCryptoHelper.encryptSensitive(user.kycAadhaarNumber, user.mobileNumber))
+        }
         editor.putLong("u_${user.mobileNumber}_kyc_submitted_at", user.kycSubmittedAt)
         editor.putString("u_${user.mobileNumber}_kyc_remarks", user.kycRemarks)
         editor.putBoolean("u_${user.mobileNumber}_in_bg", user.isInBackground)
@@ -4501,14 +4628,22 @@ class GameRepository private constructor(private val context: Context) {
         editor.putLong("u_${user.mobileNumber}_last_bet_at", user.lastBetAtMs)
         editor.putString("u_${user.mobileNumber}_screen_label", user.currentScreenLabel)
 
-        val currentMobiles = prefs.getStringSet("registered_user_mobiles", emptySet()) ?: emptySet()
-        val newMobiles = HashSet(currentMobiles).apply { add(user.mobileNumber) }
-        editor.putStringSet("registered_user_mobiles", newMobiles)
-
-        val existingCsv = prefs.getString("registered_mobiles_csv", "") ?: ""
-        val csvList = existingCsv.split(",").filter { it.isNotBlank() }.toMutableSet()
-        csvList.add(user.mobileNumber)
-        editor.putString("registered_mobiles_csv", csvList.joinToString(","))
+        synchronized(userPersistCacheLock) {
+            val cachedSet = knownRegisteredMobilesCache ?: run {
+                val initialSet = (prefs.getStringSet("registered_user_mobiles", emptySet()) ?: emptySet()).toMutableSet()
+                val csv = prefs.getString("registered_mobiles_csv", "") ?: ""
+                if (csv.isNotBlank()) {
+                    csv.split(",").filterTo(initialSet) { it.isNotBlank() }
+                }
+                knownRegisteredMobilesCache = initialSet
+                initialSet
+            }
+            if (cachedSet.add(user.mobileNumber)) {
+                editor.putStringSet("registered_user_mobiles", HashSet(cachedSet))
+                editor.putString("registered_mobiles_csv", cachedSet.joinToString(","))
+            }
+            lastSavedUserSnapshot[user.mobileNumber] = user
+        }
 
         // Maintain active session so user is never logged out unexpectedly
         if (_currentUser.value?.mobileNumber == user.mobileNumber || prefs.getString("active_session_mobile", null) == null) {
@@ -4591,7 +4726,7 @@ class GameRepository private constructor(private val context: Context) {
         val lastBetAtMs = prefs.getLong("u_${mobile}_last_bet_at", 0L)
         val currentScreenLabel = prefs.getString("u_${mobile}_screen_label", "") ?: ""
 
-        return User(
+        val loaded = User(
             id = id,
             name = name,
             mobileNumber = mobile,
@@ -4638,6 +4773,14 @@ class GameRepository private constructor(private val context: Context) {
             lastBetAtMs = lastBetAtMs,
             currentScreenLabel = currentScreenLabel
         )
+        synchronized(userPersistCacheLock) {
+            lastSavedUserSnapshot[mobile] = loaded
+            val latestPinHash = prefs.getString("u_${mobile}_pin_hash", null)
+            if (!latestPinHash.isNullOrBlank()) {
+                lastSavedPinHashCache[mobile] = pin to latestPinHash
+            }
+        }
+        return loaded
     }
 
     /**
@@ -5202,7 +5345,11 @@ class GameRepository private constructor(private val context: Context) {
         return raw as? String ?: raw.toString()
     }
 
-    internal fun parseFirestoreUserDoc(doc: DocumentSnapshot): User? {
+    internal fun parseFirestoreUserDoc(
+        doc: DocumentSnapshot,
+        existingUsersByMobile: Map<String, User>? = null,
+        txnFallbackNamesByMobile: Map<String, String>? = null
+    ): User? {
         return try {
             val rawMobile = readFirestoreString(doc, "mobileNumber")?.trim()?.takeIf { it.isNotBlank() && !it.equals("null", true) }
                 ?: readFirestoreString(doc, "mobile")?.trim()?.takeIf { it.isNotBlank() && !it.equals("null", true) }
@@ -5215,17 +5362,26 @@ class GameRepository private constructor(private val context: Context) {
 
             val normalized10 = rawMobile.filter { it.isDigit() }.takeLast(10)
             val mobile = if (normalized10.length == 10) normalized10 else rawMobile
-            val local = loadUserFromPrefs(mobile)
-                ?: (if (rawMobile != mobile) loadUserFromPrefs(rawMobile) else null)
-                ?: _allUsers.value.find { it.mobileNumber == mobile || it.mobileNumber.filter { ch -> ch.isDigit() }.takeLast(10) == mobile }
+            val local = if (existingUsersByMobile != null) {
+                existingUsersByMobile[mobile]
+                    ?: (if (rawMobile != mobile) existingUsersByMobile[rawMobile] else null)
+            } else {
+                loadUserFromPrefs(mobile)
+                    ?: (if (rawMobile != mobile) loadUserFromPrefs(rawMobile) else null)
+                    ?: _allUsers.value.find { it.mobileNumber == mobile || it.mobileNumber.filter { ch -> ch.isDigit() }.takeLast(10) == mobile }
+            }
             val id = readFirestoreString(doc, "id")?.trim()?.takeIf { it.isNotBlank() && !it.equals("null", true) }
                 ?: readFirestoreString(doc, "userId")?.trim()?.takeIf { it.isNotBlank() && !it.equals("null", true) }
                 ?: (local?.id ?: "51C-${mobile.takeLast(4)}")
-            val txnFallbackName = _transactions.value
-                .firstOrNull {
-                    (it.userMobile == mobile || it.userMobile.filter { ch -> ch.isDigit() }.takeLast(10) == mobile) &&
-                        !isGenericPlaceholderUserName(it.userName)
-                }?.userName
+            val txnFallbackName = if (txnFallbackNamesByMobile != null) {
+                txnFallbackNamesByMobile[mobile] ?: txnFallbackNamesByMobile[rawMobile]
+            } else {
+                _transactions.value
+                    .firstOrNull {
+                        (it.userMobile == mobile || it.userMobile.filter { ch -> ch.isDigit() }.takeLast(10) == mobile) &&
+                            !isGenericPlaceholderUserName(it.userName)
+                    }?.userName
+            }
             val candidateNames = listOfNotNull(
                 readFirestoreString(doc, "name"),
                 readFirestoreString(doc, "userName"),
@@ -5427,7 +5583,27 @@ class GameRepository private constructor(private val context: Context) {
         }
 
         fun handleSnapshot(docs: List<DocumentSnapshot>, isFromCacheOnly: Boolean = false) {
-            val cloudUsers = docs.mapNotNull { parseFirestoreUserDoc(it) }
+            val existingUsersByMobile = HashMap<String, User>(_allUsers.value.size * 2)
+            _allUsers.value.forEach { existingUser ->
+                existingUsersByMobile[existingUser.mobileNumber] = existingUser
+                val norm = existingUser.mobileNumber.filter { ch -> ch.isDigit() }.takeLast(10)
+                if (norm.length == 10 && !existingUsersByMobile.containsKey(norm)) {
+                    existingUsersByMobile[norm] = existingUser
+                }
+            }
+            val txnFallbackNamesByMobile = HashMap<String, String>()
+            _transactions.value.forEach { txn ->
+                if (txn.userMobile.isNotBlank() && !isGenericPlaceholderUserName(txn.userName)) {
+                    val norm = txn.userMobile.filter { ch -> ch.isDigit() }.takeLast(10)
+                    val key = if (norm.length == 10) norm else txn.userMobile
+                    if (!txnFallbackNamesByMobile.containsKey(key)) {
+                        txnFallbackNamesByMobile[key] = txn.userName
+                    }
+                }
+            }
+            val cloudUsers = docs.mapNotNull {
+                parseFirestoreUserDoc(it, existingUsersByMobile, txnFallbackNamesByMobile)
+            }
             if (cloudUsers.isEmpty() && isFromCacheOnly) {
                 finishError("Server se connect nahi ho paya — Internet ya Firebase check karein")
                 return
@@ -5436,8 +5612,8 @@ class GameRepository private constructor(private val context: Context) {
 
             val merged = LinkedHashMap<String, User>()
             cloudUsers.forEach { u ->
-                val existingLocal = loadUserFromPrefs(u.mobileNumber)
-                    ?: _allUsers.value.find { it.mobileNumber == u.mobileNumber }
+                val existingLocal = existingUsersByMobile[u.mobileNumber]
+                    ?: loadUserFromPrefs(u.mobileNumber)
                 val finalUser = if (
                     existingLocal != null &&
                     isGenericPlaceholderUserName(u.name) &&
@@ -5448,7 +5624,9 @@ class GameRepository private constructor(private val context: Context) {
                     u
                 }
                 merged[finalUser.mobileNumber] = finalUser
-                saveUserLocal(finalUser)
+                if (finalUser != existingLocal) {
+                    saveUserLocal(finalUser)
+                }
             }
             // Keep active Player session visible if not yet uploaded
             val cur = _currentUser.value
@@ -5495,27 +5673,27 @@ class GameRepository private constructor(private val context: Context) {
 
         // Refresh adminConfig from server and apply snapshot so two devices stay synchronized
         fs.collection("system").document("adminConfig").get(Source.SERVER)
-            .addOnSuccessListener { snap ->
+            .addOnSuccessListener(cloudSyncExecutor) { snap ->
                 applyAdminConfigSnapshot(snap)
             }
-            .addOnFailureListener {
+            .addOnFailureListener(cloudSyncExecutor) {
                 fs.collection("system").document("adminConfig").get()
-                    .addOnSuccessListener { snap -> applyAdminConfigSnapshot(snap) }
+                    .addOnSuccessListener(cloudSyncExecutor) { snap -> applyAdminConfigSnapshot(snap) }
             }
 
         // Refresh transactions from server so Admin Approvals tab updates immediately
         fs.collection("transactions").get(Source.SERVER)
-            .addOnSuccessListener { snap -> applyTransactionsSnapshot(snap.documents) }
-            .addOnFailureListener {
+            .addOnSuccessListener(cloudSyncExecutor) { snap -> applyTransactionsSnapshot(snap.documents) }
+            .addOnFailureListener(cloudSyncExecutor) {
                 fs.collection("transactions").get()
-                    .addOnSuccessListener { snap -> applyTransactionsSnapshot(snap.documents) }
+                    .addOnSuccessListener(cloudSyncExecutor) { snap -> applyTransactionsSnapshot(snap.documents) }
             }
 
         fs.collection("users").get(Source.SERVER)
-            .addOnSuccessListener { snapshot -> handleSnapshot(snapshot.documents, isFromCacheOnly = false) }
-            .addOnFailureListener { serverErr ->
+            .addOnSuccessListener(cloudSyncExecutor) { snapshot -> handleSnapshot(snapshot.documents, isFromCacheOnly = false) }
+            .addOnFailureListener(cloudSyncExecutor) { serverErr ->
                 fs.collection("users").get()
-                    .addOnSuccessListener { fallbackSnap ->
+                    .addOnSuccessListener(cloudSyncExecutor) { fallbackSnap ->
                         val cacheEmpty = fallbackSnap.metadata.isFromCache && fallbackSnap.documents.isEmpty()
                         if (cacheEmpty) {
                             val msg = serverErr.localizedMessage ?: "Cloud server unreachable"
@@ -5524,7 +5702,7 @@ class GameRepository private constructor(private val context: Context) {
                             handleSnapshot(fallbackSnap.documents, isFromCacheOnly = fallbackSnap.metadata.isFromCache)
                         }
                     }
-                    .addOnFailureListener { err ->
+                    .addOnFailureListener(cloudSyncExecutor) { err ->
                         val msg = err.localizedMessage ?: serverErr.localizedMessage ?: "Cloud fetch failed"
                         finishError(msg)
                     }
@@ -5560,7 +5738,6 @@ class GameRepository private constructor(private val context: Context) {
                     } else {
                         _currentUser.value = cloudUser
                         updateUserInList(cloudUser)
-                        saveUserLocal(cloudUser)
                         val editor = prefs.edit()
                         if (cloudUpdatedAt > localUpdatedAt) editor.putLong("u_${cur.mobileNumber}_updated_at", cloudUpdatedAt)
                         if (hasUnappliedAdminAdjustment) editor.putLong("u_${cur.mobileNumber}_applied_admin_at", cloudAdminAt)
@@ -5574,12 +5751,12 @@ class GameRepository private constructor(private val context: Context) {
         }
 
         fs.collection("users").document(cur.mobileNumber).get(Source.SERVER)
-            .addOnSuccessListener { doc -> applyDoc(doc) }
-            .addOnFailureListener {
+            .addOnSuccessListener(cloudSyncExecutor) { doc -> applyDoc(doc) }
+            .addOnFailureListener(cloudSyncExecutor) {
                 // Fallback to default source or upload local balance if non-zero
                 fs.collection("users").document(cur.mobileNumber).get()
-                    .addOnSuccessListener { doc -> applyDoc(doc) }
-                    .addOnFailureListener {
+                    .addOnSuccessListener(cloudSyncExecutor) { doc -> applyDoc(doc) }
+                    .addOnFailureListener(cloudSyncExecutor) {
                         if (cur.wallet.totalBalance > 0.0) {
                             syncUserToCloud(cur)
                         }
@@ -5592,7 +5769,7 @@ class GameRepository private constructor(private val context: Context) {
         val fs = firestore ?: return
         userDocListener?.remove()
         userDocListener = fs.collection("users").document(mobile)
-            .addSnapshotListener { snapshot, error ->
+            .addSnapshotListener(cloudSyncExecutor) { snapshot, error ->
                 if (error != null) {
                     _cloudSyncError.value = error.localizedMessage ?: "User sync error"
                     return@addSnapshotListener
@@ -6399,17 +6576,28 @@ class GameRepository private constructor(private val context: Context) {
         val hadPlayerBet = (rt.activeBet1 != null || rt.activeBet2 != null)
         settleUnclaimedAviatorLosses(rt.roundId, crashedAt, provider)
 
-        _liveAviatorBets.value = _liveAviatorBets.value.map { bet ->
-            val belongsToProvider = bet.betId == rt.activeBet1Id ||
-                bet.betId == rt.activeBet2Id ||
-                bet.roundId == rt.roundId ||
-                bet.gameName.contains(provider.brandName, ignoreCase = true)
-            if (bet.status == "ACTIVE" && belongsToProvider) {
-                firestore?.collection("aviatorBets")?.document(bet.betId)?.update(
-                    mapOf("status" to "CRASHED")
+        val curLiveBets = _liveAviatorBets.value
+        val hasMatchingActive = curLiveBets.any { bet ->
+            bet.status == "ACTIVE" && (
+                bet.betId == rt.activeBet1Id ||
+                    bet.betId == rt.activeBet2Id ||
+                    bet.roundId == rt.roundId ||
+                    bet.gameName.contains(provider.brandName, ignoreCase = true)
                 )
-                bet.copy(status = "CRASHED")
-            } else bet
+        }
+        if (hasMatchingActive) {
+            _liveAviatorBets.value = curLiveBets.map { bet ->
+                val belongsToProvider = bet.betId == rt.activeBet1Id ||
+                    bet.betId == rt.activeBet2Id ||
+                    bet.roundId == rt.roundId ||
+                    bet.gameName.contains(provider.brandName, ignoreCase = true)
+                if (bet.status == "ACTIVE" && belongsToProvider) {
+                    firestore?.collection("aviatorBets")?.document(bet.betId)?.update(
+                        mapOf("status" to "CRASHED")
+                    )
+                    bet.copy(status = "CRASHED")
+                } else bet
+            }
         }
 
         val proof = ProvablyFairEngine.createProofSnapshot(
@@ -6600,7 +6788,9 @@ class GameRepository private constructor(private val context: Context) {
                         stateChanged = true
                         if (isSelectedProvider) {
                             _aviatorCountdown.value = nextCd
-                            if (canLeadCloud) {
+                            val hasPlayerBet = rt.activeBet1 != null || rt.activeBet2 != null ||
+                                rt.queuedBet1 != null || rt.queuedBet2 != null
+                            if (canLeadCloud && (isOnAviatorScreen || hasPlayerBet)) {
                                 broadcastAviatorState("WAITING_BETS", 1.00, nextCd, rt.targetCrash, provider)
                             }
                         }
@@ -6623,7 +6813,8 @@ class GameRepository private constructor(private val context: Context) {
                             _aviatorMultiplier.value = 1.00
                             _aviatorState.value = AviatorState.FLYING
                             _aviatorTargetCrashDisplay.value = rt.targetCrash
-                            if (canLeadCloud) {
+                            val hasPlayerBet = rt.activeBet1 != null || rt.activeBet2 != null
+                            if (canLeadCloud && (isOnAviatorScreen || hasPlayerBet)) {
                                 broadcastAviatorState("FLYING", 1.00, 0, rt.targetCrash, provider)
                             }
                         }
@@ -6660,7 +6851,7 @@ class GameRepository private constructor(private val context: Context) {
                         stateChanged = true
                     }
                     val hasPlayerBet = rt.activeBet1 != null || rt.activeBet2 != null
-                    val cloudHeartbeatTicks = if (isOnAviatorScreen || hasPlayerBet) 15 else 60
+                    val cloudHeartbeatTicks = if (isOnAviatorScreen || hasPlayerBet) 15 else 90
                     if (tickCount % cloudHeartbeatTicks == 0 && isSelectedProvider && canLeadCloud) {
                         broadcastAviatorState("FLYING", nextMult, 0, rt.targetCrash, provider)
                     }
@@ -6713,32 +6904,70 @@ class GameRepository private constructor(private val context: Context) {
         }
     }
 
+    private fun hasAnyAviatorPlayerBetLocked(): Boolean {
+        return synchronized(aviatorLock) {
+            providerRuntimes.values.any { rt ->
+                rt.activeBet1 != null || rt.activeBet2 != null ||
+                    rt.queuedBet1 != null || rt.queuedBet2 != null
+            }
+        }
+    }
+
     private fun startAviatorEngine() {
         scope.launch {
             // Brief startup yield so MasterAdminActivity can enable monitor mode before first tick
             delay(400L)
             var tickCount = 0
-            val speedDelay = 65L
             while (isActive) {
                 try {
                     val activeProvider = _adminConfig.value.selectedAviatorProvider
                     val canLeadCloud = !isAdminMonitorOnly && shouldThisDeviceLeadAviator()
+                    val onAviatorNow = isOnAviatorScreen
+                    val hasAnyPlayerBet = !isAdminMonitorOnly && hasAnyAviatorPlayerBetLocked()
+                    val stepDelayMs = when {
+                        isAdminMonitorOnly -> if (runtimeFor(activeProvider).state == AviatorState.FLYING) 90L else 220L
+                        onAviatorNow || hasAnyPlayerBet -> 65L
+                        else -> 260L
+                    }
 
-                    AviatorProvider.values().forEach { provider ->
+                    if (isAdminMonitorOnly) {
                         advanceProviderTick(
-                            provider = provider,
-                            deltaMs = speedDelay,
-                            isSelectedProvider = provider == activeProvider,
-                            canLeadCloud = canLeadCloud,
+                            provider = activeProvider,
+                            deltaMs = stepDelayMs,
+                            isSelectedProvider = true,
+                            canLeadCloud = false,
                             tickCount = tickCount
                         )
+                    } else {
+                        val tickAllIdle = (onAviatorNow || hasAnyPlayerBet)
+                        AviatorProvider.values().forEach { provider ->
+                            val isSelected = provider == activeProvider
+                            if (isSelected) {
+                                advanceProviderTick(
+                                    provider = provider,
+                                    deltaMs = stepDelayMs,
+                                    isSelectedProvider = true,
+                                    canLeadCloud = canLeadCloud,
+                                    tickCount = tickCount
+                                )
+                            } else if (tickAllIdle || tickCount % 4 == 0) {
+                                advanceProviderTick(
+                                    provider = provider,
+                                    deltaMs = if (tickAllIdle) stepDelayMs else stepDelayMs * 4,
+                                    isSelectedProvider = false,
+                                    canLeadCloud = false,
+                                    tickCount = tickCount
+                                )
+                            }
+                        }
                     }
 
                     tickCount++
-                    if (tickCount % 8 == 0) {
+                    val publishModulo = if (onAviatorNow || hasAnyPlayerBet) 8 else 4
+                    if (tickCount % publishModulo == 0) {
                         publishAllProviderPublicStates()
                     }
-                    delay(speedDelay)
+                    delay(stepDelayMs)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -7334,21 +7563,27 @@ class GameRepository private constructor(private val context: Context) {
         }
 
         // liveAviatorBets contains strictly REAL active & queued player bets (plus recent settled history)
-        val now = System.currentTimeMillis()
-        val activeLocalIds = synchronized(aviatorLock) {
-            providerRuntimes.values.flatMap { r ->
-                listOfNotNull(r.activeBet1Id, r.activeBet2Id, r.queuedBet1Id, r.queuedBet2Id)
-            }.toSet()
-        }
-        _liveAviatorBets.value = _liveAviatorBets.value.filter {
-            it.isRealPlayer &&
-            !it.betId.startsWith("TEST_") &&
-            !it.userName.contains("Rahul Verma") &&
-            (
-                it.betId in activeLocalIds ||
-                    ((it.status == "ACTIVE" || it.status == "QUEUED") && (now - it.timestamp) <= 90_000L) ||
-                    (it.status != "ACTIVE" && it.status != "QUEUED" && (now - it.timestamp) < 180_000L)
-                )
+        val curLive = _liveAviatorBets.value
+        if (curLive.isNotEmpty()) {
+            val now = System.currentTimeMillis()
+            val activeLocalIds = synchronized(aviatorLock) {
+                providerRuntimes.values.flatMap { r ->
+                    listOfNotNull(r.activeBet1Id, r.activeBet2Id, r.queuedBet1Id, r.queuedBet2Id)
+                }.toSet()
+            }
+            val nextLive = curLive.filter {
+                it.isRealPlayer &&
+                !it.betId.startsWith("TEST_") &&
+                !it.userName.contains("Rahul Verma") &&
+                (
+                    it.betId in activeLocalIds ||
+                        ((it.status == "ACTIVE" || it.status == "QUEUED") && (now - it.timestamp) <= 90_000L) ||
+                        (it.status != "ACTIVE" && it.status != "QUEUED" && (now - it.timestamp) < 180_000L)
+                    )
+            }
+            if (nextLive != curLive) {
+                _liveAviatorBets.value = nextLive
+            }
         }
     }
 
@@ -8613,12 +8848,28 @@ class GameRepository private constructor(private val context: Context) {
         ) {
             return true
         }
-        return _transactions.value.any { other ->
-            isRefundEntry(other) && (
-                other.remarks.contains("Txn ${txn.id}", ignoreCase = true) ||
-                    other.agentRemark.contains("(${txn.id})", ignoreCase = true)
-                )
+        val currentList = _transactions.value
+        val snapshotCache = cachedRefundedState
+        val refundedIds = if (snapshotCache != null && snapshotCache.first === currentList) {
+            snapshotCache.second
+        } else {
+            val extracted = HashSet<String>()
+            val parenRegex = Regex("\\(([^)]+)\\)")
+            val txnPrefixRegex = Regex("Txn\\s+([^\\s•|,]+)", RegexOption.IGNORE_CASE)
+            currentList.forEach { other ->
+                if (isRefundEntry(other)) {
+                    txnPrefixRegex.find(other.remarks)?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() }?.let {
+                        extracted.add(it.uppercase(Locale.US))
+                    }
+                    parenRegex.find(other.agentRemark)?.groupValues?.getOrNull(1)?.takeIf { it.isNotBlank() }?.let {
+                        extracted.add(it.uppercase(Locale.US))
+                    }
+                }
+            }
+            cachedRefundedState = currentList to extracted
+            extracted
         }
+        return txn.id.uppercase(Locale.US) in refundedIds
     }
 
     fun processRefundTransaction(
@@ -14024,7 +14275,6 @@ class GameRepository private constructor(private val context: Context) {
         _currentUser.value = updatedUser
         updateUserInList(updatedUser)
         syncUserToCloud(updatedUser)
-        saveUserLocal(updatedUser)
 
         // Update active bet status to CRASHED / LOST in Admin view and Firestore
         _liveAviatorBets.value = _liveAviatorBets.value.map { b ->
@@ -14148,9 +14398,13 @@ class GameRepository private constructor(private val context: Context) {
             "agentRemark" to txn.agentRemark
         )
         fs.collection("transactions").document(txn.id).set(map, SetOptions.merge())
-            .addOnSuccessListener { _isCloudConnected.value = true }
+            .addOnSuccessListener {
+                _isCloudConnected.value = true
+                _cloudSyncError.value = null
+            }
             .addOnFailureListener { e ->
                 Log.e("GameRepo", "syncTransactionToCloud failed: ${e.message}")
+                _cloudSyncError.value = e.localizedMessage ?: "Transaction cloud sync failed"
             }
     }
 
@@ -14215,12 +14469,20 @@ class GameRepository private constructor(private val context: Context) {
         _auditLogs.value = _auditLogs.value.take(25)
         _emailAlertLogs.value = _emailAlertLogs.value.take(20)
         _whatsAppOtpLogs.value = _whatsAppOtpLogs.value.take(20)
+        synchronized(userPersistCacheLock) {
+            lastSavedUserSnapshot.clear()
+            lastSavedPinHashCache.clear()
+            knownRegisteredMobilesCache = null
+        }
         prefs.edit().commit()
         val after = getAppStorageStats()
         return ((before.cacheBytes + before.prefsBytes) - (after.cacheBytes + after.prefsBytes)).coerceAtLeast(0L)
     }
 
-    private fun saveTransactionsLocal(list: List<TransactionRecord>, maxReceiptsToPersist: Int = 8) {
+    @Volatile
+    private var lastSavedTransactionsJson: String? = null
+
+    private fun saveTransactionsLocal(list: List<TransactionRecord>, maxReceiptsToPersist: Int = 3) {
         val arr = JSONArray()
         var savedReceiptCount = 0
         list.take(100).forEach { txn ->
@@ -14243,7 +14505,7 @@ class GameRepository private constructor(private val context: Context) {
                 put("netPayout", txn.netPayout)
                 put("agentRemark", txn.agentRemark)
                 if (txn.receiptImageBase64.isNotBlank() &&
-                    txn.receiptImageBase64.length <= 140_000 &&
+                    txn.receiptImageBase64.length <= 120_000 &&
                     savedReceiptCount < maxReceiptsToPersist
                 ) {
                     put("receiptImageBase64", txn.receiptImageBase64)
@@ -14252,7 +14514,11 @@ class GameRepository private constructor(private val context: Context) {
             }
             arr.put(obj)
         }
-        prefs.edit().putString("transactions_json", arr.toString()).apply()
+        val jsonStr = arr.toString()
+        if (jsonStr != lastSavedTransactionsJson) {
+            lastSavedTransactionsJson = jsonStr
+            prefs.edit().putString("transactions_json", jsonStr).apply()
+        }
     }
 
     private fun deserializeTransactions(raw: String?): List<TransactionRecord> {
@@ -15251,7 +15517,7 @@ class GameRepository private constructor(private val context: Context) {
     private fun listenToSalonRoom(code: String) {
         salonRoomListener?.remove()
         salonRoomListener = firestore?.collection("salonPriveRooms")?.document(code)
-            ?.addSnapshotListener { snap, _ ->
+            ?.addSnapshotListener(cloudSyncExecutor) { snap, _ ->
                 if (snap != null && snap.exists()) {
                     @Suppress("UNCHECKED_CAST")
                     val players = (snap.get("seatedPlayers") as? List<String>).orEmpty()

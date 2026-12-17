@@ -37,7 +37,6 @@ private data class GameSwitchItem(
     val title: String,
     val logoType: GameLogoType?,
     val category: String,
-    val isEnabled: Boolean,
     @DrawableRes val customDrawableRes: Int? = null,
     val isFiftyGame: Boolean = false,
     @DrawableRes val luxuryBackdropRes: Int? = null
@@ -53,75 +52,74 @@ fun GamesOnOffControlTab(
     var statusFilter by remember { mutableStateOf("ALL") } // "ALL", "ON", "OFF"
     var customMaintenanceMsg by remember(config.maintenanceMessage) { mutableStateOf(config.maintenanceMessage) }
 
-    val allGameItems = remember(config) {
+    val baseGameItems = remember {
         listOf(
-            GameSwitchItem("aviator", "Aviator Crash Engine", GameLogoType.SPRIBE_AVIATOR, "CRASH", config.isAviatorEnabled),
-            GameSwitchItem("carRacing", "Car Racing Aviator", GameLogoType.CAR_RACING, "CRASH", config.isCarRacingEnabled),
-            GameSwitchItem("liveCasino", "Royal Live Casino Suite", GameLogoType.LIVE_CASINO, "CASINO", config.isLiveCasinoEnabled),
-            GameSwitchItem("colorParity", "Color Parity Wingo", GameLogoType.COLOR_PARITY, "PREDICTION", config.isColorParityEnabled),
-            GameSwitchItem("bigSmall", "Big / Small Wingo", GameLogoType.BIG_SMALL_WINGO, "PREDICTION", config.isBigSmallEnabled),
-            GameSwitchItem("ludo", "Ludo Real Money", GameLogoType.LUDO, "BOARD", config.isLudoEnabled),
-            GameSwitchItem("spin", "51CLUB Royal Spin", GameLogoType.GANESH_SPIN, "CASINO", config.isSpinEnabled),
-            GameSwitchItem("teenPatti", "Teen Patti Royal", GameLogoType.TEEN_PATTI, "CASINO", config.isTeenPattiEnabled),
-            GameSwitchItem("blackjack", "Blackjack 21 Royal", GameLogoType.BLACKJACK_21, "CASINO", config.isBlackjackEnabled),
-            GameSwitchItem("texasPoker", "Texas Hold'em Poker", GameLogoType.TEXAS_HOLDEM_POKER, "CASINO", config.isTexasPokerEnabled),
-            GameSwitchItem("crashDuelX", "CrashDuelX (SmartSoft)", GameLogoType.CRASH_DUEL_X, "CRASH", config.isCrashDuelXEnabled),
-            GameSwitchItem("dragonTiger", "Dragon vs Tiger", GameLogoType.DRAGON_TIGER, "CASINO", config.isDragonTigerEnabled),
-            GameSwitchItem("cricket", "Live Cricket Betting", GameLogoType.CRICKET_BETTING, "SPORTS", config.isCricketBettingEnabled),
-            GameSwitchItem("fantasy", "Fantasy Dream Team", GameLogoType.FANTASY_CRICKET, "SPORTS", config.isFantasyEnabled),
-            GameSwitchItem("fruits", "Lucky Fruits 777", GameLogoType.FRUITS_SLOT, "SLOTS", config.isFruitsEnabled),
-            GameSwitchItem("eagle", "Eagle Sky Crash", GameLogoType.EAGLE_GAME, "CRASH", config.isEagleEnabled),
-            GameSwitchItem("chickenRoad", "Chicken Road Crossing", GameLogoType.CHICKEN_ROAD, "ARCADE", config.isChickenRoadEnabled),
-            GameSwitchItem("mines", "Mines Gold & Bombs", GameLogoType.MINES_GAME, "ARCADE", config.isMinesEnabled),
-            GameSwitchItem("balloon", "Balloon Pump Burst", GameLogoType.BALLOON_GAME, "CRASH", config.isBalloonEnabled),
-            GameSwitchItem("fortuneCatch", "Fortune Claw Catcher", GameLogoType.FORTUNE_CATCH, "ARCADE", config.isFortuneCatchEnabled),
-            GameSwitchItem("rollxSpin", "RollX VIP Wheel", GameLogoType.ROLLX_SPIN, "CASINO", config.isRollxSpinEnabled),
-            GameSwitchItem("multiHot5", "Multi Hot 5 Slots", GameLogoType.MULTI_HOT_5, "SLOTS", config.isMultiHot5Enabled),
-            GameSwitchItem("mineIsland", "Mine Island Adventure", GameLogoType.MINE_ISLAND, "ARCADE", config.isMineIslandEnabled),
-            GameSwitchItem("hotCricket", "Hot Cricket Crash", GameLogoType.HOT_CRICKET, "CRASH", config.isHotCricketEnabled),
-            GameSwitchItem("trainX", "TrainX Canyon Crash", GameLogoType.TRAINX, "CRASH", config.isTrainXEnabled),
-            GameSwitchItem("tornadoRoulette", "Tornado Roulette 500x", GameLogoType.TORNADO_ROULETTE, "CASINO", config.isTornadoRouletteEnabled),
-            GameSwitchItem("carX", "CarX Nitro Crash", GameLogoType.CARX, "CRASH", config.isCarXEnabled),
-            GameSwitchItem("bicho", "Bicho Animal Lottery", GameLogoType.BICHO, "LOTTERY", config.isBichoEnabled),
-            GameSwitchItem("rollxSmart", "Rollx Wheel Pro (SmartSoft)", GameLogoType.ROLLX_SMARTSOFT, "CASINO", config.isRollxSmartEnabled),
-            GameSwitchItem("tripleChance", "Triple Chance (000-999)", GameLogoType.TRIPLE_CHANCE, "LOTTERY", config.isTripleChanceEnabled),
-            GameSwitchItem("miniRoulette", "Mini Roulette (1-12)", GameLogoType.MINI_ROULETTE, "CASINO", config.isMiniRouletteEnabled),
-            GameSwitchItem("fishPrawnCrab", "Fish Prawn Crab 2", GameLogoType.FISH_PRAWN_CRAB, "CASINO", config.isFishPrawnCrabEnabled),
-            GameSwitchItem("pokerRoulette", "Poker Roulette (J-Q-K)", GameLogoType.POKER_ROULETTE, "CASINO", config.isPokerRouletteEnabled),
-            GameSwitchItem("royalRummy", "Royal 13-Card Rummy", GameLogoType.ROYAL_RUMMY, "CARDS", config.isRoyalRummyEnabled),
-            GameSwitchItem("poolChamps", "Pool Champs 8-Ball", GameLogoType.POOL_CHAMPS, "SPORTS", config.isPoolChampsEnabled),
-            GameSwitchItem("snakesNumbers", "Snakes & Ladders Numbers", GameLogoType.SNAKES_NUMBERS, "BOARD", config.isSnakesNumbersEnabled),
-            GameSwitchItem("bingoSkill", "Bingo Skill Blitz", GameLogoType.BINGO_SKILL, "ARCADE", config.isBingoSkillEnabled),
-            GameSwitchItem("carrom", "Carrom Royal Striker", GameLogoType.CARROM, "BOARD", config.isCarromEnabled),
-            GameSwitchItem("fruitDart", "Fruit Dart Master", GameLogoType.FRUIT_DART, "ARCADE", config.isFruitDartEnabled),
-            GameSwitchItem("speedChess", "Speed Chess Blitz", GameLogoType.SPEED_CHESS, "BOARD", config.isSpeedChessEnabled),
-            GameSwitchItem("fruitChop", "Fruit Chop Slicer", GameLogoType.FRUIT_CHOP, "ARCADE", config.isFruitChopEnabled),
-            GameSwitchItem("blockPuzzle", "Block Puzzle Jewel", GameLogoType.BLOCK_PUZZLE, "PUZZLE", config.isBlockPuzzleEnabled),
-            GameSwitchItem("surferShark", "Surfer Shark Ocean", GameLogoType.SURFER_SHARK, "ARCADE", config.isSurferSharkEnabled),
-            GameSwitchItem("dragonGems", "DragonGems Clash Slot", GameLogoType.DRAGONGEMS_CLASH, "SLOTS", config.isDragonGemsEnabled),
-            GameSwitchItem("vortex", "Vortex Elemental Crash", GameLogoType.VORTEX, "CRASH", config.isVortexEnabled),
-            GameSwitchItem("k3", "K3 Dice Lottery", GameLogoType.K3_LOTTERY, "LOTTERY", config.isK3Enabled),
-            GameSwitchItem("fiveD", "5D Lottery", GameLogoType.FIVE_D_LOTTERY, "LOTTERY", config.is5DEnabled),
-            GameSwitchItem("trxWin", "TRX Win Hash Lottery", GameLogoType.TRX_WIN, "LOTTERY", config.isTrxWinEnabled),
-            GameSwitchItem("motoRacing", "Moto Racing Lottery", GameLogoType.MOTO_RACING, "LOTTERY", config.isMotoRacingEnabled),
-            GameSwitchItem("limbo91", "Limbo 91 Target Multiplier", GameLogoType.LIMBO_91, "CRASH", config.isLimbo91Enabled),
-            GameSwitchItem("plinko91", "Plinko 91 Pro Pyramid", GameLogoType.PLINKO_91, "ARCADE", config.isPlinko91Enabled),
-            GameSwitchItem("dice91", "Dice 91 Over/Under", GameLogoType.DICE_91, "CASINO", config.isDice91Enabled),
-            GameSwitchItem("damanHiLo", "Daman Hi-Lo Card", null, "DAMAN", config.isDamanHiLoEnabled),
-            GameSwitchItem("damanGoal", "Daman Goal Shootout", null, "DAMAN", config.isDamanGoalEnabled),
-            GameSwitchItem("damanTower", "Daman Tower Climb", null, "DAMAN", config.isDamanTowerEnabled),
-            GameSwitchItem("damanFishing", "Mega Fishing (JILI)", null, "DAMAN", config.isDamanFishingEnabled),
-            GameSwitchItem("damanKeno", "Daman Keno 10-Ball", null, "DAMAN", config.isDamanKenoEnabled),
-            GameSwitchItem("daman7UpDown", "7 Up Down Lucky 7", null, "DAMAN", config.isDaman7UpDownEnabled),
-            GameSwitchItem("damanJhandiMunda", "Jhandi Munda (Langur Burja)", null, "DAMAN", config.isDamanJhandiMundaEnabled),
-            GameSwitchItem("damanCoinFlip", "Daman Coin Flip Streak", null, "DAMAN", config.isDamanCoinFlipEnabled)
+            GameSwitchItem("aviator", "Aviator Crash Engine", GameLogoType.SPRIBE_AVIATOR, "CRASH"),
+            GameSwitchItem("carRacing", "Car Racing Aviator", GameLogoType.CAR_RACING, "CRASH"),
+            GameSwitchItem("liveCasino", "Royal Live Casino Suite", GameLogoType.LIVE_CASINO, "CASINO"),
+            GameSwitchItem("colorParity", "Color Parity Wingo", GameLogoType.COLOR_PARITY, "PREDICTION"),
+            GameSwitchItem("bigSmall", "Big / Small Wingo", GameLogoType.BIG_SMALL_WINGO, "PREDICTION"),
+            GameSwitchItem("ludo", "Ludo Real Money", GameLogoType.LUDO, "BOARD"),
+            GameSwitchItem("spin", "51CLUB Royal Spin", GameLogoType.GANESH_SPIN, "CASINO"),
+            GameSwitchItem("teenPatti", "Teen Patti Royal", GameLogoType.TEEN_PATTI, "CASINO"),
+            GameSwitchItem("blackjack", "Blackjack 21 Royal", GameLogoType.BLACKJACK_21, "CASINO"),
+            GameSwitchItem("texasPoker", "Texas Hold'em Poker", GameLogoType.TEXAS_HOLDEM_POKER, "CASINO"),
+            GameSwitchItem("crashDuelX", "CrashDuelX (SmartSoft)", GameLogoType.CRASH_DUEL_X, "CRASH"),
+            GameSwitchItem("dragonTiger", "Dragon vs Tiger", GameLogoType.DRAGON_TIGER, "CASINO"),
+            GameSwitchItem("cricket", "Live Cricket Betting", GameLogoType.CRICKET_BETTING, "SPORTS"),
+            GameSwitchItem("fantasy", "Fantasy Dream Team", GameLogoType.FANTASY_CRICKET, "SPORTS"),
+            GameSwitchItem("fruits", "Lucky Fruits 777", GameLogoType.FRUITS_SLOT, "SLOTS"),
+            GameSwitchItem("eagle", "Eagle Sky Crash", GameLogoType.EAGLE_GAME, "CRASH"),
+            GameSwitchItem("chickenRoad", "Chicken Road Crossing", GameLogoType.CHICKEN_ROAD, "ARCADE"),
+            GameSwitchItem("mines", "Mines Gold & Bombs", GameLogoType.MINES_GAME, "ARCADE"),
+            GameSwitchItem("balloon", "Balloon Pump Burst", GameLogoType.BALLOON_GAME, "CRASH"),
+            GameSwitchItem("fortuneCatch", "Fortune Claw Catcher", GameLogoType.FORTUNE_CATCH, "ARCADE"),
+            GameSwitchItem("rollxSpin", "RollX VIP Wheel", GameLogoType.ROLLX_SPIN, "CASINO"),
+            GameSwitchItem("multiHot5", "Multi Hot 5 Slots", GameLogoType.MULTI_HOT_5, "SLOTS"),
+            GameSwitchItem("mineIsland", "Mine Island Adventure", GameLogoType.MINE_ISLAND, "ARCADE"),
+            GameSwitchItem("hotCricket", "Hot Cricket Crash", GameLogoType.HOT_CRICKET, "CRASH"),
+            GameSwitchItem("trainX", "TrainX Canyon Crash", GameLogoType.TRAINX, "CRASH"),
+            GameSwitchItem("tornadoRoulette", "Tornado Roulette 500x", GameLogoType.TORNADO_ROULETTE, "CASINO"),
+            GameSwitchItem("carX", "CarX Nitro Crash", GameLogoType.CARX, "CRASH"),
+            GameSwitchItem("bicho", "Bicho Animal Lottery", GameLogoType.BICHO, "LOTTERY"),
+            GameSwitchItem("rollxSmart", "Rollx Wheel Pro (SmartSoft)", GameLogoType.ROLLX_SMARTSOFT, "CASINO"),
+            GameSwitchItem("tripleChance", "Triple Chance (000-999)", GameLogoType.TRIPLE_CHANCE, "LOTTERY"),
+            GameSwitchItem("miniRoulette", "Mini Roulette (1-12)", GameLogoType.MINI_ROULETTE, "CASINO"),
+            GameSwitchItem("fishPrawnCrab", "Fish Prawn Crab 2", GameLogoType.FISH_PRAWN_CRAB, "CASINO"),
+            GameSwitchItem("pokerRoulette", "Poker Roulette (J-Q-K)", GameLogoType.POKER_ROULETTE, "CASINO"),
+            GameSwitchItem("royalRummy", "Royal 13-Card Rummy", GameLogoType.ROYAL_RUMMY, "CARDS"),
+            GameSwitchItem("poolChamps", "Pool Champs 8-Ball", GameLogoType.POOL_CHAMPS, "SPORTS"),
+            GameSwitchItem("snakesNumbers", "Snakes & Ladders Numbers", GameLogoType.SNAKES_NUMBERS, "BOARD"),
+            GameSwitchItem("bingoSkill", "Bingo Skill Blitz", GameLogoType.BINGO_SKILL, "ARCADE"),
+            GameSwitchItem("carrom", "Carrom Royal Striker", GameLogoType.CARROM, "BOARD"),
+            GameSwitchItem("fruitDart", "Fruit Dart Master", GameLogoType.FRUIT_DART, "ARCADE"),
+            GameSwitchItem("speedChess", "Speed Chess Blitz", GameLogoType.SPEED_CHESS, "BOARD"),
+            GameSwitchItem("fruitChop", "Fruit Chop Slicer", GameLogoType.FRUIT_CHOP, "ARCADE"),
+            GameSwitchItem("blockPuzzle", "Block Puzzle Jewel", GameLogoType.BLOCK_PUZZLE, "PUZZLE"),
+            GameSwitchItem("surferShark", "Surfer Shark Ocean", GameLogoType.SURFER_SHARK, "ARCADE"),
+            GameSwitchItem("dragonGems", "DragonGems Clash Slot", GameLogoType.DRAGONGEMS_CLASH, "SLOTS"),
+            GameSwitchItem("vortex", "Vortex Elemental Crash", GameLogoType.VORTEX, "CRASH"),
+            GameSwitchItem("k3", "K3 Dice Lottery", GameLogoType.K3_LOTTERY, "LOTTERY"),
+            GameSwitchItem("fiveD", "5D Lottery", GameLogoType.FIVE_D_LOTTERY, "LOTTERY"),
+            GameSwitchItem("trxWin", "TRX Win Hash Lottery", GameLogoType.TRX_WIN, "LOTTERY"),
+            GameSwitchItem("motoRacing", "Moto Racing Lottery", GameLogoType.MOTO_RACING, "LOTTERY"),
+            GameSwitchItem("limbo91", "Limbo 91 Target Multiplier", GameLogoType.LIMBO_91, "CRASH"),
+            GameSwitchItem("plinko91", "Plinko 91 Pro Pyramid", GameLogoType.PLINKO_91, "ARCADE"),
+            GameSwitchItem("dice91", "Dice 91 Over/Under", GameLogoType.DICE_91, "CASINO"),
+            GameSwitchItem("damanHiLo", "Daman Hi-Lo Card", null, "DAMAN"),
+            GameSwitchItem("damanGoal", "Daman Goal Shootout", null, "DAMAN"),
+            GameSwitchItem("damanTower", "Daman Tower Climb", null, "DAMAN"),
+            GameSwitchItem("damanFishing", "Mega Fishing (JILI)", null, "DAMAN"),
+            GameSwitchItem("damanKeno", "Daman Keno 10-Ball", null, "DAMAN"),
+            GameSwitchItem("daman7UpDown", "7 Up Down Lucky 7", null, "DAMAN"),
+            GameSwitchItem("damanJhandiMunda", "Jhandi Munda (Langur Burja)", null, "DAMAN"),
+            GameSwitchItem("damanCoinFlip", "Daman Coin Flip Streak", null, "DAMAN")
         ) + FiftyGamesCatalog.ALL_CATALOG_GAMES.map { def ->
             GameSwitchItem(
                 key = def.id,
                 title = "${def.number}. ${def.name}",
                 logoType = null,
                 category = if (def.id.startsWith("g_nl_")) "DICE & TABLE • ${def.category}" else "250 CASINO • ${def.category}",
-                isEnabled = def.id !in config.disabledFiftyGameIds,
                 customDrawableRes = def.luxuryBackdropResId,
                 isFiftyGame = true,
                 luxuryBackdropRes = null
@@ -129,17 +127,47 @@ fun GamesOnOffControlTab(
         }
     }
 
-    val enabledCount = allGameItems.count { it.isEnabled }
-    val disabledCount = allGameItems.size - enabledCount
+    val switchToggleKey = remember(
+        config.isAviatorEnabled, config.isCarRacingEnabled, config.isLiveCasinoEnabled,
+        config.isColorParityEnabled, config.isBigSmallEnabled, config.isLudoEnabled,
+        config.isSpinEnabled, config.isTeenPattiEnabled, config.isBlackjackEnabled,
+        config.isTexasPokerEnabled, config.isCrashDuelXEnabled, config.isDragonTigerEnabled,
+        config.isCricketBettingEnabled, config.isFantasyEnabled, config.isFruitsEnabled,
+        config.isEagleEnabled, config.isChickenRoadEnabled, config.isMinesEnabled,
+        config.isBalloonEnabled, config.isFortuneCatchEnabled, config.isRollxSpinEnabled,
+        config.isMultiHot5Enabled, config.isMineIslandEnabled, config.isHotCricketEnabled,
+        config.isTrainXEnabled, config.isTornadoRouletteEnabled, config.isCarXEnabled,
+        config.isBichoEnabled, config.isRollxSmartEnabled, config.isTripleChanceEnabled,
+        config.isMiniRouletteEnabled, config.isFishPrawnCrabEnabled, config.isPokerRouletteEnabled,
+        config.isRoyalRummyEnabled, config.isPoolChampsEnabled, config.isSnakesNumbersEnabled,
+        config.isBingoSkillEnabled, config.isCarromEnabled, config.isFruitDartEnabled,
+        config.isSpeedChessEnabled, config.isFruitChopEnabled, config.isBlockPuzzleEnabled,
+        config.isSurferSharkEnabled, config.isDragonGemsEnabled, config.isVortexEnabled,
+        config.isK3Enabled, config.is5DEnabled, config.isTrxWinEnabled,
+        config.isMotoRacingEnabled, config.isLimbo91Enabled, config.isPlinko91Enabled,
+        config.isDice91Enabled, config.isDamanHiLoEnabled, config.isDamanGoalEnabled,
+        config.isDamanTowerEnabled, config.isDamanFishingEnabled, config.isDamanKenoEnabled,
+        config.isDaman7UpDownEnabled, config.isDamanJhandiMundaEnabled, config.isDamanCoinFlipEnabled,
+        config.disabledFiftyGameIds
+    ) {
+        Any()
+    }
 
-    val filteredGames = remember(allGameItems, searchQuery, statusFilter) {
-        allGameItems.filter { item ->
+    val enabledByKey = remember(baseGameItems, switchToggleKey) {
+        baseGameItems.associate { item -> item.key to isGameSwitchItemEnabled(item, config) }
+    }
+    val enabledCount = remember(enabledByKey) { enabledByKey.values.count { it } }
+    val disabledCount = baseGameItems.size - enabledCount
+
+    val filteredGames = remember(baseGameItems, enabledByKey, searchQuery, statusFilter) {
+        baseGameItems.filter { item ->
+            val enabled = enabledByKey[item.key] ?: true
             val matchesQuery = searchQuery.isBlank() ||
                 item.title.contains(searchQuery, ignoreCase = true) ||
                 item.category.contains(searchQuery, ignoreCase = true)
             val matchesFilter = when (statusFilter) {
-                "ON" -> item.isEnabled
-                "OFF" -> !item.isEnabled
+                "ON" -> enabled
+                "OFF" -> !enabled
                 else -> true
             }
             matchesQuery && matchesFilter
@@ -193,7 +221,7 @@ fun GamesOnOffControlTab(
                             border = BorderStroke(1.dp, if (config.maintenanceMode) NeonRed else NeonGreen)
                         ) {
                             Text(
-                                text = if (config.maintenanceMode) "MAINTENANCE ON" else "$enabledCount / ${allGameItems.size} LIVE",
+                                text = if (config.maintenanceMode) "MAINTENANCE ON" else "$enabledCount / ${baseGameItems.size} LIVE",
                                 color = if (config.maintenanceMode) NeonRed else NeonGreen,
                                 fontWeight = FontWeight.Black,
                                 fontSize = 10.sp,
@@ -212,7 +240,7 @@ fun GamesOnOffControlTab(
                         Button(
                             onClick = {
                                 repository.setAllGamesMaintenance(false, customMaintenanceMsg)
-                                Toast.makeText(context, "✅ सभी ${allGameItems.size} गेम्स ON हो गए!", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(context, "✅ सभी ${baseGameItems.size} गेम्स ON हो गए!", Toast.LENGTH_SHORT).show()
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = NeonGreen),
                             shape = RoundedCornerShape(10.dp),
@@ -229,7 +257,7 @@ fun GamesOnOffControlTab(
                         Button(
                             onClick = {
                                 repository.setAllGamesMaintenance(true, customMaintenanceMsg)
-                                Toast.makeText(context, "🔒 सभी ${allGameItems.size} गेम्स OFF (Maintenance) हो गए!", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(context, "🔒 सभी ${baseGameItems.size} गेम्स OFF (Maintenance) हो गए!", Toast.LENGTH_SHORT).show()
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = NeonRed),
                             shape = RoundedCornerShape(10.dp),
@@ -301,7 +329,7 @@ fun GamesOnOffControlTab(
 
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     val filters = listOf(
-                        "ALL" to "ALL (${allGameItems.size})",
+                        "ALL" to "ALL (${baseGameItems.size})",
                         "ON" to "ACTIVE ON 🟢 ($enabledCount)",
                         "OFF" to "DISABLED OFF 🔴 ($disabledCount)"
                     )
@@ -327,15 +355,16 @@ fun GamesOnOffControlTab(
         }
 
         // 3. INDIVIDUAL GAME ON/OFF ROWS
-        items(filteredGames, key = { it.key }) { game ->
+        items(filteredGames, key = { it.key }, contentType = { "game_switch_row" }) { game ->
+            val gameIsEnabled = enabledByKey[game.key] ?: true
             Card(
                 colors = CardDefaults.cardColors(
-                    containerColor = if (game.isEnabled) DarkSurface else Color(0xFF1A1115)
+                    containerColor = if (gameIsEnabled) DarkSurface else Color(0xFF1A1115)
                 ),
                 shape = RoundedCornerShape(14.dp),
                 border = BorderStroke(
                     1.dp,
-                    if (game.isEnabled) NeonGreen.copy(alpha = 0.4f) else NeonRed.copy(alpha = 0.45f)
+                    if (gameIsEnabled) NeonGreen.copy(alpha = 0.4f) else NeonRed.copy(alpha = 0.45f)
                 ),
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -404,12 +433,12 @@ fun GamesOnOffControlTab(
                                     modifier = Modifier
                                         .size(7.dp)
                                         .clip(CircleShape)
-                                        .background(if (game.isEnabled) NeonGreen else NeonRed)
+                                        .background(if (gameIsEnabled) NeonGreen else NeonRed)
                                 )
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text(
-                                    text = if (game.isEnabled) "GAME ON (चालू)" else "GAME OFF (बंद)",
-                                    color = if (game.isEnabled) NeonGreen else NeonRed,
+                                    text = if (gameIsEnabled) "GAME ON (चालू)" else "GAME OFF (बंद)",
+                                    color = if (gameIsEnabled) NeonGreen else NeonRed,
                                     fontWeight = FontWeight.Black,
                                     fontSize = 10.sp
                                 )
@@ -418,7 +447,7 @@ fun GamesOnOffControlTab(
                     }
 
                     Switch(
-                        checked = game.isEnabled,
+                        checked = gameIsEnabled,
                         onCheckedChange = { enabled ->
                             if (game.isFiftyGame) {
                                 repository.toggleFiftyGame(game.key, enabled)
@@ -442,5 +471,72 @@ fun GamesOnOffControlTab(
                 }
             }
         }
+    }
+}
+
+private fun isGameSwitchItemEnabled(item: GameSwitchItem, config: AdminConfig): Boolean {
+    if (item.isFiftyGame) return item.key !in config.disabledFiftyGameIds
+    return when (item.key) {
+        "aviator" -> config.isAviatorEnabled
+        "carRacing" -> config.isCarRacingEnabled
+        "liveCasino" -> config.isLiveCasinoEnabled
+        "colorParity" -> config.isColorParityEnabled
+        "bigSmall" -> config.isBigSmallEnabled
+        "ludo" -> config.isLudoEnabled
+        "spin" -> config.isSpinEnabled
+        "teenPatti" -> config.isTeenPattiEnabled
+        "blackjack" -> config.isBlackjackEnabled
+        "texasPoker" -> config.isTexasPokerEnabled
+        "crashDuelX" -> config.isCrashDuelXEnabled
+        "dragonTiger" -> config.isDragonTigerEnabled
+        "cricket" -> config.isCricketBettingEnabled
+        "fantasy" -> config.isFantasyEnabled
+        "fruits" -> config.isFruitsEnabled
+        "eagle" -> config.isEagleEnabled
+        "chickenRoad" -> config.isChickenRoadEnabled
+        "mines" -> config.isMinesEnabled
+        "balloon" -> config.isBalloonEnabled
+        "fortuneCatch" -> config.isFortuneCatchEnabled
+        "rollxSpin" -> config.isRollxSpinEnabled
+        "multiHot5" -> config.isMultiHot5Enabled
+        "mineIsland" -> config.isMineIslandEnabled
+        "hotCricket" -> config.isHotCricketEnabled
+        "trainX" -> config.isTrainXEnabled
+        "tornadoRoulette" -> config.isTornadoRouletteEnabled
+        "carX" -> config.isCarXEnabled
+        "bicho" -> config.isBichoEnabled
+        "rollxSmart" -> config.isRollxSmartEnabled
+        "tripleChance" -> config.isTripleChanceEnabled
+        "miniRoulette" -> config.isMiniRouletteEnabled
+        "fishPrawnCrab" -> config.isFishPrawnCrabEnabled
+        "pokerRoulette" -> config.isPokerRouletteEnabled
+        "royalRummy" -> config.isRoyalRummyEnabled
+        "poolChamps" -> config.isPoolChampsEnabled
+        "snakesNumbers" -> config.isSnakesNumbersEnabled
+        "bingoSkill" -> config.isBingoSkillEnabled
+        "carrom" -> config.isCarromEnabled
+        "fruitDart" -> config.isFruitDartEnabled
+        "speedChess" -> config.isSpeedChessEnabled
+        "fruitChop" -> config.isFruitChopEnabled
+        "blockPuzzle" -> config.isBlockPuzzleEnabled
+        "surferShark" -> config.isSurferSharkEnabled
+        "dragonGems" -> config.isDragonGemsEnabled
+        "vortex" -> config.isVortexEnabled
+        "k3" -> config.isK3Enabled
+        "fiveD" -> config.is5DEnabled
+        "trxWin" -> config.isTrxWinEnabled
+        "motoRacing" -> config.isMotoRacingEnabled
+        "limbo91" -> config.isLimbo91Enabled
+        "plinko91" -> config.isPlinko91Enabled
+        "dice91" -> config.isDice91Enabled
+        "damanHiLo" -> config.isDamanHiLoEnabled
+        "damanGoal" -> config.isDamanGoalEnabled
+        "damanTower" -> config.isDamanTowerEnabled
+        "damanFishing" -> config.isDamanFishingEnabled
+        "damanKeno" -> config.isDamanKenoEnabled
+        "daman7UpDown" -> config.isDaman7UpDownEnabled
+        "damanJhandiMunda" -> config.isDamanJhandiMundaEnabled
+        "damanCoinFlip" -> config.isDamanCoinFlipEnabled
+        else -> true
     }
 }

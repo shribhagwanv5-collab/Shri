@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.asImageBitmap
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.data.GameRepository
 import com.example.model.*
 import com.example.ui.components.GameLogoBadge
@@ -58,6 +59,10 @@ import com.example.util.GmailOtpProviderOption
 import com.example.util.ImageUtils
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 import java.util.Locale
 
 enum class AdminTab {
@@ -91,15 +96,6 @@ fun AdminPanelScreen(
     val isMiningOnly by repository.isMiningOnlyMode.collectAsState()
     var selectedTab by remember { mutableStateOf(AdminTab.AVIATOR) }
     val adminConfig by repository.adminConfig.collectAsState()
-    val aviatorState by repository.aviatorState.collectAsState()
-    val transactions by repository.transactions.collectAsState()
-    val visibleTransactions = remember(transactions, isMiningOnly) {
-        if (isMiningOnly) transactions else transactions.filterNot { repository.isMiningTransaction(it) }
-    }
-    val users by repository.allUsers.collectAsState()
-    val auditLogs by repository.auditLogs.collectAsState()
-    val emailAlertLogs by repository.emailAlertLogs.collectAsState()
-    val supportMessages by repository.supportMessages.collectAsState()
     val isCloudConnected by repository.isCloudConnected.collectAsState()
     val cloudSyncError by repository.cloudSyncError.collectAsState()
 
@@ -153,8 +149,15 @@ fun AdminPanelScreen(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                    Image(
-                        painter = painterResource(id = R.drawable.img_club51_luxury_seal_1796646848497),
+                    val adminSealRequest = remember {
+                        ImageRequest.Builder(context)
+                            .data(R.drawable.img_club51_luxury_seal_1796646848497)
+                            .size(120, 120)
+                            .crossfade(false)
+                            .build()
+                    }
+                    AsyncImage(
+                        model = adminSealRequest,
                         contentDescription = "51CLUB Admin Logo",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
@@ -340,10 +343,33 @@ fun AdminPanelScreen(
             }
         }
 
-        val eNachMandates by repository.eNachMandates.collectAsState()
-        val pendingMandateCount = eNachMandates.count {
-            it.status == ENachMandateStatus.PENDING_ADMIN || it.status == ENachMandateStatus.PENDING_ESIGN
-        }
+        val usersCount by remember(repository) {
+            repository.allUsers.map { it.size }.distinctUntilChanged()
+        }.collectAsState(initial = repository.allUsers.value.size)
+        val pendingMandateCount by remember(repository) {
+            repository.eNachMandates.map { list ->
+                list.count {
+                    it.status == ENachMandateStatus.PENDING_ADMIN || it.status == ENachMandateStatus.PENDING_ESIGN
+                }
+            }.distinctUntilChanged()
+        }.collectAsState(initial = 0)
+        val pendingApprovalsCount by remember(repository, isMiningOnly) {
+            repository.transactions.map { txns ->
+                txns.count {
+                    (isMiningOnly || !repository.isMiningTransaction(it)) && it.status == TransactionStatus.PENDING
+                }
+            }.distinctUntilChanged()
+        }.collectAsState(initial = 0)
+        val refundsTabCount by remember(repository, isMiningOnly) {
+            repository.transactions.map { txns ->
+                txns.count {
+                    (isMiningOnly || !repository.isMiningTransaction(it)) && repository.isRefundEntry(it)
+                }
+            }.distinctUntilChanged()
+        }.collectAsState(initial = 0)
+        val supportMessagesCount by remember(repository) {
+            repository.supportMessages.map { it.size }.distinctUntilChanged()
+        }.collectAsState(initial = repository.supportMessages.value.size)
 
         val activeTab = if (selectedTab in visibleTabs) selectedTab else visibleTabs.first()
         val selectedIndex = visibleTabs.indexOf(activeTab).coerceAtLeast(0)
@@ -363,12 +389,12 @@ fun AdminPanelScreen(
                     AdminTab.LUDO -> "Ludo 1v1 🎲"
                     AdminTab.BANNERS_BROADCAST -> "Banners & Notice 🖼️"
                     AdminTab.BALANCE_CONTROL -> "पैसा जोड़ें / काटें 💰"
-                    AdminTab.USERS -> "Users (${users.size}) 👥"
-                    AdminTab.APPROVALS -> "Approvals (${visibleTransactions.count { it.status == TransactionStatus.PENDING }}) ✅"
+                    AdminTab.USERS -> "Users ($usersCount) 👥"
+                    AdminTab.APPROVALS -> "Approvals ($pendingApprovalsCount) ✅"
                     AdminTab.STATEMENT -> "Statement 📊"
-                    AdminTab.REFUNDS -> "Refunds (${visibleTransactions.count { repository.isRefundEntry(it) }}) 💸"
+                    AdminTab.REFUNDS -> "Refunds ($refundsTabCount) 💸"
                     AdminTab.BONUS_REWARDS -> "Bonus & Referrals 🎁"
-                    AdminTab.LIVE_CHATS -> "User Bot Chats (${supportMessages.size}) 💬"
+                    AdminTab.LIVE_CHATS -> "User Bot Chats ($supportMessagesCount) 💬"
                     AdminTab.BITCOIN_MINING -> "Bitcoin Mining ₿⚡"
                     AdminTab.PLAN_PROGRAM -> "Plan Program 📋"
                     AdminTab.MINING_RIGS -> "Active Rigs & APY 📊"
@@ -384,26 +410,124 @@ fun AdminPanelScreen(
         }
 
         when (activeTab) {
-            AdminTab.AVIATOR -> AviatorControlTab(repository, adminConfig, aviatorState, users, visibleTransactions)
+            AdminTab.AVIATOR -> AviatorControlTabHost(repository, adminConfig, isMiningOnly)
             AdminTab.COLOR_PARITY -> ColorParityControlTab(repository, adminConfig)
             AdminTab.CRICKET -> AdminCricketControlTab(repository, adminConfig)
             AdminTab.ALL_GAMES -> NewGamesControlTab(repository, adminConfig)
             AdminTab.LUDO -> LudoDedicatedControlTab(repository, adminConfig)
             AdminTab.BANNERS_BROADCAST -> BannersAndBroadcastTab(repository, adminConfig)
-            AdminTab.BALANCE_CONTROL -> DepositLimitsControlTab(repository, adminConfig, users)
-            AdminTab.USERS -> UsersControlTab(repository, users, isCloudConnected, cloudSyncError)
-            AdminTab.APPROVALS -> ApprovalsTab(repository, visibleTransactions, users)
-            AdminTab.STATEMENT -> AdminStatementTab(repository, visibleTransactions, users, adminConfig)
-            AdminTab.REFUNDS -> AdminRefundManagementTab(repository, visibleTransactions, users)
-            AdminTab.BONUS_REWARDS -> BonusControlTab(repository, adminConfig, users)
-            AdminTab.LIVE_CHATS -> LiveSupportChatsTab(repository, supportMessages)
+            AdminTab.BALANCE_CONTROL -> DepositLimitsControlTabHost(repository, adminConfig)
+            AdminTab.USERS -> UsersControlTabHost(repository, isCloudConnected, cloudSyncError)
+            AdminTab.APPROVALS -> ApprovalsTabHost(repository, isMiningOnly)
+            AdminTab.STATEMENT -> AdminStatementTabHost(repository, isMiningOnly, adminConfig)
+            AdminTab.REFUNDS -> AdminRefundManagementTabHost(repository, isMiningOnly)
+            AdminTab.BONUS_REWARDS -> BonusControlTabHost(repository, adminConfig)
+            AdminTab.LIVE_CHATS -> LiveSupportChatsTabHost(repository)
             AdminTab.BITCOIN_MINING -> AdminMiningInvestControlTab(repository, adminConfig)
             AdminTab.PLAN_PROGRAM -> AdminPlanProgramTab(repository, adminConfig)
             AdminTab.MINING_RIGS -> AdminActiveMiningRigsTab(repository, adminConfig)
             AdminTab.ENACH_MANDATE -> AdminENachMandateTab(repository, adminConfig)
-            AdminTab.SYSTEM -> SystemSettingsTab(repository, adminConfig, auditLogs, emailAlertLogs)
+            AdminTab.SYSTEM -> SystemSettingsTabHost(repository, adminConfig)
         }
     }
+}
+
+@Composable
+private fun rememberVisibleAdminTransactions(
+    repository: GameRepository,
+    isMiningOnly: Boolean
+): List<TransactionRecord> {
+    val transactions by repository.transactions.collectAsState()
+    return remember(transactions, isMiningOnly) {
+        if (isMiningOnly) transactions else transactions.filterNot { repository.isMiningTransaction(it) }
+    }
+}
+
+@Composable
+private fun AviatorControlTabHost(
+    repository: GameRepository,
+    config: AdminConfig,
+    isMiningOnly: Boolean
+) {
+    val users by repository.allUsers.collectAsState()
+    val visibleTransactions = rememberVisibleAdminTransactions(repository, isMiningOnly)
+    val aviatorState by repository.aviatorState.collectAsState()
+    AviatorControlTab(repository, config, aviatorState, users, visibleTransactions)
+}
+
+@Composable
+private fun DepositLimitsControlTabHost(
+    repository: GameRepository,
+    config: AdminConfig
+) {
+    val users by repository.allUsers.collectAsState()
+    DepositLimitsControlTab(repository, config, users)
+}
+
+@Composable
+private fun UsersControlTabHost(
+    repository: GameRepository,
+    isCloudConnected: Boolean,
+    cloudSyncError: String?
+) {
+    val users by repository.allUsers.collectAsState()
+    UsersControlTab(repository, users, isCloudConnected, cloudSyncError)
+}
+
+@Composable
+private fun ApprovalsTabHost(
+    repository: GameRepository,
+    isMiningOnly: Boolean
+) {
+    val users by repository.allUsers.collectAsState()
+    val visibleTransactions = rememberVisibleAdminTransactions(repository, isMiningOnly)
+    ApprovalsTab(repository, visibleTransactions, users)
+}
+
+@Composable
+private fun AdminStatementTabHost(
+    repository: GameRepository,
+    isMiningOnly: Boolean,
+    config: AdminConfig
+) {
+    val users by repository.allUsers.collectAsState()
+    val visibleTransactions = rememberVisibleAdminTransactions(repository, isMiningOnly)
+    AdminStatementTab(repository, visibleTransactions, users, config)
+}
+
+@Composable
+private fun AdminRefundManagementTabHost(
+    repository: GameRepository,
+    isMiningOnly: Boolean
+) {
+    val users by repository.allUsers.collectAsState()
+    val visibleTransactions = rememberVisibleAdminTransactions(repository, isMiningOnly)
+    AdminRefundManagementTab(repository, visibleTransactions, users)
+}
+
+@Composable
+private fun BonusControlTabHost(
+    repository: GameRepository,
+    config: AdminConfig
+) {
+    val users by repository.allUsers.collectAsState()
+    BonusControlTab(repository, config, users)
+}
+
+@Composable
+private fun LiveSupportChatsTabHost(repository: GameRepository) {
+    val supportMessages by repository.supportMessages.collectAsState()
+    LiveSupportChatsTab(repository, supportMessages)
+}
+
+@Composable
+private fun SystemSettingsTabHost(
+    repository: GameRepository,
+    config: AdminConfig
+) {
+    val auditLogs by repository.auditLogs.collectAsState()
+    val emailAlertLogs by repository.emailAlertLogs.collectAsState()
+    SystemSettingsTab(repository, config, auditLogs, emailAlertLogs)
 }
 
 @Composable
@@ -3616,10 +3740,15 @@ fun LiveSupportChatsTab(
                             // Show attached photo
                             if (msg.attachmentType == ChatAttachmentType.PHOTO && msg.attachmentUri.isNotBlank()) {
                                 Spacer(modifier = Modifier.height(6.dp))
-                                val bmp = remember(msg.attachmentUri) {
-                                    if (msg.attachmentUri.startsWith("data:image") || msg.attachmentUri.length > 200) {
-                                        ImageUtils.base64ToBitmap(msg.attachmentUri)
-                                    } else null
+                                val bmp by produceState<Bitmap?>(
+                                    initialValue = ImageUtils.peekSampledBitmap(msg.attachmentUri, 640),
+                                    key1 = msg.attachmentUri
+                                ) {
+                                    if (value == null && (msg.attachmentUri.startsWith("data:image") || msg.attachmentUri.length > 200)) {
+                                        value = withContext(Dispatchers.Default) {
+                                            ImageUtils.base64ToSampledBitmap(msg.attachmentUri, 640)
+                                        }
+                                    }
                                 }
                                 Surface(
                                     color = Color.Black,
@@ -3630,9 +3759,10 @@ fun LiveSupportChatsTab(
                                         .clickable { zoomChatImageUri = msg.attachmentUri }
                                 ) {
                                     Column(modifier = Modifier.padding(6.dp)) {
-                                        if (bmp != null) {
+                                        val loadedBmp = bmp
+                                        if (loadedBmp != null) {
                                             Image(
-                                                bitmap = bmp.asImageBitmap(),
+                                                bitmap = loadedBmp.asImageBitmap(),
                                                 contentDescription = "User Attachment",
                                                 contentScale = ContentScale.Fit,
                                                 modifier = Modifier
@@ -3720,11 +3850,16 @@ fun LiveSupportChatsTab(
 
     // Full-Screen Zoom Dialog for Chat Photos
     if (zoomChatImageUri != null) {
-        val zoomBmp = remember(zoomChatImageUri) {
-            val u = zoomChatImageUri ?: ""
-            if (u.startsWith("data:image") || u.length > 200) {
-                ImageUtils.base64ToBitmap(u)
-            } else null
+        val zoomUri = zoomChatImageUri ?: ""
+        val zoomBmp by produceState<Bitmap?>(
+            initialValue = ImageUtils.peekSampledBitmap(zoomUri, 1440),
+            key1 = zoomUri
+        ) {
+            if (value == null && (zoomUri.startsWith("data:image") || zoomUri.length > 200)) {
+                value = withContext(Dispatchers.Default) {
+                    ImageUtils.base64ToSampledBitmap(zoomUri, 1440)
+                }
+            }
         }
         AlertDialog(
             onDismissRequest = { zoomChatImageUri = null },
@@ -3744,9 +3879,10 @@ fun LiveSupportChatsTab(
                         .padding(4.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (zoomBmp != null) {
+                    val loadedZoomBmp = zoomBmp
+                    if (loadedZoomBmp != null) {
                         Image(
-                            bitmap = zoomBmp.asImageBitmap(),
+                            bitmap = loadedZoomBmp.asImageBitmap(),
                             contentDescription = "Zoomed Chat Photo",
                             contentScale = ContentScale.Fit,
                             modifier = Modifier.fillMaxSize()
@@ -4642,14 +4778,44 @@ fun ApprovalsTab(
         }
     }
 
-    val pendingDepCount = transactions.count { it.status == TransactionStatus.PENDING && it.type == TransactionType.DEPOSIT }
-    val pendingWithCount = transactions.count { it.status == TransactionStatus.PENDING && it.type == TransactionType.WITHDRAWAL }
-    val approvedDepCount = transactions.count { it.status == TransactionStatus.APPROVED && it.type == TransactionType.DEPOSIT }
-    val approvedWithCount = transactions.count { it.status == TransactionStatus.APPROVED && it.type == TransactionType.WITHDRAWAL }
-    val rejectedCount = transactions.count { it.status == TransactionStatus.REJECTED && (it.type == TransactionType.DEPOSIT || it.type == TransactionType.WITHDRAWAL) }
-
-    val totalApprovedDepAmt = transactions.filter { it.status == TransactionStatus.APPROVED && it.type == TransactionType.DEPOSIT }.sumOf { it.amount }
-    val totalApprovedWithAmt = transactions.filter { it.status == TransactionStatus.APPROVED && it.type == TransactionType.WITHDRAWAL }.sumOf { it.amount }
+    val approvalStats = remember(transactions) {
+        var pDep = 0
+        var pWith = 0
+        var aDep = 0
+        var aWith = 0
+        var rej = 0
+        var depAmt = 0.0
+        var withAmt = 0.0
+        transactions.forEach { t ->
+            when {
+                t.status == TransactionStatus.PENDING && t.type == TransactionType.DEPOSIT -> pDep++
+                t.status == TransactionStatus.PENDING && t.type == TransactionType.WITHDRAWAL -> pWith++
+                t.status == TransactionStatus.APPROVED && t.type == TransactionType.DEPOSIT -> {
+                    aDep++
+                    depAmt += t.amount
+                }
+                t.status == TransactionStatus.APPROVED && t.type == TransactionType.WITHDRAWAL -> {
+                    aWith++
+                    withAmt += t.amount
+                }
+                t.status == TransactionStatus.REJECTED && (t.type == TransactionType.DEPOSIT || t.type == TransactionType.WITHDRAWAL) -> rej++
+            }
+        }
+        Triple(
+            intArrayOf(pDep, pWith, aDep, aWith, rej),
+            depAmt,
+            withAmt
+        )
+    }
+    val counts = approvalStats.first
+    val pendingDepCount = counts[0]
+    val pendingWithCount = counts[1]
+    val approvedDepCount = counts[2]
+    val approvedWithCount = counts[3]
+    val rejectedCount = counts[4]
+    val totalApprovedDepAmt = approvalStats.second
+    val totalApprovedWithAmt = approvalStats.third
+    val userByMobile = remember(users) { users.associateBy { it.mobileNumber } }
 
     LazyColumn(
         modifier = Modifier
@@ -4786,7 +4952,11 @@ fun ApprovalsTab(
             }
         }
 
-        items(displayedTransactions) { txn ->
+        items(
+            items = displayedTransactions,
+            key = { it.id },
+            contentType = { it.type }
+        ) { txn ->
             Card(
                 colors = CardDefaults.cardColors(containerColor = DarkSurface),
                 shape = RoundedCornerShape(14.dp),
@@ -4848,12 +5018,19 @@ fun ApprovalsTab(
                                     Text("बड़ा देखें 🔍", color = NeonGreen, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                 }
                                 Spacer(modifier = Modifier.height(6.dp))
-                                val bmp = remember(txn.receiptImageBase64) {
-                                    ImageUtils.base64ToBitmap(txn.receiptImageBase64)
+                                val bmp by produceState<Bitmap?>(
+                                    initialValue = ImageUtils.peekSampledBitmap(txn.receiptImageBase64, 720),
+                                    key1 = txn.receiptImageBase64
+                                ) {
+                                    if (value == null && txn.receiptImageBase64.isNotBlank()) {
+                                        value = withContext(Dispatchers.Default) {
+                                            ImageUtils.base64ToSampledBitmap(txn.receiptImageBase64, 720)
+                                        }
+                                    }
                                 }
                                 if (bmp != null) {
                                     Image(
-                                        bitmap = bmp.asImageBitmap(),
+                                        bitmap = bmp!!.asImageBitmap(),
                                         contentDescription = "Payment Receipt Screenshot",
                                         contentScale = ContentScale.Fit,
                                         modifier = Modifier
@@ -4871,7 +5048,7 @@ fun ApprovalsTab(
 
                     // For Withdrawals: Prominently show Bank Account Number, IFSC, Holder Name & UPI ID
                     if (txn.type == TransactionType.WITHDRAWAL) {
-                        val matchedUser = users.find { it.mobileNumber == txn.userMobile }
+                        val matchedUser = userByMobile[txn.userMobile]
                         val effectiveAcc = txn.bankAccountNumber.ifBlank { matchedUser?.savedBank?.accountNumber.orEmpty() }
                         val effectiveIfsc = txn.bankIfsc.ifBlank { matchedUser?.savedBank?.ifscCode.orEmpty() }
                         val effectiveHolder = txn.bankHolderName.ifBlank { matchedUser?.savedBank?.holderName.orEmpty() }
@@ -5103,8 +5280,16 @@ fun ApprovalsTab(
 
     // Full-Screen High-Res Zoom Dialog for Deposit Screenshot
     if (previewReceiptBase64 != null) {
-        val zoomBmp = remember(previewReceiptBase64) {
-            ImageUtils.base64ToBitmap(previewReceiptBase64 ?: "")
+        val receiptData = previewReceiptBase64 ?: ""
+        val zoomBmp by produceState<Bitmap?>(
+            initialValue = ImageUtils.peekSampledBitmap(receiptData, 1440),
+            key1 = receiptData
+        ) {
+            if (value == null && receiptData.isNotBlank()) {
+                value = withContext(Dispatchers.Default) {
+                    ImageUtils.base64ToSampledBitmap(receiptData, 1440)
+                }
+            }
         }
         AlertDialog(
             onDismissRequest = { previewReceiptBase64 = null },
@@ -5124,9 +5309,10 @@ fun ApprovalsTab(
                         .padding(4.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (zoomBmp != null) {
+                    val loadedZoomBmp = zoomBmp
+                    if (loadedZoomBmp != null) {
                         Image(
-                            bitmap = zoomBmp.asImageBitmap(),
+                            bitmap = loadedZoomBmp.asImageBitmap(),
                             contentDescription = "Zoomed Payment Receipt",
                             contentScale = ContentScale.Fit,
                             modifier = Modifier.fillMaxSize()
@@ -5169,14 +5355,6 @@ fun UsersControlTab(
     var adjustWalletType by remember { mutableStateOf("DEPOSIT") }
     var showAdjustDialog by remember { mutableStateOf(false) }
 
-    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            kotlinx.coroutines.delay(1000L)
-            nowMs = System.currentTimeMillis()
-        }
-    }
-
     val dummyMobiles = remember { setOf("9876543210", "9823001122", "9711883344") }
     val filteredUsers = remember(users, searchQuery) {
         val matching = if (searchQuery.isBlank()) users
@@ -5194,6 +5372,12 @@ fun UsersControlTab(
         )
     }
     val realUserCount = remember(users) { users.count { it.mobileNumber !in dummyMobiles } }
+    val badgeTickMs by produceState(initialValue = System.currentTimeMillis()) {
+        while (true) {
+            kotlinx.coroutines.delay(5000L)
+            value = System.currentTimeMillis()
+        }
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -5290,7 +5474,11 @@ fun UsersControlTab(
             }
         }
 
-        items(filteredUsers, key = { it.mobileNumber }) { user ->
+        items(
+            items = filteredUsers,
+            key = { it.mobileNumber },
+            contentType = { "user_card" }
+        ) { user ->
             Card(
                 colors = CardDefaults.cardColors(containerColor = DarkSurface),
                 shape = RoundedCornerShape(14.dp),
@@ -5379,59 +5567,7 @@ fun UsersControlTab(
                                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                     )
                                 }
-                                val (bgBadgeText, bgBadgeColor) = when {
-                                    user.isInBackground && user.backgroundedAtMs > 0L ->
-                                        "⚫ BG Band: ${formatElapsedAgoShort(user.backgroundedAtMs, nowMs)}" to NeonRed
-                                    user.lastActiveAtMs > 0L && (nowMs - user.lastActiveAtMs) <= 45_000L -> {
-                                        val lastBgSuffix = if (user.backgroundedAtMs > 0L) {
-                                            " • Last BG: ${formatElapsedAgoShort(user.backgroundedAtMs, nowMs)}"
-                                        } else ""
-                                        "🟢 Live$lastBgSuffix" to NeonGreen
-                                    }
-                                    user.backgroundedAtMs > 0L ->
-                                        "⚫ Last BG: ${formatElapsedAgoShort(user.backgroundedAtMs, nowMs)}" to WarningOrange
-                                    user.lastActiveAtMs > 0L ->
-                                        "⚫ Last Seen: ${formatElapsedAgoShort(user.lastActiveAtMs, nowMs)}" to TextSecondary
-                                    else -> "⚪ BG: No Data" to TextSecondary
-                                }
-                                Surface(
-                                    color = bgBadgeColor.copy(alpha = 0.16f),
-                                    shape = RoundedCornerShape(4.dp)
-                                ) {
-                                    Text(
-                                        text = bgBadgeText,
-                                        color = bgBadgeColor,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                    )
-                                }
-                                val waitBadgeText = buildString {
-                                    if (user.waitingStartedAtMs > 0L) {
-                                        append("⏳ Wait: ${formatElapsedAgoShort(user.waitingStartedAtMs, nowMs)}")
-                                    } else {
-                                        append("⏳ Wait: —")
-                                    }
-                                    if (user.lastBetAtMs > 0L) {
-                                        append(" • 🎯 Bet: ${formatElapsedAgoShort(user.lastBetAtMs, nowMs)}")
-                                    }
-                                }
-                                Surface(
-                                    color = ChampagneGold.copy(alpha = 0.14f),
-                                    shape = RoundedCornerShape(4.dp)
-                                ) {
-                                    Text(
-                                        text = waitBadgeText,
-                                        color = ChampagneGold,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                    )
-                                }
+                                UserLiveStatusBadges(user = user, nowMs = badgeTickMs)
                             }
                         }
 
@@ -5912,6 +6048,63 @@ fun UsersControlTab(
                 }
             },
             containerColor = DarkSurface
+        )
+    }
+}
+
+@Composable
+private fun UserLiveStatusBadges(user: User, nowMs: Long = System.currentTimeMillis()) {
+    val (bgBadgeText, bgBadgeColor) = when {
+        user.isInBackground && user.backgroundedAtMs > 0L ->
+            "⚫ BG Band: ${formatElapsedAgoShort(user.backgroundedAtMs, nowMs)}" to NeonRed
+        user.lastActiveAtMs > 0L && (nowMs - user.lastActiveAtMs) <= 45_000L -> {
+            val lastBgSuffix = if (user.backgroundedAtMs > 0L) {
+                " • Last BG: ${formatElapsedAgoShort(user.backgroundedAtMs, nowMs)}"
+            } else ""
+            "🟢 Live$lastBgSuffix" to NeonGreen
+        }
+        user.backgroundedAtMs > 0L ->
+            "⚫ Last BG: ${formatElapsedAgoShort(user.backgroundedAtMs, nowMs)}" to WarningOrange
+        user.lastActiveAtMs > 0L ->
+            "⚫ Last Seen: ${formatElapsedAgoShort(user.lastActiveAtMs, nowMs)}" to TextSecondary
+        else -> "⚪ BG: No Data" to TextSecondary
+    }
+    Surface(
+        color = bgBadgeColor.copy(alpha = 0.16f),
+        shape = RoundedCornerShape(4.dp)
+    ) {
+        Text(
+            text = bgBadgeText,
+            color = bgBadgeColor,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+        )
+    }
+    val waitBadgeText = buildString {
+        if (user.waitingStartedAtMs > 0L) {
+            append("⏳ Wait: ${formatElapsedAgoShort(user.waitingStartedAtMs, nowMs)}")
+        } else {
+            append("⏳ Wait: —")
+        }
+        if (user.lastBetAtMs > 0L) {
+            append(" • 🎯 Bet: ${formatElapsedAgoShort(user.lastBetAtMs, nowMs)}")
+        }
+    }
+    Surface(
+        color = ChampagneGold.copy(alpha = 0.14f),
+        shape = RoundedCornerShape(4.dp)
+    ) {
+        Text(
+            text = waitBadgeText,
+            color = ChampagneGold,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
         )
     }
 }

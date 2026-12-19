@@ -6431,6 +6431,250 @@ fun SystemSettingsTab(
             }
         }
 
+        // 📨 Send Direct Gmail From techboy8416@gmail.com to Any Game Player
+        item {
+            val allUsers by repository.allUsers.collectAsState()
+            val senderGmailDisplay = remember(config) { repository.resolveSenderGmail(config) }
+            val playersWithGmail = remember(allUsers) {
+                allUsers.filter { GmailAlertSender.isValidEmail(it.email) }
+            }
+            var sendToAllMode by remember { mutableStateOf(false) }
+            var targetPlayerGmail by remember { mutableStateOf("") }
+            var targetPlayerName by remember { mutableStateOf("") }
+            var targetPlayerMobile by remember { mutableStateOf("") }
+            var directSubject by remember { mutableStateOf("") }
+            var directMessage by remember { mutableStateOf("") }
+            var directStatusMsg by remember { mutableStateOf<String?>(null) }
+            var isSendingDirect by remember { mutableStateOf(false) }
+            var lastDirectCompose by remember { mutableStateOf<Triple<List<String>, String, String>?>(null) }
+
+            Card(
+                colors = CardDefaults.cardColors(containerColor = DarkSurface),
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.55f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("admin_direct_gmail_card")
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Email, contentDescription = null, tint = GoldPrimary, modifier = Modifier.size(22.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "📨 PLAYER GMAIL MESSAGE",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Black, color = GoldLight)
+                            )
+                            Text(
+                                text = "From: $senderGmailDisplay → kisi bhi game player account pe",
+                                color = TextSecondary,
+                                fontSize = 11.sp
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = !sendToAllMode,
+                            onClick = { sendToAllMode = false },
+                            label = { Text("Single Player", fontSize = 11.sp, fontWeight = FontWeight.Bold) },
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        )
+                        FilterChip(
+                            selected = sendToAllMode,
+                            onClick = { sendToAllMode = true },
+                            label = { Text("All Players (${playersWithGmail.size})", fontSize = 11.sp, fontWeight = FontWeight.Bold) },
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        )
+                    }
+
+                    if (!sendToAllMode) {
+                        if (playersWithGmail.isNotEmpty()) {
+                            Text(
+                                text = "Quick pick player (Gmail saved):",
+                                color = TextSecondary,
+                                fontSize = 10.sp
+                            )
+                            androidx.compose.foundation.lazy.LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                items(playersWithGmail.take(15)) { p ->
+                                    val isSelected = targetPlayerGmail.equals(p.email, ignoreCase = true)
+                                    AssistChip(
+                                        onClick = {
+                                            targetPlayerGmail = p.email.trim()
+                                            targetPlayerName = p.name
+                                            targetPlayerMobile = p.mobileNumber
+                                        },
+                                        label = {
+                                            Text(
+                                                text = "${p.name.ifBlank { p.mobileNumber }} (${p.email.take(18)})",
+                                                fontSize = 10.sp,
+                                                color = if (isSelected) GoldLight else TextPrimary
+                                            )
+                                        },
+                                        modifier = Modifier.heightIn(min = 48.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        OutlinedTextField(
+                            value = targetPlayerGmail,
+                            onValueChange = {
+                                targetPlayerGmail = it.trim()
+                                val matched = playersWithGmail.find { u -> u.email.equals(targetPlayerGmail, ignoreCase = true) }
+                                targetPlayerName = matched?.name ?: ""
+                                targetPlayerMobile = matched?.mobileNumber ?: ""
+                            },
+                            label = { Text("Player Gmail ID") },
+                            placeholder = { Text("player@gmail.com") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                            singleLine = true,
+                            colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = GoldPrimary),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("admin_direct_gmail_recipient_input")
+                        )
+                    } else {
+                        Text(
+                            text = if (playersWithGmail.isNotEmpty())
+                                "Sabhi ${playersWithGmail.size} players ko unke saved Gmail ID par message bheja jayega."
+                            else
+                                "Abhi kisi bhi player account me Gmail ID saved nahi hai.",
+                            color = if (playersWithGmail.isNotEmpty()) NeonGreen else NeonRed,
+                            fontSize = 11.sp
+                        )
+                    }
+
+                    OutlinedTextField(
+                        value = directSubject,
+                        onValueChange = { directSubject = it },
+                        label = { Text("Subject") },
+                        placeholder = { Text("Account Update / Bonus Offer") },
+                        singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = GoldPrimary),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("admin_direct_gmail_subject_input")
+                    )
+
+                    OutlinedTextField(
+                        value = directMessage,
+                        onValueChange = { directMessage = it },
+                        label = { Text("Message") },
+                        placeholder = { Text("Player ke liye apna message likhein...") },
+                        minLines = 3,
+                        maxLines = 6,
+                        colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = GoldPrimary),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("admin_direct_gmail_message_input")
+                    )
+
+                    Button(
+                        enabled = !isSendingDirect,
+                        onClick = {
+                            if (sendToAllMode) {
+                                isSendingDirect = true
+                                directStatusMsg = "⏳ Sending from $senderGmailDisplay to all players..."
+                                val subj = directSubject.trim().ifBlank { "Important Notice from 51CLUB" }
+                                val msgBody = directMessage.trim()
+                                repository.sendDirectGmailToAllPlayers(
+                                    subject = subj,
+                                    message = msgBody
+                                ) { ok, msg, count ->
+                                    isSendingDirect = false
+                                    directStatusMsg = msg
+                                    if (!ok && count > 0) {
+                                        lastDirectCompose = Triple(
+                                            playersWithGmail.map { it.email.trim() }.distinct(),
+                                            subj,
+                                            GmailAlertSender.formatDirectPlayerMessageBody(
+                                                playerName = "Player",
+                                                playerMobile = "",
+                                                message = msgBody,
+                                                senderEmail = senderGmailDisplay
+                                            )
+                                        )
+                                    } else if (ok) {
+                                        lastDirectCompose = null
+                                        directMessage = ""
+                                    }
+                                }
+                            } else {
+                                isSendingDirect = true
+                                directStatusMsg = "⏳ Sending from $senderGmailDisplay..."
+                                val subj = directSubject.trim().ifBlank { "Official Update from 51CLUB" }
+                                val msgBody = directMessage.trim()
+                                repository.sendDirectGmailToPlayer(
+                                    recipientEmail = targetPlayerGmail,
+                                    subject = subj,
+                                    message = msgBody,
+                                    playerName = targetPlayerName,
+                                    playerMobile = targetPlayerMobile
+                                ) { ok, msg, logEntry ->
+                                    isSendingDirect = false
+                                    directStatusMsg = msg
+                                    if (ok) {
+                                        lastDirectCompose = null
+                                        directMessage = ""
+                                    } else if (logEntry != null) {
+                                        lastDirectCompose = Triple(
+                                            listOf(logEntry.recipients),
+                                            logEntry.subject,
+                                            logEntry.body
+                                        )
+                                    }
+                                }
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("admin_direct_gmail_send_btn")
+                    ) {
+                        Text(
+                            text = if (isSendingDirect) "SENDING..." else if (sendToAllMode) "SEND GMAIL TO ALL PLAYERS" else "SEND GMAIL TO PLAYER",
+                            color = DarkBackground,
+                            fontWeight = FontWeight.Black,
+                            fontSize = 11.sp
+                        )
+                    }
+
+                    if (directStatusMsg != null) {
+                        Text(
+                            text = directStatusMsg ?: "",
+                            color = GoldLight,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    if (lastDirectCompose != null) {
+                        OutlinedButton(
+                            onClick = {
+                                val (rcpts, subj, body) = lastDirectCompose!!
+                                GmailAlertSender.openGmailAppCompose(context, rcpts, subj, body)
+                            },
+                            border = BorderStroke(1.dp, NeonGreen),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                        ) {
+                            Text("OPEN IN GMAIL APP", color = NeonGreen, fontWeight = FontWeight.Black, fontSize = 11.sp)
+                        }
+                    }
+                }
+            }
+        }
+
         // 🔐 OTP Authentication Settings (Screenshot-matched Gmail OTP + SMS / WA)
         item {
             var otpProxyInput by remember(config.otpBackendProxyUrl) { mutableStateOf(config.otpBackendProxyUrl) }
@@ -6443,13 +6687,17 @@ fun SystemSettingsTab(
             // Direct Gmail SMTP fields
             var smtpHostInput by remember(config.gmailSmtpHost) { mutableStateOf(config.gmailSmtpHost.ifBlank { "smtp.gmail.com" }) }
             var smtpPortInput by remember(config.gmailSmtpPort) { mutableStateOf(if (config.gmailSmtpPort == 587) 587 else 465) }
-            var smtpEmailInput by remember(config.gmailSmtpEmail) { mutableStateOf(config.gmailSmtpEmail) }
+            var smtpEmailInput by remember(config.gmailSmtpEmail) {
+                mutableStateOf(config.gmailSmtpEmail.ifBlank { GameRepository.DEFAULT_ADMIN_ALERT_GMAIL })
+            }
             var smtpAppPasswordInput by remember { mutableStateOf("") }
             var showSmtpPassword by remember { mutableStateOf(false) }
 
             // Professional Email API fields
             var selectedEmailApiService by remember(config.emailApiService) { mutableStateOf(config.emailApiService) }
-            var emailApiSenderInput by remember(config.emailApiSenderEmail) { mutableStateOf(config.emailApiSenderEmail) }
+            var emailApiSenderInput by remember(config.emailApiSenderEmail) {
+                mutableStateOf(config.emailApiSenderEmail.ifBlank { GameRepository.DEFAULT_ADMIN_ALERT_GMAIL })
+            }
             var emailApiDomainInput by remember(config.emailApiDomain) { mutableStateOf(config.emailApiDomain) }
             var emailApiKeyInput by remember { mutableStateOf("") }
             var showEmailApiKey by remember { mutableStateOf(false) }
@@ -6492,7 +6740,9 @@ fun SystemSettingsTab(
                     val readinessStatus: Pair<Boolean, String> = remember(config, activeProviderOption) {
                         when (savedProvider) {
                             GmailOtpProviderOption.GMAIL_SMTP -> {
-                                val sender = config.gmailSmtpEmail.trim().ifBlank { config.adminAlertGmail.trim() }
+                                val sender = config.gmailSmtpEmail.trim()
+                                    .ifBlank { config.adminAlertGmail.trim() }
+                                    .ifBlank { GameRepository.DEFAULT_ADMIN_ALERT_GMAIL }
                                 if (config.isGmailSmtpPasswordSaved && GmailAlertSender.isValidEmail(sender)) {
                                     true to "✅ Direct Gmail SMTP Ready ($sender). Doosre Player phones ke liye Option 4 (Apps Script Proxy URL) bhi set karein."
                                 } else {

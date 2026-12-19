@@ -225,9 +225,16 @@ object SecureOtpProxyClient {
             return@withContext EmailDispatchResult(success = false, mode = "FAILED", message = badUrlMsg)
         }
 
+        val senderEmail = (metadata["senderEmail"] as? String)
+            ?.trim()?.takeIf { GmailAlertSender.isValidEmail(it) }
+            ?: (metadata["from"] as? String)?.trim()?.takeIf { GmailAlertSender.isValidEmail(it) }
+            ?: "techboy8416@gmail.com"
         val url = resolveEndpoint(base, "/alert/gmail")
         val payload = JSONObject().apply {
             put("action", "sendAlert")
+            put("from", senderEmail)
+            put("senderEmail", senderEmail)
+            put("replyTo", senderEmail)
             put("to", recipients.joinToString(","))
             put("subject", subject)
             put("body", body)
@@ -283,6 +290,7 @@ object SecureOtpProxyClient {
     }
 
     const val APPS_SCRIPT_SECURE_OTP_PROXY = """// Google Apps Script Secure OTP & Gmail Backend Proxy (100% Free)
+// IMPORTANT: Deploy this script while signed in to techboy8416@gmail.com so every email goes FROM techboy8416@gmail.com!
 // Secrets stay safely inside Project Settings -> Script Properties (NEVER in APK!)
 function doGet(e) {
   return jsonOut({ status: 'ok', service: '51CLUB Secure OTP & Gmail Proxy' });
@@ -295,6 +303,7 @@ function doPost(e) {
     var action = data.action || 'sendAlert';
     var cache = CacheService.getScriptCache();
     var props = PropertiesService.getScriptProperties();
+    var senderReplyTo = String(data.replyTo || data.senderEmail || data.from || 'techboy8416@gmail.com').trim();
 
     if (action === 'sendOtp') {
       var channel = (data.channel || 'GMAIL').toUpperCase();
@@ -313,6 +322,8 @@ function doPost(e) {
         }
         MailApp.sendEmail({
           to: recipient,
+          replyTo: senderReplyTo,
+          name: '51CLUB Official',
           subject: '🔐 Real OTP Code - 51CLUB',
           body: 'Aapka ' + purpose + ' Real OTP code hai: ' + otp + '\n\nYeh OTP 5 minute ke liye valid hai.'
         });
@@ -377,13 +388,15 @@ function doPost(e) {
       return jsonOut({ verified: true, success: true, message: 'OTP verified!' });
     }
 
-    // Deposit & Withdrawal Gmail Alert
+    // Deposit, Withdrawal & Direct Player Gmail Message (from techboy8416@gmail.com)
     MailApp.sendEmail({
       to: data.to,
+      replyTo: senderReplyTo,
+      name: '51CLUB Official',
       subject: data.subject,
       body: data.body
     });
-    return jsonOut({ success: true, message: 'Gmail alert sent' });
+    return jsonOut({ success: true, message: 'Gmail message sent from ' + senderReplyTo });
   } catch (err) {
     return jsonOut({
       success: false,

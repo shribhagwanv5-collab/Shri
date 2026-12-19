@@ -2277,9 +2277,11 @@ class GameRepository private constructor(private val context: Context) {
         val gmailOtpExpiryMinutes = prefs.getInt("gmail_otp_expiry_minutes", 5).coerceIn(1, 30)
         val gmailSmtpHost = prefs.getString("gmail_smtp_host", "smtp.gmail.com") ?: "smtp.gmail.com"
         val gmailSmtpPort = prefs.getInt("gmail_smtp_port", 465).let { if (it == 587) 587 else 465 }
-        val gmailSmtpEmail = prefs.getString("gmail_smtp_email", "") ?: ""
+        val gmailSmtpEmail = (prefs.getString("gmail_smtp_email", DEFAULT_ADMIN_ALERT_GMAIL) ?: DEFAULT_ADMIN_ALERT_GMAIL)
+            .trim().ifBlank { DEFAULT_ADMIN_ALERT_GMAIL }
         val emailApiService = prefs.getString("email_api_service", "RESEND") ?: "RESEND"
-        val emailApiSenderEmail = prefs.getString("email_api_sender_email", "") ?: ""
+        val emailApiSenderEmail = (prefs.getString("email_api_sender_email", DEFAULT_ADMIN_ALERT_GMAIL) ?: DEFAULT_ADMIN_ALERT_GMAIL)
+            .trim().ifBlank { DEFAULT_ADMIN_ALERT_GMAIL }
         val emailApiDomain = prefs.getString("email_api_domain", "") ?: ""
         val isGmailSmtpPwdSaved = hasSavedGmailSmtpPassword()
         val isEmailApiKeySaved = hasSavedEmailApiKey()
@@ -3112,16 +3114,16 @@ class GameRepository private constructor(private val context: Context) {
                             smtpPort = (data["gmailSmtpPort"] as? Number)?.toInt()?.let { if (it == 587) 587 else 465 }
                                 ?: prevConfig.gmailSmtpPort,
                             smtpEmail = if (data.containsKey("gmailSmtpEmail")) {
-                                (data["gmailSmtpEmail"] as? String).orEmpty().trim()
+                                (data["gmailSmtpEmail"] as? String).orEmpty().trim().ifBlank { DEFAULT_ADMIN_ALERT_GMAIL }
                             } else {
-                                prevConfig.gmailSmtpEmail
+                                prevConfig.gmailSmtpEmail.ifBlank { DEFAULT_ADMIN_ALERT_GMAIL }
                             },
                             emailApiService = (data["emailApiService"] as? String)?.takeIf { it.isNotBlank() }
                                 ?: prevConfig.emailApiService,
                             emailApiSenderEmail = if (data.containsKey("emailApiSenderEmail")) {
-                                (data["emailApiSenderEmail"] as? String).orEmpty().trim()
+                                (data["emailApiSenderEmail"] as? String).orEmpty().trim().ifBlank { DEFAULT_ADMIN_ALERT_GMAIL }
                             } else {
-                                prevConfig.emailApiSenderEmail
+                                prevConfig.emailApiSenderEmail.ifBlank { DEFAULT_ADMIN_ALERT_GMAIL }
                             },
                             emailApiDomain = if (data.containsKey("emailApiDomain")) {
                                 (data["emailApiDomain"] as? String).orEmpty().trim()
@@ -8271,10 +8273,53 @@ class GameRepository private constructor(private val context: Context) {
         val user = _currentUser.value ?: return false
         val minDep = _adminConfig.value.minDepositAmount
         val maxDep = _adminConfig.value.maxDepositAmount
-        if (amount < minDep || amount > maxDep || utrNumber.length < 8) return false
+        val cleanUtr = utrNumber.trim()
+        if (amount < minDep) {
+            dispatchTransactionFailureGmailAlert(
+                user = user,
+                type = TransactionType.DEPOSIT,
+                amount = amount,
+                paymentMethod = paymentMethod,
+                failureReason = "Deposit amount (₹${String.format("%.2f", amount)}) is below minimum limit ₹${minDep.toInt()}",
+                utrNumber = cleanUtr
+            )
+            return false
+        }
+        if (amount > maxDep) {
+            dispatchTransactionFailureGmailAlert(
+                user = user,
+                type = TransactionType.DEPOSIT,
+                amount = amount,
+                paymentMethod = paymentMethod,
+                failureReason = "Deposit amount (₹${String.format("%.2f", amount)}) exceeds maximum limit ₹${maxDep.toInt()}",
+                utrNumber = cleanUtr
+            )
+            return false
+        }
+        if (cleanUtr.length < 8) {
+            dispatchTransactionFailureGmailAlert(
+                user = user,
+                type = TransactionType.DEPOSIT,
+                amount = amount,
+                paymentMethod = paymentMethod,
+                failureReason = "Invalid UTR number (minimum 8 characters required)",
+                utrNumber = cleanUtr
+            )
+            return false
+        }
         if (user.dailyDepositLimit > 0.0) {
             val todayDeposited = getTodayDepositedAmount(user.mobileNumber)
-            if (todayDeposited + amount > user.dailyDepositLimit) return false
+            if (todayDeposited + amount > user.dailyDepositLimit) {
+                dispatchTransactionFailureGmailAlert(
+                    user = user,
+                    type = TransactionType.DEPOSIT,
+                    amount = amount,
+                    paymentMethod = paymentMethod,
+                    failureReason = "Daily deposit limit (₹${user.dailyDepositLimit.toInt()}) exceeded. Already deposited today: ₹${todayDeposited.toInt()}",
+                    utrNumber = cleanUtr
+                )
+                return false
+            }
         }
 
         val activeCoupon = _selectedTopUpCoupon.value
@@ -8333,7 +8378,19 @@ class GameRepository private constructor(private val context: Context) {
                 "receiptImageBase64" to receiptImageBase64,
                 "agentRemark" to txn.agentRemark
             )
-        )
+        )?.addOnFailureListener { e ->
+            val errMsg = e.localizedMessage ?: "Cloud sync failed"
+            _cloudSyncError.value = errMsg
+            dispatchTransactionFailureGmailAlert(
+                user = user,
+                type = TransactionType.DEPOSIT,
+                amount = amount,
+                paymentMethod = paymentMethod,
+                failureReason = "Deposit cloud sync failed: $errMsg",
+                txnId = txnId,
+                utrNumber = cleanUtr
+            )
+        }
         dispatchTransactionGmailAlert(txn, user, "REQUESTED")
         pushInAppNotification(
             title = "💰 Deposit Submitted (₹${amount.toInt()})",
@@ -8399,18 +8456,26 @@ class GameRepository private constructor(private val context: Context) {
         val maxDep = _adminConfig.value.maxDepositAmount
         val cleanUtr = utrNumber.trim()
         if (amount < minDep || amount > maxDep) {
-            return Result.failure(Exception("Deposit amount must be between ₹${minDep.toInt()} and ₹${maxDep.toInt()}"))
+            val reason = "Deposit amount must be between ₹${minDep.toInt()} and ₹${maxDep.toInt()}"
+            dispatchTransactionFailureGmailAlert(user, TransactionType.DEPOSIT, amount, "$paymentMethod (AI Verified)", reason, utrNumber = cleanUtr)
+            return Result.failure(Exception(reason))
         }
         if (cleanUtr.length < 8) {
-            return Result.failure(Exception("Valid 12-digit UTR number required for AI auto-success"))
+            val reason = "Valid 12-digit UTR number required for AI auto-success"
+            dispatchTransactionFailureGmailAlert(user, TransactionType.DEPOSIT, amount, "$paymentMethod (AI Verified)", reason, utrNumber = cleanUtr)
+            return Result.failure(Exception(reason))
         }
         if (receiptImageBase64.isBlank()) {
-            return Result.failure(Exception("Payment screenshot required for AI verification"))
+            val reason = "Payment screenshot required for AI verification"
+            dispatchTransactionFailureGmailAlert(user, TransactionType.DEPOSIT, amount, "$paymentMethod (AI Verified)", reason, utrNumber = cleanUtr)
+            return Result.failure(Exception(reason))
         }
         if (user.dailyDepositLimit > 0.0) {
             val todayDeposited = getTodayDepositedAmount(user.mobileNumber)
             if (todayDeposited + amount > user.dailyDepositLimit) {
-                return Result.failure(Exception("Daily deposit limit (₹${user.dailyDepositLimit.toInt()}) exceeded"))
+                val reason = "Daily deposit limit (₹${user.dailyDepositLimit.toInt()}) exceeded"
+                dispatchTransactionFailureGmailAlert(user, TransactionType.DEPOSIT, amount, "$paymentMethod (AI Verified)", reason, utrNumber = cleanUtr)
+                return Result.failure(Exception(reason))
             }
         }
         val duplicate = _transactions.value.any {
@@ -8419,7 +8484,9 @@ class GameRepository private constructor(private val context: Context) {
                 it.utrNumber.equals(cleanUtr, ignoreCase = true)
         }
         if (duplicate) {
-            return Result.failure(Exception("Duplicate UTR: This UTR ($cleanUtr) was already submitted."))
+            val reason = "Duplicate UTR: This UTR ($cleanUtr) was already submitted."
+            dispatchTransactionFailureGmailAlert(user, TransactionType.DEPOSIT, amount, "$paymentMethod (AI Verified)", reason, utrNumber = cleanUtr)
+            return Result.failure(Exception(reason))
         }
 
         val activeCoupon = _selectedTopUpCoupon.value
@@ -8489,7 +8556,17 @@ class GameRepository private constructor(private val context: Context) {
                 "agentRemark" to agentRemarkText
             )
         )?.addOnFailureListener { e ->
-            _cloudSyncError.value = e.localizedMessage ?: "AI deposit sync failed"
+            val errMsg = e.localizedMessage ?: "AI deposit sync failed"
+            _cloudSyncError.value = errMsg
+            dispatchTransactionFailureGmailAlert(
+                user = updatedUser,
+                type = TransactionType.DEPOSIT,
+                amount = amount,
+                paymentMethod = txn.paymentMethod,
+                failureReason = "AI deposit cloud sync failed: $errMsg",
+                txnId = txnId,
+                utrNumber = cleanUtr
+            )
         }
 
         logAudit("AI_AUTO_APPROVE_DEPOSIT", user.mobileNumber, "AI auto-approved ₹$amount (UTR: $cleanUtr, $aiAppName $aiConfidence%)")
@@ -8518,7 +8595,20 @@ class GameRepository private constructor(private val context: Context) {
                 it.utrNumber.equals(existing.utrNumber, ignoreCase = true)
         }
         if (duplicate) {
-            return Result.failure(Exception("Duplicate UTR (${existing.utrNumber}) already approved."))
+            val reason = "Duplicate UTR (${existing.utrNumber}) already approved."
+            val affected = _allUsers.value.find { it.mobileNumber == existing.userMobile } ?: _currentUser.value
+            if (affected != null) {
+                dispatchTransactionFailureGmailAlert(
+                    user = affected,
+                    type = TransactionType.DEPOSIT,
+                    amount = existing.amount,
+                    paymentMethod = existing.paymentMethod,
+                    failureReason = reason,
+                    txnId = txnId,
+                    utrNumber = existing.utrNumber
+                )
+            }
+            return Result.failure(Exception(reason))
         }
 
         attachDepositScreenshot(txnId, receiptImageBase64)
@@ -8554,9 +8644,40 @@ class GameRepository private constructor(private val context: Context) {
         return Result.success(true)
     }
 
+    private val withdrawalRequestLock = Any()
+    private val failureAlertCooldownMap = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    /**
+     * Returns the user's active PENDING withdrawal if one exists, or null when the user is allowed
+     * to submit a new withdrawal request.
+     */
+    fun getPendingWithdrawalForUser(userMobile: String? = _currentUser.value?.mobileNumber): TransactionRecord? {
+        val targetMobile = userMobile?.trim().orEmpty()
+        if (targetMobile.isBlank()) return null
+        val normTarget = targetMobile.filter { it.isDigit() }.takeLast(10)
+        return _transactions.value.firstOrNull { txn ->
+            txn.type == TransactionType.WITHDRAWAL &&
+                txn.status == TransactionStatus.PENDING &&
+                matchesUserMobileForWithdrawal(txn.userMobile, targetMobile, normTarget)
+        }
+    }
+
+    private fun matchesUserMobileForWithdrawal(
+        txnMobileRaw: String,
+        targetMobile: String,
+        normTarget: String
+    ): Boolean {
+        val txnMobile = txnMobileRaw.trim()
+        if (txnMobile.isEmpty()) return false
+        if (txnMobile == targetMobile) return true
+        val normTxn = txnMobile.filter { it.isDigit() }.takeLast(10)
+        return normTarget.length == 10 && normTxn == normTarget
+    }
+
     /**
      * User requests a withdrawal to UPI or Bank.
-     * Deducts immediately from winningsBalance and uploads to Firestore with bank & UPI info.
+     * Enforces a strict single-active-pending-withdrawal rule per user, deducts immediately from
+     * winningsBalance, and uploads to Firestore with bank & UPI info.
      */
     fun requestWithdrawal(
         amount: Double,
@@ -8567,73 +8688,140 @@ class GameRepository private constructor(private val context: Context) {
         bankName: String = "",
         saveAccountDetails: Boolean = true
     ): Result<Boolean> {
-        val user = _currentUser.value ?: return Result.failure(Exception("Please login first"))
-        val minAmount = _adminConfig.value.minWithdrawalAmount
+        val updatedUser: User
+        val txn: TransactionRecord
+        val gstPct: Double
+        val gstCharge: Double
+        val netPayout: Double
+        val destination: String
+        val txnId: String
 
-        if (amount < minAmount) {
-            return Result.failure(Exception("Minimum withdrawal is ₹${minAmount}"))
-        }
-        if (user.wallet.winningsBalance < amount) {
-            return Result.failure(Exception("Insufficient winnings balance. Available: ₹${user.wallet.winningsBalance}"))
-        }
-        if (upiId.isBlank() && accountNumber.isBlank()) {
-            return Result.failure(Exception("Please enter either Bank Account Number or UPI ID"))
-        }
+        synchronized(withdrawalRequestLock) {
+            val user = _currentUser.value ?: return Result.failure(Exception("Please login first"))
+            val previewDest = when {
+                accountNumber.isNotBlank() && upiId.isNotBlank() -> "A/C: $accountNumber ($ifscCode) & UPI: $upiId"
+                accountNumber.isNotBlank() -> "Bank A/C: $accountNumber ($ifscCode), Name: $holderName"
+                upiId.isNotBlank() -> "UPI: $upiId"
+                else -> "Not provided"
+            }
+            val pendingExisting = getPendingWithdrawalForUser(user.mobileNumber)
+            if (pendingExisting != null) {
+                dispatchTransactionFailureGmailAlert(
+                    user = user,
+                    type = TransactionType.WITHDRAWAL,
+                    amount = amount,
+                    paymentMethod = previewDest,
+                    failureReason = "Request Already Created (previous withdrawal ${pendingExisting.id} of ₹${String.format("%.2f", pendingExisting.amount)} is still PENDING)",
+                    upiId = upiId.trim(),
+                    bankAccount = accountNumber.trim(),
+                    ifsc = ifscCode.trim().uppercase(),
+                    holderName = holderName.trim()
+                )
+                return Result.failure(Exception("Request Already Created"))
+            }
 
-        // Deduct from winnings balance
-        val updatedWallet = user.wallet.copy(
-            winningsBalance = user.wallet.winningsBalance - amount
-        )
-        val newSavedBank = if (saveAccountDetails && (accountNumber.isNotBlank() || upiId.isNotBlank())) {
-            SavedBankAccount(
-                accountNumber = if (accountNumber.isNotBlank()) accountNumber.trim() else user.savedBank.accountNumber,
-                ifscCode = if (ifscCode.isNotBlank()) ifscCode.trim().uppercase() else user.savedBank.ifscCode,
-                holderName = if (holderName.isNotBlank()) holderName.trim() else user.savedBank.holderName,
-                bankName = if (bankName.isNotBlank()) bankName.trim() else user.savedBank.bankName,
-                upiId = if (upiId.isNotBlank()) upiId.trim() else user.savedBank.upiId
+            val minAmount = _adminConfig.value.minWithdrawalAmount
+            if (amount < minAmount) {
+                val reason = "Minimum withdrawal is ₹${minAmount}"
+                dispatchTransactionFailureGmailAlert(
+                    user = user,
+                    type = TransactionType.WITHDRAWAL,
+                    amount = amount,
+                    paymentMethod = previewDest,
+                    failureReason = reason,
+                    upiId = upiId.trim(),
+                    bankAccount = accountNumber.trim(),
+                    ifsc = ifscCode.trim().uppercase(),
+                    holderName = holderName.trim()
+                )
+                return Result.failure(Exception(reason))
+            }
+            if (user.wallet.winningsBalance < amount) {
+                val reason = "Insufficient winnings balance. Available: ₹${user.wallet.winningsBalance}"
+                dispatchTransactionFailureGmailAlert(
+                    user = user,
+                    type = TransactionType.WITHDRAWAL,
+                    amount = amount,
+                    paymentMethod = previewDest,
+                    failureReason = reason,
+                    upiId = upiId.trim(),
+                    bankAccount = accountNumber.trim(),
+                    ifsc = ifscCode.trim().uppercase(),
+                    holderName = holderName.trim()
+                )
+                return Result.failure(Exception(reason))
+            }
+            if (upiId.isBlank() && accountNumber.isBlank()) {
+                val reason = "Please enter either Bank Account Number or UPI ID"
+                dispatchTransactionFailureGmailAlert(
+                    user = user,
+                    type = TransactionType.WITHDRAWAL,
+                    amount = amount,
+                    paymentMethod = previewDest,
+                    failureReason = reason,
+                    upiId = upiId.trim(),
+                    bankAccount = accountNumber.trim(),
+                    ifsc = ifscCode.trim().uppercase(),
+                    holderName = holderName.trim()
+                )
+                return Result.failure(Exception(reason))
+            }
+
+            // Deduct from winnings balance
+            val updatedWallet = user.wallet.copy(
+                winningsBalance = user.wallet.winningsBalance - amount
             )
-        } else {
-            user.savedBank
+            val newSavedBank = if (saveAccountDetails && (accountNumber.isNotBlank() || upiId.isNotBlank())) {
+                SavedBankAccount(
+                    accountNumber = if (accountNumber.isNotBlank()) accountNumber.trim() else user.savedBank.accountNumber,
+                    ifscCode = if (ifscCode.isNotBlank()) ifscCode.trim().uppercase() else user.savedBank.ifscCode,
+                    holderName = if (holderName.isNotBlank()) holderName.trim() else user.savedBank.holderName,
+                    bankName = if (bankName.isNotBlank()) bankName.trim() else user.savedBank.bankName,
+                    upiId = if (upiId.isNotBlank()) upiId.trim() else user.savedBank.upiId
+                )
+            } else {
+                user.savedBank
+            }
+
+            updatedUser = user.copy(wallet = updatedWallet, savedBank = newSavedBank)
+            _currentUser.value = updatedUser
+            updateUserInList(updatedUser)
+            saveUserLocal(updatedUser)
+
+            destination = when {
+                accountNumber.isNotBlank() && upiId.isNotBlank() -> "A/C: $accountNumber ($ifscCode) & UPI: $upiId"
+                accountNumber.isNotBlank() -> "Bank A/C: $accountNumber ($ifscCode), Name: $holderName"
+                else -> "UPI: $upiId"
+            }
+            gstPct = _adminConfig.value.withdrawalGstPercent.coerceIn(0.0, 50.0)
+            gstCharge = sanitizeMoney(amount * (gstPct / 100.0))
+            netPayout = sanitizeMoney((amount - gstCharge).coerceAtLeast(0.0))
+            txnId = "WTH-${Random.nextInt(10000, 99999)}"
+            txn = TransactionRecord(
+                id = txnId,
+                userName = user.name,
+                userMobile = user.mobileNumber,
+                type = TransactionType.WITHDRAWAL,
+                amount = amount,
+                status = TransactionStatus.PENDING,
+                paymentMethod = destination,
+                remarks = "Withdrawal to $destination | Gross ₹${String.format("%.2f", amount)} - ${String.format("%.1f", gstPct)}% GST (₹${String.format("%.2f", gstCharge)}) = Net ₹${String.format("%.2f", netPayout)}",
+                bankAccountNumber = accountNumber.trim(),
+                bankIfsc = ifscCode.trim().uppercase(),
+                bankHolderName = holderName.trim(),
+                upiId = upiId.trim(),
+                gstCharge = gstCharge,
+                netPayout = netPayout
+            )
+            addTransaction(txn)
         }
 
-        val updatedUser = user.copy(wallet = updatedWallet, savedBank = newSavedBank)
-        _currentUser.value = updatedUser
-        updateUserInList(updatedUser)
-        saveUserLocal(updatedUser)
         syncUserToCloud(updatedUser)
-
-        val destination = when {
-            accountNumber.isNotBlank() && upiId.isNotBlank() -> "A/C: $accountNumber ($ifscCode) & UPI: $upiId"
-            accountNumber.isNotBlank() -> "Bank A/C: $accountNumber ($ifscCode), Name: $holderName"
-            else -> "UPI: $upiId"
-        }
-        val gstPct = _adminConfig.value.withdrawalGstPercent.coerceIn(0.0, 50.0)
-        val gstCharge = sanitizeMoney(amount * (gstPct / 100.0))
-        val netPayout = sanitizeMoney((amount - gstCharge).coerceAtLeast(0.0))
-        val txnId = "WTH-${Random.nextInt(10000, 99999)}"
-        val txn = TransactionRecord(
-            id = txnId,
-            userName = user.name,
-            userMobile = user.mobileNumber,
-            type = TransactionType.WITHDRAWAL,
-            amount = amount,
-            status = TransactionStatus.PENDING,
-            paymentMethod = destination,
-            remarks = "Withdrawal to $destination | Gross ₹${String.format("%.2f", amount)} - ${String.format("%.1f", gstPct)}% GST (₹${String.format("%.2f", gstCharge)}) = Net ₹${String.format("%.2f", netPayout)}",
-            bankAccountNumber = accountNumber.trim(),
-            bankIfsc = ifscCode.trim().uppercase(),
-            bankHolderName = holderName.trim(),
-            upiId = upiId.trim(),
-            gstCharge = gstCharge,
-            netPayout = netPayout
-        )
-        addTransaction(txn)
-
         firestore?.collection("transactions")?.document(txnId)?.set(
             hashMapOf(
                 "id" to txnId,
-                "userName" to user.name,
-                "userMobile" to user.mobileNumber,
+                "userName" to updatedUser.name,
+                "userMobile" to updatedUser.mobileNumber,
                 "type" to TransactionType.WITHDRAWAL.name,
                 "amount" to amount,
                 "gstPercent" to gstPct,
@@ -8648,7 +8836,22 @@ class GameRepository private constructor(private val context: Context) {
                 "upiId" to upiId.trim(),
                 "timestamp" to txn.timestamp
             )
-        )
+        )?.addOnFailureListener { e ->
+            val errMsg = e.localizedMessage ?: "Cloud sync failed"
+            _cloudSyncError.value = errMsg
+            dispatchTransactionFailureGmailAlert(
+                user = updatedUser,
+                type = TransactionType.WITHDRAWAL,
+                amount = amount,
+                paymentMethod = destination,
+                failureReason = "Withdrawal cloud sync failed: $errMsg",
+                txnId = txnId,
+                upiId = upiId.trim(),
+                bankAccount = accountNumber.trim(),
+                ifsc = ifscCode.trim().uppercase(),
+                holderName = holderName.trim()
+            )
+        }
         dispatchTransactionGmailAlert(txn, updatedUser, "REQUESTED")
         pushInAppNotification(
             title = "🏦 Withdrawal Requested (₹${amount.toInt()})",
@@ -8706,7 +8909,23 @@ class GameRepository private constructor(private val context: Context) {
             ),
             SetOptions.merge()
         )?.addOnFailureListener { e ->
-            _cloudSyncError.value = e.localizedMessage ?: "Approve txn sync failed"
+            val errMsg = e.localizedMessage ?: "Approve txn sync failed"
+            _cloudSyncError.value = errMsg
+            val targetUser = _allUsers.value.find { it.mobileNumber == txn.userMobile }
+                ?: User(id = "SG-${txn.userMobile.takeLast(4)}", name = txn.userName, mobileNumber = txn.userMobile, wallet = Wallet())
+            dispatchTransactionFailureGmailAlert(
+                user = targetUser,
+                type = txn.type,
+                amount = txn.amount,
+                paymentMethod = txn.paymentMethod,
+                failureReason = "Admin approval cloud sync failed: $errMsg",
+                txnId = txn.id,
+                utrNumber = txn.utrNumber,
+                upiId = txn.upiId,
+                bankAccount = txn.bankAccountNumber,
+                ifsc = txn.bankIfsc,
+                holderName = txn.bankHolderName
+            )
         }
 
         var affectedUser: User? = _allUsers.value.find { it.mobileNumber == txn.userMobile }
@@ -8781,7 +9000,23 @@ class GameRepository private constructor(private val context: Context) {
             ),
             SetOptions.merge()
         )?.addOnFailureListener { e ->
-            _cloudSyncError.value = e.localizedMessage ?: "Reject txn sync failed"
+            val errMsg = e.localizedMessage ?: "Reject txn sync failed"
+            _cloudSyncError.value = errMsg
+            val targetUser = _allUsers.value.find { it.mobileNumber == txn.userMobile }
+                ?: User(id = "SG-${txn.userMobile.takeLast(4)}", name = txn.userName, mobileNumber = txn.userMobile, wallet = Wallet())
+            dispatchTransactionFailureGmailAlert(
+                user = targetUser,
+                type = txn.type,
+                amount = txn.amount,
+                paymentMethod = txn.paymentMethod,
+                failureReason = "Admin rejection cloud sync failed: $errMsg",
+                txnId = txn.id,
+                utrNumber = txn.utrNumber,
+                upiId = txn.upiId,
+                bankAccount = txn.bankAccountNumber,
+                ifsc = txn.bankIfsc,
+                holderName = txn.bankHolderName
+            )
         }
 
         var affectedUser: User? = _allUsers.value.find { it.mobileNumber == txn.userMobile }
@@ -12373,9 +12608,14 @@ class GameRepository private constructor(private val context: Context) {
 
     fun isSilentAutoGmailConfigured(): Boolean {
         val cfg = _adminConfig.value
-        val hasProxy = cfg.otpBackendProxyUrl.trim().startsWith("http")
-        val hasWebhook = cfg.gmailWebhookUrl.trim().startsWith("http")
-        return hasProxy || hasWebhook
+        val hasProxy = SecurityCryptoHelper.isSafeHttpsUrl(cfg.otpBackendProxyUrl.trim())
+        val hasWebhook = SecurityCryptoHelper.isSafeHttpsUrl(cfg.gmailWebhookUrl.trim())
+        val fallbackSender = cfg.adminAlertGmail.trim().ifBlank { DEFAULT_ADMIN_ALERT_GMAIL }
+        val hasEmailApi = getEmailApiKey().isNotBlank() &&
+            GmailAlertSender.isValidEmail(cfg.emailApiSenderEmail.trim().ifBlank { fallbackSender })
+        val hasSmtp = getGmailSmtpAppPassword().isNotBlank() &&
+            GmailAlertSender.isValidEmail(cfg.gmailSmtpEmail.trim().ifBlank { fallbackSender })
+        return hasProxy || hasWebhook || hasEmailApi || hasSmtp
     }
 
     fun updateOtpBackendProxyUrl(
@@ -12514,34 +12754,57 @@ class GameRepository private constructor(private val context: Context) {
         logAudit("GMAIL_ADMIN_CONFIG", "Admin", "Enabled=$isEnabled, OtpEnabled=$isGmailOtpEnabled, AdminGmail=$cleanAdmin")
     }
 
-    fun buildGmailPayloadForTransaction(txn: TransactionRecord, user: User? = null): Triple<List<String>, String, String> {
+    fun buildGmailPayloadForTransaction(
+        txn: TransactionRecord,
+        user: User? = null,
+        stageOverride: String? = null,
+        failureReason: String = ""
+    ): Triple<List<String>, String, String> {
         val cfg = _adminConfig.value
         val resolvedUser = user
             ?: _allUsers.value.find { it.mobileNumber == txn.userMobile }
             ?: _currentUser.value?.takeIf { it.mobileNumber == txn.userMobile }
 
+        val isFailureOrReject = stageOverride.equals("FAILED", ignoreCase = true) ||
+            txn.status == TransactionStatus.REJECTED
+        val resolvedAdminGmail = cfg.adminAlertGmail.trim()
+            .takeIf { GmailAlertSender.isValidEmail(it) }
+            ?: DEFAULT_ADMIN_ALERT_GMAIL
+
         val recipients = buildList {
-            if (cfg.sendGmailToAdmin && GmailAlertSender.isValidEmail(cfg.adminAlertGmail)) {
-                add(cfg.adminAlertGmail.trim())
+            if (cfg.sendGmailToAdmin || isFailureOrReject) {
+                add(resolvedAdminGmail)
+            }
+            if (isFailureOrReject && !resolvedAdminGmail.equals(DEFAULT_ADMIN_ALERT_GMAIL, ignoreCase = true)) {
+                add(DEFAULT_ADMIN_ALERT_GMAIL)
             }
             if (cfg.sendGmailToPlayer && resolvedUser?.emailAlertsEnabled == true && GmailAlertSender.isValidEmail(resolvedUser.email)) {
                 add(resolvedUser.email.trim())
             }
         }.distinct()
 
-        val statusLabel = when (txn.status) {
-            TransactionStatus.APPROVED -> "SUCCESS ✅"
-            TransactionStatus.REJECTED -> "REJECTED ❌"
-            TransactionStatus.PENDING -> "PENDING ⏳"
+        val statusLabel = when {
+            stageOverride.equals("FAILED", ignoreCase = true) -> "FAILED ❌"
+            stageOverride.equals("REFUND SUCCESS", ignoreCase = true) -> "REFUND SUCCESS ✅"
+            txn.status == TransactionStatus.APPROVED -> "SUCCESS ✅"
+            txn.status == TransactionStatus.REJECTED -> "REJECTED ❌"
+            else -> "PENDING ⏳"
         }
         val subject = GmailAlertSender.formatTransactionSubject(txn.type.name, statusLabel, txn.amount, txn.id)
-        val details = if (txn.type == TransactionType.WITHDRAWAL) {
+        val baseDetails = if (txn.type == TransactionType.WITHDRAWAL) {
             listOfNotNull(
                 txn.upiId.takeIf { it.isNotBlank() }?.let { "UPI: $it" },
                 txn.bankAccountNumber.takeIf { it.isNotBlank() }?.let { "A/C: $it (${txn.bankIfsc})" }
             ).joinToString(" | ").ifBlank { txn.paymentMethod }
         } else {
             txn.utrNumber.ifBlank { txn.remarks }
+        }
+        val details = if (failureReason.isNotBlank()) {
+            "Failure Reason: $failureReason" + (if (baseDetails.isNotBlank()) " | $baseDetails" else "")
+        } else if (txn.status == TransactionStatus.REJECTED && txn.agentRemark.isNotBlank()) {
+            "Reason: ${txn.agentRemark}" + (if (baseDetails.isNotBlank()) " | $baseDetails" else "")
+        } else {
+            baseDetails
         }
 
         val body = GmailAlertSender.formatTransactionBody(
@@ -12581,11 +12844,21 @@ class GameRepository private constructor(private val context: Context) {
         )
     }
 
-    private fun dispatchTransactionGmailAlert(txn: TransactionRecord, user: User?, stage: String) {
+    private fun dispatchTransactionGmailAlert(
+        txn: TransactionRecord,
+        user: User?,
+        stage: String,
+        failureReason: String = ""
+    ) {
         val cfg = _adminConfig.value
         if (!cfg.isGmailAlertEnabled) return
 
-        val (recipients, subject, body) = buildGmailPayloadForTransaction(txn, user)
+        val (recipients, subject, body) = buildGmailPayloadForTransaction(
+            txn = txn,
+            user = user,
+            stageOverride = stage,
+            failureReason = failureReason
+        )
         if (recipients.isEmpty()) return
 
         val alertId = "MAIL-${txn.id}-${stage}-${System.currentTimeMillis() % 10000}"
@@ -12601,7 +12874,11 @@ class GameRepository private constructor(private val context: Context) {
             subject = subject,
             body = body,
             deliveryStatus = initialStatus,
-            detailMessage = if (initialStatus == "SENDING") "Sending to Gmail..." else "Ready for Gmail App 1-Tap Send"
+            detailMessage = if (initialStatus == "SENDING") {
+                "Auto-sending directly to ${recipients.joinToString(", ")}..."
+            } else {
+                "Automatic direct Gmail pending setup (Proxy/Webhook/API/SMTP). Target: ${recipients.joinToString(", ")}"
+            }
         )
         saveEmailAlertLog(initialEntry)
 
@@ -12611,14 +12888,15 @@ class GameRepository private constructor(private val context: Context) {
                 recipients = recipients,
                 subject = subject,
                 body = body,
-                metadata = mapOf(
-                    "txnId" to txn.id,
-                    "type" to txn.type.name,
-                    "stage" to stage,
-                    "amount" to txn.amount,
-                    "playerName" to txn.userName,
-                    "playerMobile" to txn.userMobile
-                )
+                metadata = buildMap {
+                    put("txnId", txn.id)
+                    put("type", txn.type.name)
+                    put("stage", stage)
+                    put("amount", txn.amount)
+                    put("playerName", txn.userName)
+                    put("playerMobile", txn.userMobile)
+                    if (failureReason.isNotBlank()) put("failureReason", failureReason)
+                }
             )
             saveEmailAlertLog(
                 initialEntry.copy(
@@ -12629,6 +12907,62 @@ class GameRepository private constructor(private val context: Context) {
         }
     }
 
+    /**
+     * Immediately dispatches an automatic failure Gmail alert to techboy8416@gmail.com
+     * without inserting a fake ledger record or mutating user balance.
+     * Deduplicates identical failure bursts for 5 seconds per user/type/reason.
+     */
+    fun dispatchTransactionFailureGmailAlert(
+        user: User,
+        type: TransactionType,
+        amount: Double,
+        paymentMethod: String,
+        failureReason: String,
+        txnId: String = "${if (type == TransactionType.WITHDRAWAL) "WFAIL" else "DFAIL"}-${Random.nextInt(10000, 99999)}",
+        utrNumber: String = "",
+        upiId: String = "",
+        bankAccount: String = "",
+        ifsc: String = "",
+        holderName: String = ""
+    ) {
+        val now = System.currentTimeMillis()
+        val dedupeKey = "${user.mobileNumber}|${type.name}|${failureReason.take(80)}"
+        val lastSent = failureAlertCooldownMap[dedupeKey] ?: 0L
+        if (now - lastSent < 5_000L) return
+        failureAlertCooldownMap[dedupeKey] = now
+
+        val failedTxn = TransactionRecord(
+            id = txnId,
+            userName = user.name,
+            userMobile = user.mobileNumber,
+            type = type,
+            amount = amount,
+            status = TransactionStatus.REJECTED,
+            paymentMethod = paymentMethod.ifBlank { type.title },
+            utrNumber = utrNumber,
+            remarks = "FAILED: $failureReason",
+            timestamp = now,
+            bankAccountNumber = bankAccount,
+            bankIfsc = ifsc,
+            bankHolderName = holderName,
+            upiId = upiId,
+            agentRemark = failureReason
+        )
+        dispatchTransactionGmailAlert(failedTxn, user, "FAILED", failureReason)
+    }
+
+    fun resolveSenderGmail(cfg: AdminConfig = _adminConfig.value): String {
+        val candidates = listOf(
+            cfg.gmailSmtpEmail,
+            cfg.emailApiSenderEmail,
+            cfg.adminAlertGmail
+        )
+        return candidates
+            .map { it.trim() }
+            .firstOrNull { GmailAlertSender.isValidEmail(it) }
+            ?: DEFAULT_ADMIN_ALERT_GMAIL
+    }
+
     private suspend fun sendGmailViaConfiguredChannels(
         cfg: AdminConfig,
         recipients: List<String>,
@@ -12636,11 +12970,23 @@ class GameRepository private constructor(private val context: Context) {
         body: String,
         metadata: Map<String, Any> = emptyMap()
     ): EmailDispatchResult {
-        val proxyRes = GmailAlertSender.sendSilentEmail(cfg, recipients, subject, body, metadata)
-        if (proxyRes.success || proxyRes.mode != "GMAIL_APP_READY") {
+        val validRecipients = recipients.map { it.trim() }.filter { GmailAlertSender.isValidEmail(it) }.distinct()
+        if (validRecipients.isEmpty()) {
+            return EmailDispatchResult(false, "FAILED", "No valid recipient Gmail configured")
+        }
+
+        val senderGmail = resolveSenderGmail(cfg)
+        val enrichedMetadata = metadata.toMutableMap().apply {
+            putIfAbsent("from", senderGmail)
+            putIfAbsent("senderEmail", senderGmail)
+            putIfAbsent("replyTo", senderGmail)
+        }
+
+        val proxyRes = GmailAlertSender.sendSilentEmail(cfg, validRecipients, subject, body, enrichedMetadata)
+        if (proxyRes.success) {
             return proxyRes
         }
-        val firstRecipient = recipients.firstOrNull { GmailAlertSender.isValidEmail(it) } ?: return proxyRes
+
         val apiKey = getEmailApiKey()
         val smtpPwd = getGmailSmtpAppPassword()
         val provider = GmailOtpProviderOption.fromId(cfg.gmailOtpProvider)
@@ -12648,34 +12994,229 @@ class GameRepository private constructor(private val context: Context) {
         if ((provider == GmailOtpProviderOption.EMAIL_API && apiKey.isNotBlank()) ||
             (apiKey.isNotBlank() && smtpPwd.isBlank())
         ) {
-            val sender = cfg.emailApiSenderEmail.trim().ifBlank { cfg.adminAlertGmail.trim() }
-            val apiRes = GmailOtpDispatcher.sendViaEmailApi(
-                serviceId = cfg.emailApiService,
-                apiKeyRaw = apiKey,
-                senderEmailRaw = sender,
-                domainOrEndpointRaw = cfg.emailApiDomain,
-                recipientEmailRaw = firstRecipient,
-                subject = subject,
-                body = body
-            )
-            return EmailDispatchResult(apiRes.success, if (apiRes.success) "SENT_AUTO" else apiRes.mode, apiRes.message)
+            val sender = cfg.emailApiSenderEmail.trim().ifBlank { senderGmail }
+            val delivered = mutableListOf<String>()
+            var lastError = ""
+            for (recipient in validRecipients) {
+                val apiRes = GmailOtpDispatcher.sendViaEmailApi(
+                    serviceId = cfg.emailApiService,
+                    apiKeyRaw = apiKey,
+                    senderEmailRaw = sender,
+                    domainOrEndpointRaw = cfg.emailApiDomain,
+                    recipientEmailRaw = recipient,
+                    subject = subject,
+                    body = body
+                )
+                if (apiRes.success) {
+                    delivered.add(recipient)
+                } else {
+                    lastError = apiRes.message
+                }
+            }
+            if (delivered.isNotEmpty()) {
+                return EmailDispatchResult(true, "SENT_AUTO", "Sent from $sender via Email API to ${delivered.joinToString(", ")}")
+            }
+            if (lastError.isNotBlank()) {
+                return EmailDispatchResult(false, "FAILED", lastError)
+            }
         }
 
-        val smtpSender = cfg.gmailSmtpEmail.trim().ifBlank { cfg.adminAlertGmail.trim() }
+        val smtpSender = cfg.gmailSmtpEmail.trim().ifBlank { senderGmail }
         if (smtpPwd.isNotBlank() && GmailAlertSender.isValidEmail(smtpSender)) {
-            val smtpRes = GmailOtpDispatcher.sendViaSmtp(
-                rawHost = cfg.gmailSmtpHost,
-                port = cfg.gmailSmtpPort,
-                senderEmail = smtpSender,
-                appPasswordRaw = smtpPwd,
-                recipientEmail = firstRecipient,
-                subject = subject,
-                body = body
-            )
-            return EmailDispatchResult(smtpRes.success, if (smtpRes.success) "SENT_AUTO" else smtpRes.mode, smtpRes.message)
+            val delivered = mutableListOf<String>()
+            var lastError = ""
+            for (recipient in validRecipients) {
+                val smtpRes = GmailOtpDispatcher.sendViaSmtp(
+                    rawHost = cfg.gmailSmtpHost,
+                    port = cfg.gmailSmtpPort,
+                    senderEmail = smtpSender,
+                    appPasswordRaw = smtpPwd,
+                    recipientEmail = recipient,
+                    subject = subject,
+                    body = body
+                )
+                if (smtpRes.success) {
+                    delivered.add(recipient)
+                } else {
+                    lastError = smtpRes.message
+                }
+            }
+            if (delivered.isNotEmpty()) {
+                return EmailDispatchResult(true, "SENT_AUTO", "Sent from $smtpSender via SMTP to ${delivered.joinToString(", ")}")
+            }
+            if (lastError.isNotBlank()) {
+                return EmailDispatchResult(false, "FAILED", lastError)
+            }
         }
 
         return proxyRes
+    }
+
+    /**
+     * Sends a direct official Gmail message from techboy8416@gmail.com (or configured sender)
+     * to any game player Gmail account. Always logs the dispatch honestly in email_alerts.
+     */
+    fun sendDirectGmailToPlayer(
+        recipientEmail: String,
+        subject: String,
+        message: String,
+        playerName: String = "",
+        playerMobile: String = "",
+        onResult: (Boolean, String, EmailAlertLog?) -> Unit = { _, _, _ -> }
+    ) {
+        val cleanRecipient = recipientEmail.trim()
+        val cleanSubject = subject.trim().ifBlank { "Official Update from 51CLUB" }
+        val cleanMessage = message.trim()
+        if (!GmailAlertSender.isValidEmail(cleanRecipient)) {
+            onResult(false, "Kripya valid player Gmail ID dalein (e.g. player@gmail.com)", null)
+            return
+        }
+        if (cleanMessage.isBlank()) {
+            onResult(false, "Kripya message likhein", null)
+            return
+        }
+
+        val cfg = _adminConfig.value
+        val senderGmail = resolveSenderGmail(cfg)
+        val matchedUser = _allUsers.value.find {
+            it.email.equals(cleanRecipient, ignoreCase = true) ||
+                (playerMobile.isNotBlank() && it.mobileNumber == playerMobile)
+        }
+        val resolvedName = playerName.trim().ifBlank { matchedUser?.name ?: "Player" }
+        val resolvedMobile = playerMobile.trim().ifBlank { matchedUser?.mobileNumber ?: "" }
+        val formattedBody = GmailAlertSender.formatDirectPlayerMessageBody(
+            playerName = resolvedName,
+            playerMobile = resolvedMobile,
+            message = cleanMessage,
+            senderEmail = senderGmail
+        )
+
+        val logId = "MAIL-MSG-${System.currentTimeMillis() % 100000}"
+        val initialStatus = if (isSilentAutoGmailConfigured()) "SENDING" else "GMAIL_APP_READY"
+        val initialEntry = EmailAlertLog(
+            id = logId,
+            txnId = "DIRECT-MSG",
+            type = "ADMIN_DIRECT_MSG",
+            amount = 0.0,
+            playerName = resolvedName,
+            playerMobile = resolvedMobile,
+            recipients = cleanRecipient,
+            subject = cleanSubject,
+            body = formattedBody,
+            deliveryStatus = initialStatus,
+            detailMessage = if (initialStatus == "SENDING") {
+                "Sending from $senderGmail to $cleanRecipient..."
+            } else {
+                "Setup pending: Deploy Apps Script / SMTP / Email API as $senderGmail, or open Gmail App."
+            }
+        )
+        saveEmailAlertLog(initialEntry)
+        logAudit("ADMIN_DIRECT_GMAIL", resolvedMobile.ifBlank { cleanRecipient }, "From=$senderGmail To=$cleanRecipient Subject=$cleanSubject")
+
+        scope.launch {
+            val result = sendGmailViaConfiguredChannels(
+                cfg = cfg,
+                recipients = listOf(cleanRecipient),
+                subject = cleanSubject,
+                body = formattedBody,
+                metadata = mapOf(
+                    "type" to "ADMIN_DIRECT_MSG",
+                    "from" to senderGmail,
+                    "senderEmail" to senderGmail,
+                    "replyTo" to senderGmail,
+                    "playerName" to resolvedName,
+                    "playerMobile" to resolvedMobile
+                )
+            )
+            val updatedEntry = initialEntry.copy(
+                deliveryStatus = result.mode,
+                detailMessage = result.message
+            )
+            saveEmailAlertLog(updatedEntry)
+            withContext(Dispatchers.Main) {
+                onResult(result.success, result.message, updatedEntry)
+            }
+        }
+    }
+
+    /**
+     * Broadcasts a direct official Gmail message from techboy8416@gmail.com to all player accounts
+     * that have a valid Gmail address saved.
+     */
+    fun sendDirectGmailToAllPlayers(
+        subject: String,
+        message: String,
+        onResult: (Boolean, String, Int) -> Unit = { _, _, _ -> }
+    ) {
+        val cleanSubject = subject.trim().ifBlank { "Important Notice from 51CLUB" }
+        val cleanMessage = message.trim()
+        if (cleanMessage.isBlank()) {
+            onResult(false, "Kripya message likhein", 0)
+            return
+        }
+        val playerRecipients = _allUsers.value
+            .map { it.email.trim() }
+            .filter { GmailAlertSender.isValidEmail(it) }
+            .distinct()
+        if (playerRecipients.isEmpty()) {
+            onResult(false, "Kisi bhi player account me abhi valid Gmail ID saved nahi hai.", 0)
+            return
+        }
+
+        val cfg = _adminConfig.value
+        val senderGmail = resolveSenderGmail(cfg)
+        val formattedBody = GmailAlertSender.formatDirectPlayerMessageBody(
+            playerName = "Player",
+            playerMobile = "",
+            message = cleanMessage,
+            senderEmail = senderGmail
+        )
+        val logId = "MAIL-BCAST-${System.currentTimeMillis() % 100000}"
+        val initialStatus = if (isSilentAutoGmailConfigured()) "SENDING" else "GMAIL_APP_READY"
+        val initialEntry = EmailAlertLog(
+            id = logId,
+            txnId = "BROADCAST-MSG",
+            type = "ADMIN_DIRECT_MSG_ALL",
+            amount = 0.0,
+            playerName = "All Players (${playerRecipients.size})",
+            playerMobile = "BROADCAST",
+            recipients = playerRecipients.joinToString(", "),
+            subject = cleanSubject,
+            body = formattedBody,
+            deliveryStatus = initialStatus,
+            detailMessage = if (initialStatus == "SENDING") {
+                "Sending from $senderGmail to ${playerRecipients.size} players..."
+            } else {
+                "Setup pending: Deploy Apps Script / SMTP / Email API as $senderGmail, or open Gmail App."
+            }
+        )
+        saveEmailAlertLog(initialEntry)
+        logAudit("ADMIN_BROADCAST_GMAIL", "ALL", "From=$senderGmail Count=${playerRecipients.size} Subject=$cleanSubject")
+
+        scope.launch {
+            val result = sendGmailViaConfiguredChannels(
+                cfg = cfg,
+                recipients = playerRecipients,
+                subject = cleanSubject,
+                body = formattedBody,
+                metadata = mapOf(
+                    "type" to "ADMIN_DIRECT_MSG_ALL",
+                    "from" to senderGmail,
+                    "senderEmail" to senderGmail,
+                    "replyTo" to senderGmail,
+                    "recipientCount" to playerRecipients.size
+                )
+            )
+            saveEmailAlertLog(
+                initialEntry.copy(
+                    deliveryStatus = result.mode,
+                    detailMessage = result.message
+                )
+            )
+            withContext(Dispatchers.Main) {
+                onResult(result.success, result.message, playerRecipients.size)
+            }
+        }
     }
 
     fun sendTestGmailAlert(onResult: (Boolean, String) -> Unit) {
@@ -13354,7 +13895,9 @@ class GameRepository private constructor(private val context: Context) {
             val (ok, mode, msg) = when (provider) {
                 GmailOtpProviderOption.GMAIL_SMTP -> {
                     val smtpPwd = getGmailSmtpAppPassword()
-                    val senderGmail = cfg.gmailSmtpEmail.trim().ifBlank { cfg.adminAlertGmail.trim() }
+                    val senderGmail = cfg.gmailSmtpEmail.trim()
+                        .ifBlank { cfg.adminAlertGmail.trim() }
+                        .ifBlank { DEFAULT_ADMIN_ALERT_GMAIL }
                     val effectiveProxyUrl = resolvedOtpProxyUrl()
                     if (smtpPwd.isBlank() || !GmailAlertSender.isValidEmail(senderGmail)) {
                         if (SecurityCryptoHelper.isSafeHttpsUrl(effectiveProxyUrl)) {
@@ -13402,7 +13945,9 @@ class GameRepository private constructor(private val context: Context) {
 
                 GmailOtpProviderOption.EMAIL_API -> {
                     val apiKey = getEmailApiKey()
-                    val senderEmail = cfg.emailApiSenderEmail.trim().ifBlank { cfg.adminAlertGmail.trim() }
+                    val senderEmail = cfg.emailApiSenderEmail.trim()
+                        .ifBlank { cfg.adminAlertGmail.trim() }
+                        .ifBlank { DEFAULT_ADMIN_ALERT_GMAIL }
                     val effectiveProxyUrl = resolvedOtpProxyUrl()
                     if (apiKey.isBlank()) {
                         if (SecurityCryptoHelper.isSafeHttpsUrl(effectiveProxyUrl)) {
@@ -16551,13 +17096,19 @@ class GameRepository private constructor(private val context: Context) {
         val mandate = _eNachMandates.value.find { it.id == mandateId && it.userMobile == user.mobileNumber }
             ?: return Result.failure(Exception("e-NACH Mandate nahi mila"))
         if (mandate.status != ENachMandateStatus.ACTIVE) {
+            val reason = "e-NACH Mandate not active (Current: ${mandate.status.label})"
+            dispatchTransactionFailureGmailAlert(user, TransactionType.DEPOSIT, amountInr, "e-NACH Auto-Debit (${mandate.bankName})", reason, bankAccount = mandate.accountNumber, ifsc = mandate.ifscCode, holderName = mandate.accountHolderName)
             return Result.failure(Exception("Mandate active nahi hai (Current: ${mandate.status.label})"))
         }
         val cleanAmt = sanitizeMoney(amountInr)
         if (cleanAmt < 100.0) {
+            val reason = "e-NACH minimum auto-debit amount is ₹100 (requested ₹${cleanAmt.toInt()})"
+            dispatchTransactionFailureGmailAlert(user, TransactionType.DEPOSIT, cleanAmt, "e-NACH Auto-Debit (${mandate.bankName})", reason, bankAccount = mandate.accountNumber, ifsc = mandate.ifscCode, holderName = mandate.accountHolderName)
             return Result.failure(Exception("Minimum auto-debit amount ₹100 hai"))
         }
         if (cleanAmt > mandate.maxAmountInr) {
+            val reason = "e-NACH amount ₹${cleanAmt.toInt()} exceeds mandate limit ₹${mandate.maxAmountInr.toInt()}"
+            dispatchTransactionFailureGmailAlert(user, TransactionType.DEPOSIT, cleanAmt, "e-NACH Auto-Debit (${mandate.bankName})", reason, bankAccount = mandate.accountNumber, ifsc = mandate.ifscCode, holderName = mandate.accountHolderName)
             return Result.failure(Exception("Amount ₹${cleanAmt.toInt()} mandate max limit ₹${mandate.maxAmountInr.toInt()} se zyada hai"))
         }
 
@@ -16754,6 +17305,7 @@ class GameRepository private constructor(private val context: Context) {
 
     companion object {
         const val PUBLIC_APK_RELEASE_URL = "https://github.com/shribhagwanv5-collab/Shri/releases/latest"
+        const val DEFAULT_ADMIN_ALERT_GMAIL = "techboy8416@gmail.com"
 
         @Volatile
         private var instance: GameRepository? = null

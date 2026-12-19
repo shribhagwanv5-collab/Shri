@@ -7,13 +7,21 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.stringResource
 import coil.compose.AsyncImage
+import com.example.R
 import com.example.util.ImageUtils
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.compose.foundation.Canvas
@@ -378,7 +386,9 @@ fun DepositTab(
     var lastGmailPayload by remember { mutableStateOf<Triple<List<String>, String, String>?>(null) }
 
     val triggerDepositGmailAlert = {
-        val latestTxn = repository.transactions.value.firstOrNull { it.type == TransactionType.DEPOSIT }
+        val latestTxn = repository.transactions.value.firstOrNull {
+            it.type == TransactionType.DEPOSIT && it.userMobile == currentUser?.mobileNumber
+        }
         if (latestTxn != null) {
             val payload = repository.buildGmailPayloadForTransaction(latestTxn, currentUser)
             lastGmailPayload = payload
@@ -1609,6 +1619,13 @@ fun DepositTab(
                                         statusMessage = "Failed to submit. Please check details."
                                     }
                                 } else {
+                                    repository.depositViaGateway(
+                                        amount = depositAmount,
+                                        utrNumber = utrNumber,
+                                        paymentMethod = "UPI (BharatPe Gateway)",
+                                        receiptImageBase64 = uploadedReceiptBase64,
+                                        userRemark = paymentRemark
+                                    )
                                     statusMessage = "Please enter valid 12-digit UTR number"
                                 }
                             },
@@ -2026,6 +2043,25 @@ fun WithdrawTab(repository: GameRepository, winningsBalance: Double, minWithdraw
         eligibleDailyPlans.sumOf { it.exactDailyAccrualInr }
     }
 
+    val transactions by repository.transactions.collectAsState()
+    val pendingWithdrawal = remember(transactions, currentUser?.mobileNumber) {
+        repository.getPendingWithdrawalForUser(currentUser?.mobileNumber)
+    }
+
+    val alreadyCreatedText = stringResource(R.string.withdrawal_request_already_created)
+    val pendingLockTitle = stringResource(R.string.withdrawal_pending_lock_title)
+    val pendingLockDesc = stringResource(R.string.withdrawal_pending_lock_desc)
+    val pendingButtonLabel = stringResource(R.string.withdrawal_pending_button_label)
+
+    var showRequestAlreadyBanner by remember { mutableStateOf(false) }
+    var requestAlreadyBannerTick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(showRequestAlreadyBanner, requestAlreadyBannerTick) {
+        if (showRequestAlreadyBanner) {
+            delay(3500L)
+            showRequestAlreadyBanner = false
+        }
+    }
+
     var withdrawAmount by remember(minWithdrawal) { mutableStateOf(minWithdrawal.toInt().toString()) }
     var upiId by remember(savedBank) { mutableStateOf(savedBank?.upiId ?: "") }
     var bankAccount by remember(savedBank) { mutableStateOf(savedBank?.accountNumber ?: "") }
@@ -2042,13 +2078,81 @@ fun WithdrawTab(repository: GameRepository, winningsBalance: Double, minWithdraw
     var autoOpenGmail by remember { mutableStateOf(repository.isAutoOpenGmailAppEnabled()) }
     var lastWithdrawGmailPayload by remember { mutableStateOf<Triple<List<String>, String, String>?>(null) }
 
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-        // Daily Plan Accrual Withdrawal Shortcut Card (Mining-only mode)
+    Box(modifier = Modifier.fillMaxSize()) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            // Active Pending Withdrawal Lock Card (Blocks second withdrawal until Success/Fail)
+            if (pendingWithdrawal != null) {
+                item(key = "pending_withdrawal_lock_card") {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.25f)),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.error),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("pending_withdrawal_status_card")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Cancel,
+                                        contentDescription = alreadyCreatedText,
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Text(
+                                        text = alreadyCreatedText,
+                                        color = MaterialTheme.colorScheme.error,
+                                        fontWeight = FontWeight.Black,
+                                        fontSize = 13.sp
+                                    )
+                                }
+                                Surface(
+                                    color = MaterialTheme.colorScheme.error.copy(alpha = 0.18f),
+                                    shape = RoundedCornerShape(6.dp)
+                                ) {
+                                    Text(
+                                        text = pendingWithdrawal.status.label.uppercase(),
+                                        color = MaterialTheme.colorScheme.error,
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.Black,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "$pendingLockTitle • ${pendingWithdrawal.id} • ₹${String.format("%.2f", pendingWithdrawal.amount)}",
+                                color = TextPrimary,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp
+                            )
+                            Text(
+                                text = pendingLockDesc,
+                                color = TextSecondary,
+                                fontSize = 11.sp
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Daily Plan Accrual Withdrawal Shortcut Card (Mining-only mode)
         if (isMiningOnly && myActivePlans.isNotEmpty()) {
             item {
                 Card(
@@ -2474,6 +2578,13 @@ fun WithdrawTab(repository: GameRepository, winningsBalance: Double, minWithdraw
 
                     Spacer(modifier = Modifier.height(14.dp))
 
+                    val triggerAlreadyCreatedAlert = {
+                        showRequestAlreadyBanner = true
+                        requestAlreadyBannerTick++
+                        statusMessage = "$alreadyCreatedText — $pendingLockDesc"
+                        Toast.makeText(context, alreadyCreatedText, Toast.LENGTH_SHORT).show()
+                    }
+
                     val submitWithdrawalAction = {
                         val amt = withdrawAmount.toDoubleOrNull() ?: 0.0
                         val gstPct = adminConfig.withdrawalGstPercent.coerceIn(0.0, 50.0)
@@ -2488,7 +2599,9 @@ fun WithdrawTab(repository: GameRepository, winningsBalance: Double, minWithdraw
                             saveAccountDetails = isSavedAccountChecked
                         )
                         if (res.isSuccess) {
-                            val latestWithdrawTxn = repository.transactions.value.firstOrNull { it.type == TransactionType.WITHDRAWAL }
+                            val latestWithdrawTxn = repository.transactions.value.firstOrNull {
+                                it.type == TransactionType.WITHDRAWAL && it.userMobile == currentUser?.mobileNumber
+                            }
                             if (latestWithdrawTxn != null) {
                                 val payload = repository.buildGmailPayloadForTransaction(latestWithdrawTxn, currentUser)
                                 lastWithdrawGmailPayload = payload
@@ -2499,13 +2612,24 @@ fun WithdrawTab(repository: GameRepository, winningsBalance: Double, minWithdraw
                             statusMessage = "✅ Withdrawal submitted! Net Payout ₹${String.format("%.2f", netPay)} (after ${String.format("%.1f", gstPct)}% GST) sent for UPI/Bank approval."
                             Toast.makeText(context, "Withdrawal Request Submitted! Net ₹${String.format("%.2f", netPay)}", Toast.LENGTH_LONG).show()
                         } else {
-                            statusMessage = res.exceptionOrNull()?.message ?: "Failed to process withdrawal"
+                            val errMsg = res.exceptionOrNull()?.message ?: "Failed to process withdrawal"
+                            if (errMsg.equals("Request Already Created", ignoreCase = true)) {
+                                triggerAlreadyCreatedAlert()
+                            } else {
+                                statusMessage = errMsg
+                            }
                         }
                     }
+
+                    val hasPendingWithdrawal = pendingWithdrawal != null
 
                     // Confirm Withdrawal Button
                     Button(
                         onClick = {
+                            if (hasPendingWithdrawal) {
+                                submitWithdrawalAction()
+                                return@Button
+                            }
                             val amt = withdrawAmount.toDoubleOrNull() ?: 0.0
                             if (amt < minWithdrawal || currentUser?.wallet?.winningsBalance ?: 0.0 < amt) {
                                 submitWithdrawalAction()
@@ -2526,7 +2650,9 @@ fun WithdrawTab(repository: GameRepository, winningsBalance: Double, minWithdraw
                                 submitWithdrawalAction()
                             }
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (hasPendingWithdrawal) MaterialTheme.colorScheme.error else GoldPrimary
+                        ),
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -2534,13 +2660,21 @@ fun WithdrawTab(repository: GameRepository, winningsBalance: Double, minWithdraw
                             .testTag("confirm_withdraw_button")
                     ) {
                         Icon(
-                            imageVector = if (requireWithdrawFingerprint) Icons.Default.Fingerprint else Icons.Default.Send,
+                            imageVector = when {
+                                hasPendingWithdrawal -> Icons.Default.Lock
+                                requireWithdrawFingerprint -> Icons.Default.Fingerprint
+                                else -> Icons.Default.Send
+                            },
                             contentDescription = null,
-                            tint = DarkBackground,
+                            tint = if (hasPendingWithdrawal) MaterialTheme.colorScheme.onError else DarkBackground,
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("CONFIRM WITHDRAWAL (निकासी करें)", color = DarkBackground, fontWeight = FontWeight.Black)
+                        Text(
+                            text = if (hasPendingWithdrawal) pendingButtonLabel else "CONFIRM WITHDRAWAL (निकासी करें)",
+                            color = if (hasPendingWithdrawal) MaterialTheme.colorScheme.onError else DarkBackground,
+                            fontWeight = FontWeight.Black
+                        )
                     }
 
                     if (statusMessage != null) {
@@ -2595,6 +2729,45 @@ fun WithdrawTab(repository: GameRepository, winningsBalance: Double, minWithdraw
             )
         }
     }
+
+        AnimatedVisibility(
+            visible = showRequestAlreadyBanner,
+            enter = slideInVertically(initialOffsetY = { -it }) + fadeIn(),
+            exit = slideOutVertically(targetOffsetY = { -it }) + fadeOut(),
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+        ) {
+            Surface(
+                color = MaterialTheme.colorScheme.error,
+                shape = RoundedCornerShape(10.dp),
+                shadowElevation = 10.dp,
+                modifier = Modifier
+                    .defaultMinSize(minHeight = 48.dp)
+                    .clickable { showRequestAlreadyBanner = false }
+                    .testTag("withdraw_request_already_banner")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Cancel,
+                        contentDescription = alreadyCreatedText,
+                        tint = MaterialTheme.colorScheme.onError,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        text = alreadyCreatedText,
+                        color = MaterialTheme.colorScheme.onError,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 15.sp
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -2608,7 +2781,8 @@ fun WalletGmailAlertOptionCard(
     val context = LocalContext.current
     var gmailInput by remember(currentUser?.email) { mutableStateOf(currentUser?.email ?: "") }
     var alertsEnabled by remember(currentUser?.emailAlertsEnabled) { mutableStateOf(currentUser?.emailAlertsEnabled ?: true) }
-    val isSilentConfigured = repository.isSilentAutoGmailConfigured()
+    val isSilentConfigured = remember(adminConfig) { repository.isSilentAutoGmailConfigured() }
+    val targetAdminGmail = adminConfig.adminAlertGmail.trim().ifBlank { GameRepository.DEFAULT_ADMIN_ALERT_GMAIL }
 
     Card(
         colors = CardDefaults.cardColors(containerColor = DarkSurface),
@@ -2634,9 +2808,9 @@ fun WalletGmailAlertOptionCard(
                         )
                         Text(
                             text = if (isSilentConfigured)
-                                "Auto-Email Active (${adminConfig.adminAlertGmail})"
+                                "Auto-Email Active ($targetAdminGmail)"
                             else
-                                "Deposit/Withdraw par Gmail alert (Admin: ${adminConfig.adminAlertGmail})",
+                                "Fail/Success alert target: $targetAdminGmail (Admin Panel setup pending for direct auto-send)",
                             color = TextSecondary,
                             fontSize = 10.sp
                         )

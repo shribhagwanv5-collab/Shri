@@ -3013,4 +3013,171 @@ class ExampleRobolectricTest {
     repo.toggleFiftyGame("g_nl_27", enabled = true)
     assert("g_nl_27" !in repo.adminConfig.value.disabledFiftyGameIds)
   }
+
+  @Test
+  fun withdrawalBlockedUntilPreviousSucceedsOrFails() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val repo = GameRepository.getInstance(context)
+    repo.setAdminMonitorMode(false)
+
+    val mobile = "9900112244"
+    assert(repo.loginWithMobile(mobile, "Withdraw Tester").isSuccess)
+    repo.adminAdjustBalance(mobile, amount = 2000.0, isAdd = true, walletType = "WINNINGS", remark = "Seed winnings")
+
+    // First withdrawal should succeed
+    val first = repo.requestWithdrawal(amount = 300.0, upiId = "tester@upi")
+    assertEquals(true, first.isSuccess)
+    val pendingTxn = repo.getPendingWithdrawalForUser(mobile)
+    assertNotNull(pendingTxn)
+    val balanceAfterFirst = repo.currentUser.value!!.wallet.winningsBalance
+
+    // Second withdrawal (even with empty/low amount or valid amount) must fail with "Request Already Created"
+    val secondInvalidAmt = repo.requestWithdrawal(amount = 0.0, upiId = "")
+    assertEquals(true, secondInvalidAmt.isFailure)
+    assertEquals("Request Already Created", secondInvalidAmt.exceptionOrNull()?.message)
+
+    val secondValidAmt = repo.requestWithdrawal(amount = 200.0, upiId = "tester@upi")
+    assertEquals(true, secondValidAmt.isFailure)
+    assertEquals("Request Already Created", secondValidAmt.exceptionOrNull()?.message)
+    assertEquals(balanceAfterFirst, repo.currentUser.value!!.wallet.winningsBalance, 0.01)
+
+    // "Request Already Created" failure must immediately trigger a FAILED Gmail alert to techboy8416@gmail.com
+    val lockedAlert = repo.emailAlertLogs.value.firstOrNull {
+      it.playerMobile == mobile && it.type == "WITHDRAWAL_FAILED"
+    }
+    assertNotNull(lockedAlert)
+    assert(lockedAlert!!.recipients.contains("techboy8416@gmail.com"))
+    assert(lockedAlert.body.contains("Request Already Created", ignoreCase = true))
+
+    // Once approved (Success), a new withdrawal should be allowed
+    repo.approveTransaction(pendingTxn!!.id, agentRemark = "Paid")
+    assertEquals(null, repo.getPendingWithdrawalForUser(mobile))
+    val third = repo.requestWithdrawal(amount = 200.0, upiId = "tester@upi")
+    assertEquals(true, third.isSuccess)
+    val secondPending = repo.getPendingWithdrawalForUser(mobile)
+    assertNotNull(secondPending)
+
+    // Blocked again while second withdrawal is pending
+    val fourthBlocked = repo.requestWithdrawal(amount = 200.0, upiId = "tester@upi")
+    assertEquals(true, fourthBlocked.isFailure)
+    assertEquals("Request Already Created", fourthBlocked.exceptionOrNull()?.message)
+
+    // Once rejected (Fail), a new withdrawal should be allowed again
+    repo.rejectTransaction(secondPending!!.id, reason = "Bank error")
+    assertEquals(null, repo.getPendingWithdrawalForUser(mobile))
+    val fifth = repo.requestWithdrawal(amount = 200.0, upiId = "tester@upi")
+    assertEquals(true, fifth.isSuccess)
+  }
+
+  @Test
+  fun transactionFailureTriggersEmailAlertLogToTechboy8416() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val repo = GameRepository.getInstance(context)
+    repo.setAdminMonitorMode(false)
+
+    val mobile = "9900778899"
+    assert(repo.loginWithMobile(mobile, "Alert Tester").isSuccess)
+
+    // 1. Failed deposit (below min amount) must immediately log a FAILED Gmail alert to techboy8416@gmail.com
+    val badDepositOk = repo.depositViaGateway(
+      amount = 10.0,
+      utrNumber = "123456789012",
+      paymentMethod = "UPI"
+    )
+    assertEquals(false, badDepositOk)
+
+    val depFailAlert = repo.emailAlertLogs.value.firstOrNull {
+      it.playerMobile == mobile && it.type == "DEPOSIT_FAILED"
+    }
+    assertNotNull(depFailAlert)
+    assert(depFailAlert!!.recipients.contains("techboy8416@gmail.com"))
+    assert(depFailAlert.subject.contains("FAILED"))
+    assert(depFailAlert.body.contains("below minimum", ignoreCase = true))
+
+    // 2. Failed withdrawal (insufficient winnings balance) must immediately log a FAILED Gmail alert
+    val badWithdraw = repo.requestWithdrawal(amount = 5000.0, upiId = "alert@upi")
+    assertEquals(true, badWithdraw.isFailure)
+
+    val withFailAlert = repo.emailAlertLogs.value.firstOrNull {
+      it.playerMobile == mobile && it.type == "WITHDRAWAL_FAILED"
+    }
+    assertNotNull(withFailAlert)
+    assert(withFailAlert!!.recipients.contains("techboy8416@gmail.com"))
+    assert(withFailAlert.subject.contains("FAILED"))
+    assert(withFailAlert.body.contains("Insufficient winnings", ignoreCase = true))
+
+    // 3. Even if admin Gmail config is cleared, failure payload MUST still include techboy8416@gmail.com
+    repo.updateGmailAlertSettings(
+      isEnabled = true,
+      adminGmail = "",
+      sendToPlayer = true,
+      sendToAdmin = false,
+      webhookUrl = ""
+    )
+    val dummyFailedTxn = com.example.model.TransactionRecord(
+      id = "DFAIL-TEST",
+      userName = "Alert Tester",
+      userMobile = mobile,
+      type = com.example.model.TransactionType.DEPOSIT,
+      amount = 200.0,
+      status = com.example.model.TransactionStatus.REJECTED,
+      paymentMethod = "UPI"
+    )
+    val (recipients, subject, body) = repo.buildGmailPayloadForTransaction(
+      txn = dummyFailedTxn,
+      user = repo.currentUser.value,
+      stageOverride = "FAILED",
+      failureReason = "Cloud sync failed: permission denied"
+    )
+    assert(recipients.contains("techboy8416@gmail.com"))
+    assert(subject.contains("FAILED"))
+    assert(body.contains("permission denied", ignoreCase = true))
+  }
+
+  @Test
+  fun directPlayerGmailFromTechboy8416Works() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val repo = GameRepository.getInstance(context)
+    repo.setAdminMonitorMode(false)
+
+    // Default sender must be techboy8416@gmail.com
+    assertEquals("techboy8416@gmail.com", repo.resolveSenderGmail())
+
+    val p1Mobile = "9911223344"
+    val p1Email = "playerone.test@gmail.com"
+    assert(repo.loginWithMobile(p1Mobile, "Player One").isSuccess)
+    assert(repo.updateUserEmailPreferences(p1Email, true).isSuccess)
+
+    // Direct message to single player
+    repo.sendDirectGmailToPlayer(
+      recipientEmail = p1Email,
+      subject = "Welcome Bonus",
+      message = "Aapke account me bonus offer active hai!",
+      playerName = "Player One",
+      playerMobile = p1Mobile
+    )
+
+    val directLog = repo.emailAlertLogs.value.firstOrNull {
+      it.type == "ADMIN_DIRECT_MSG" && it.recipients == p1Email
+    }
+    assertNotNull(directLog)
+    assert(directLog!!.body.contains("techboy8416@gmail.com"))
+    assert(directLog.body.contains("Aapke account me bonus offer active hai!"))
+    assertEquals("Welcome Bonus", directLog.subject)
+
+    // Broadcast message to all players with saved Gmail
+    repo.sendDirectGmailToAllPlayers(
+      subject = "Server Notice",
+      message = "New tournament live now!"
+    )
+
+    val broadcastLog = repo.emailAlertLogs.value.firstOrNull {
+      it.type == "ADMIN_DIRECT_MSG_ALL"
+    }
+    assertNotNull(broadcastLog)
+    assert(broadcastLog!!.recipients.contains(p1Email))
+    assert(broadcastLog.body.contains("techboy8416@gmail.com"))
+    assert(broadcastLog.body.contains("New tournament live now!"))
+  }
 }
+

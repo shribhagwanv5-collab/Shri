@@ -109,6 +109,33 @@ object GmailAlertSender {
         }
     }
 
+    fun formatDirectPlayerMessageBody(
+        playerName: String,
+        playerMobile: String,
+        message: String,
+        senderEmail: String = "techboy8416@gmail.com",
+        timestamp: Long = System.currentTimeMillis()
+    ): String {
+        val dateStr = SimpleDateFormat("dd MMM yyyy, hh:mm:ss a", Locale.getDefault()).format(Date(timestamp))
+        return buildString {
+            appendLine("=====================================")
+            appendLine("      51CLUB - OFFICIAL MESSAGE      ")
+            appendLine("=====================================")
+            appendLine()
+            if (playerName.isNotBlank()) {
+                appendLine("Namaste $playerName,")
+                appendLine()
+            }
+            appendLine(message.trim())
+            appendLine()
+            appendLine("-------------------------------------")
+            appendLine("From         : $senderEmail")
+            if (playerMobile.isNotBlank()) appendLine("Player Mobile: +91 $playerMobile")
+            appendLine("Sent At      : $dateStr")
+            appendLine("51CLUB Support Team")
+        }
+    }
+
     fun formatOtpSubject(purpose: String): String {
         val upper = purpose.uppercase()
         val purposeTitle = when {
@@ -245,8 +272,15 @@ object GmailAlertSender {
         metadata: Map<String, Any>
     ): EmailDispatchResult {
         return try {
+            val senderEmail = (metadata["senderEmail"] as? String)
+                ?.trim()?.takeIf { isValidEmail(it) }
+                ?: (metadata["from"] as? String)?.trim()?.takeIf { isValidEmail(it) }
+                ?: configFallbackSender(metadata)
             val json = JSONObject().apply {
                 put("action", "sendAlert")
+                put("from", senderEmail)
+                put("senderEmail", senderEmail)
+                put("replyTo", senderEmail)
                 put("to", recipients.joinToString(","))
                 put("recipients", JSONArray(recipients))
                 put("subject", subject)
@@ -270,6 +304,11 @@ object GmailAlertSender {
             Log.e("GmailAlertSender", "Webhook email error: ${e.message}")
             EmailDispatchResult(false, "FAILED", "Webhook error: ${e.localizedMessage ?: "Network failure"}")
         }
+    }
+
+    private fun configFallbackSender(metadata: Map<String, Any>): String {
+        val raw = (metadata["replyTo"] as? String)?.trim().orEmpty()
+        return if (isValidEmail(raw)) raw else "techboy8416@gmail.com"
     }
 
     const val GOOGLE_APPS_SCRIPT_TEMPLATE = SecureOtpProxyClient.APPS_SCRIPT_SECURE_OTP_PROXY

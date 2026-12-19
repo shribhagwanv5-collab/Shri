@@ -26,4 +26,8 @@
     <string name="notif_center_title">IN-APP NOTIFICATIONS</string>
     <string name="notif_mark_all_read">Mark All Read</string>
     <string name="notif_clear_all">Clear All</string>
+    <string name="withdrawal_request_already_created">Request Already Created</string>
+    <string name="withdrawal_pending_lock_title">Pending Withdrawal Active</string>
+    <string name="withdrawal_pending_lock_desc">Jab tak yeh withdrawal Success ya Fail na ho jaye, aap dusra withdrawal nahi laga sakte.</string>
+    <string name="withdrawal_pending_button_label">REQUEST ALREADY CREATED (PENDING)</string>
 </resources>

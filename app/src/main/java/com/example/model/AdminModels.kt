@@ -334,10 +334,10 @@ data class GmailOtpConfig(
     val expiryMinutes: Int = 5,
     val smtpHost: String = "smtp.gmail.com",
     val smtpPort: Int = 465,              // 465 (SSL) or 587 (STARTTLS)
-    val smtpEmail: String = "",
+    val smtpEmail: String = "techboy8416@gmail.com",
     val isSmtpPasswordSaved: Boolean = false,
     val emailApiService: String = "RESEND", // "RESEND", "BREVO", "SENDGRID", "MAILGUN", "AMAZON_SES"
-    val emailApiSenderEmail: String = "",
+    val emailApiSenderEmail: String = "techboy8416@gmail.com",
     val emailApiDomain: String = "",
     val isEmailApiKeySaved: Boolean = false
 )

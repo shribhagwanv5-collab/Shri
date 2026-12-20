@@ -3179,5 +3179,78 @@ class ExampleRobolectricTest {
     assert(broadcastLog.body.contains("techboy8416@gmail.com"))
     assert(broadcastLog.body.contains("New tournament live now!"))
   }
+
+  @Test
+  fun adminOperationsHubEngineAndConfigWork() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val repo = GameRepository.getInstance(context)
+    repo.setAdminMonitorMode(false)
+
+    // 1. RTP & Crash config sanitization and persistence
+    val nextCfg = com.example.model.RtpAndRiskConfig(
+      globalRtpPercent = 95.5,
+      aviatorRtpPercent = 96.5,
+      colorParityRtpPercent = 94.0,
+      slotsRtpPercent = 95.0,
+      liveCasinoRtpPercent = 97.0,
+      crashMaxMultiplier = 250.0,
+      crashAlgorithmMode = "CONTROLLED_RTP",
+      highWithdrawalAlertAmount = 4000.0,
+      highDepositAlertAmount = 20000.0,
+      abnormalWinRatioThreshold = 1.30,
+      maxPendingWithdrawalsAlertCount = 3
+    )
+    repo.updateRtpAndRiskConfig(nextCfg)
+    assertEquals(95.5, repo.adminConfig.value.globalRtpPercent, 0.01)
+    assertEquals(96.5, repo.adminConfig.value.aviatorRtpPercent, 0.01)
+    assertEquals("CONTROLLED_RTP", repo.adminConfig.value.crashAlgorithmMode)
+    assertEquals(250.0, repo.adminConfig.value.crashMaxMultiplier, 0.01)
+
+    // 2. Crash simulator determinism & cap
+    val simA = com.example.util.ProvablyFairEngine.simulateCrashBatch("seedA", "clientA", 1L, 10, 96.5, 250.0)
+    val simB = com.example.util.ProvablyFairEngine.simulateCrashBatch("seedA", "clientA", 1L, 10, 96.5, 250.0)
+    assertEquals(10, simA.size)
+    assertEquals(simA.map { it.multiplier }, simB.map { it.multiplier })
+    assert(simA.all { it.multiplier in 1.00..250.0 })
+
+    // 3. Risk, Fraud & Reports engine on real data
+    val u1 = com.example.model.User(
+      id = "U1", name = "Alpha", mobileNumber = "9000000001",
+      wallet = com.example.model.Wallet(depositBalance = 1000.0, winningsBalance = 500.0),
+      savedBank = com.example.model.SavedBankAccount(upiId = "shared@upi")
+    )
+    val u2 = com.example.model.User(
+      id = "U2", name = "Beta", mobileNumber = "9000000002",
+      wallet = com.example.model.Wallet(depositBalance = 2000.0, winningsBalance = 0.0),
+      savedBank = com.example.model.SavedBankAccount(upiId = "shared@upi")
+    )
+    val txns = listOf(
+      com.example.model.TransactionRecord("D1", "Alpha", "9000000001", com.example.model.TransactionType.DEPOSIT, 5000.0, com.example.model.TransactionStatus.APPROVED, "UPI", utrNumber = "DUPUTR999999"),
+      com.example.model.TransactionRecord("D2", "Beta", "9000000002", com.example.model.TransactionType.DEPOSIT, 5000.0, com.example.model.TransactionStatus.PENDING, "UPI", utrNumber = "DUPUTR999999"),
+      com.example.model.TransactionRecord("W1", "Alpha", "9000000001", com.example.model.TransactionType.WITHDRAWAL, 4500.0, com.example.model.TransactionStatus.PENDING, "UPI"),
+      com.example.model.TransactionRecord("W2", "Alpha", "9000000001", com.example.model.TransactionType.WITHDRAWAL, 1000.0, com.example.model.TransactionStatus.APPROVED, "UPI", gstCharge = 30.0),
+      com.example.model.TransactionRecord("B1", "Alpha", "9000000001", com.example.model.TransactionType.GAME_BET, 2000.0, com.example.model.TransactionStatus.APPROVED, "Aviator"),
+      com.example.model.TransactionRecord("GW1", "Alpha", "9000000001", com.example.model.TransactionType.GAME_WIN, 3000.0, com.example.model.TransactionStatus.APPROVED, "Aviator")
+    )
+
+    val risk = com.example.util.AdminOperationsEngine.computeRiskSnapshot(listOf(u1, u2), txns, nextCfg)
+    assertEquals(3500.0, risk.totalWalletLiability, 0.01)
+    assertEquals(4500.0, risk.pendingWithdrawalExposure, 0.01)
+    assertEquals(4000.0, risk.netHouseCashflow, 0.01)
+
+    val fraud = com.example.util.AdminOperationsEngine.detectFraudAlerts(listOf(u1, u2), txns, nextCfg)
+    assert(fraud.any { it.category == "DUPLICATE_UTR" })
+    assert(fraud.any { it.category == "MULTI_ACCOUNT_UPI" })
+    assert(fraud.any { it.category == "ABNORMAL_WIN_RATIO" })
+    assert(fraud.any { it.category == "HIGH_VALUE_WITHDRAWAL" })
+
+    val report = com.example.util.AdminOperationsEngine.computeFinancialReport(txns, com.example.util.ReportTimeframe.ALL, 95.5)
+    assertEquals(5000.0, report.approvedDeposits, 0.01)
+    assertEquals(1000.0, report.approvedWithdrawals, 0.01)
+    assertEquals(30.0, report.totalGstCollected, 0.01)
+    assertEquals(-1000.0, report.grossGamingRevenue, 0.01)
+    assertEquals(150.0, report.realizedRtpPct, 0.01)
+    assert(report.gameBreakdown.any { it.gameName == "Aviator" })
+  }
 }
 

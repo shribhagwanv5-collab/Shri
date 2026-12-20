@@ -72,6 +72,64 @@ object ProvablyFairEngine {
         return raw.coerceIn(1.01, 1000.0)
     }
 
+    /**
+     * RTP-aware deterministic HMAC-SHA256 crash multiplier for Admin Crash Algorithm tuning & simulation.
+     * houseEdge = (100 - rtpPercent) / 100 (clamped 1%..30%).
+     */
+    fun computeRtpAwareCrashMultiplier(
+        serverSeed: String,
+        clientSeed: String,
+        nonce: Long,
+        rtpPercent: Double,
+        maxMultiplier: Double = 1000.0,
+        providerId: String = "spribe"
+    ): Double {
+        val cleanRtp = rtpPercent.coerceIn(70.0, 99.0)
+        val cleanCap = maxMultiplier.coerceIn(2.0, 10_000.0)
+        val houseEdge = ((100.0 - cleanRtp) / 100.0).coerceIn(0.01, 0.30)
+        val bustModulo = kotlin.math.round(1.0 / houseEdge).toLong().coerceAtLeast(2L)
+        val cleanProvider = providerId.trim().ifBlank { "spribe" }
+        val hmac = hmacSha256(serverSeed.trim(), "${clientSeed.trim()}:$nonce:$cleanProvider")
+        val h = hmac.take(13).toLong(16)
+        if (h % bustModulo == 0L) return 1.00
+        val e = 4503599627370496.0 // 2^52
+        val raw = kotlin.math.floor((cleanRtp * e - h) / (e - h)) / 100.0
+        return raw.coerceIn(1.01, cleanCap)
+    }
+
+    data class SimulatedCrashRound(
+        val nonce: Long,
+        val multiplier: Double,
+        val hmacPrefix: String
+    )
+
+    fun simulateCrashBatch(
+        serverSeed: String,
+        clientSeed: String,
+        startNonce: Long,
+        count: Int,
+        rtpPercent: Double,
+        maxMultiplier: Double = 1000.0,
+        providerId: String = "spribe"
+    ): List<SimulatedCrashRound> {
+        val safeCount = count.coerceIn(1, 50)
+        val baseNonce = startNonce.coerceAtLeast(1L)
+        val cleanProvider = providerId.trim().ifBlank { "spribe" }
+        return (0 until safeCount).map { offset ->
+            val n = baseNonce + offset
+            val hmac = hmacSha256(serverSeed.trim(), "${clientSeed.trim()}:$n:$cleanProvider")
+            val mult = computeRtpAwareCrashMultiplier(
+                serverSeed = serverSeed,
+                clientSeed = clientSeed,
+                nonce = n,
+                rtpPercent = rtpPercent,
+                maxMultiplier = maxMultiplier,
+                providerId = cleanProvider
+            )
+            SimulatedCrashRound(nonce = n, multiplier = mult, hmacPrefix = hmac.take(12))
+        }
+    }
+
     fun verifyRound(
         serverSeed: String,
         clientSeed: String,

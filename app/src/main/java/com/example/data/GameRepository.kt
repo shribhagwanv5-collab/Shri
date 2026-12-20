@@ -2373,7 +2373,20 @@ class GameRepository private constructor(private val context: Context) {
             customMiningPlans = customMiningPlans,
             isENachMandateEnabled = eNachEnabled,
             requireManualENachApproval = eNachManualApprove,
-            cricketMatches = savedCricketMatches
+            cricketMatches = savedCricketMatches,
+            rtpAndRiskConfig = RtpAndRiskConfig(
+                globalRtpPercent = prefs.getFloat("rtp_global_pct", 96.0f).toDouble().coerceIn(70.0, 99.0),
+                aviatorRtpPercent = prefs.getFloat("rtp_aviator_pct", 97.0f).toDouble().coerceIn(70.0, 99.0),
+                colorParityRtpPercent = prefs.getFloat("rtp_color_parity_pct", 95.0f).toDouble().coerceIn(70.0, 99.0),
+                slotsRtpPercent = prefs.getFloat("rtp_slots_pct", 96.0f).toDouble().coerceIn(70.0, 99.0),
+                liveCasinoRtpPercent = prefs.getFloat("rtp_live_casino_pct", 97.3f).toDouble().coerceIn(70.0, 99.0),
+                crashMaxMultiplier = prefs.getFloat("crash_max_multiplier", 1000.0f).toDouble().coerceIn(2.0, 10_000.0),
+                crashAlgorithmMode = prefs.getString("crash_algorithm_mode", "PROVABLY_FAIR_HMAC") ?: "PROVABLY_FAIR_HMAC",
+                highWithdrawalAlertAmount = prefs.getFloat("risk_high_withdraw_alert", 5000.0f).toDouble().coerceAtLeast(100.0),
+                highDepositAlertAmount = prefs.getFloat("risk_high_deposit_alert", 25000.0f).toDouble().coerceAtLeast(100.0),
+                abnormalWinRatioThreshold = prefs.getFloat("risk_abnormal_win_ratio", 1.35f).toDouble().coerceIn(1.05, 5.0),
+                maxPendingWithdrawalsAlertCount = prefs.getInt("risk_max_pending_withdrawals", 5).coerceIn(1, 100)
+            )
         )
         restoreAdminConfigGameControlsLocal()
         loadInAppNotificationsLocal()
@@ -3167,6 +3180,30 @@ class GameRepository private constructor(private val context: Context) {
                         } else {
                             prevConfig.disabledFiftyGameIds
                         },
+                        rtpAndRiskConfig = prevConfig.rtpAndRiskConfig.copy(
+                            globalRtpPercent = (data["rtpGlobalPercent"] as? Number)?.toDouble()?.coerceIn(70.0, 99.0)
+                                ?: prevConfig.rtpAndRiskConfig.globalRtpPercent,
+                            aviatorRtpPercent = (data["rtpAviatorPercent"] as? Number)?.toDouble()?.coerceIn(70.0, 99.0)
+                                ?: prevConfig.rtpAndRiskConfig.aviatorRtpPercent,
+                            colorParityRtpPercent = (data["rtpColorParityPercent"] as? Number)?.toDouble()?.coerceIn(70.0, 99.0)
+                                ?: prevConfig.rtpAndRiskConfig.colorParityRtpPercent,
+                            slotsRtpPercent = (data["rtpSlotsPercent"] as? Number)?.toDouble()?.coerceIn(70.0, 99.0)
+                                ?: prevConfig.rtpAndRiskConfig.slotsRtpPercent,
+                            liveCasinoRtpPercent = (data["rtpLiveCasinoPercent"] as? Number)?.toDouble()?.coerceIn(70.0, 99.0)
+                                ?: prevConfig.rtpAndRiskConfig.liveCasinoRtpPercent,
+                            crashMaxMultiplier = (data["crashMaxMultiplier"] as? Number)?.toDouble()?.coerceIn(2.0, 10_000.0)
+                                ?: prevConfig.rtpAndRiskConfig.crashMaxMultiplier,
+                            crashAlgorithmMode = (data["crashAlgorithmMode"] as? String)?.takeIf { it.isNotBlank() }
+                                ?: prevConfig.rtpAndRiskConfig.crashAlgorithmMode,
+                            highWithdrawalAlertAmount = (data["riskHighWithdrawalAlertAmount"] as? Number)?.toDouble()?.coerceAtLeast(100.0)
+                                ?: prevConfig.rtpAndRiskConfig.highWithdrawalAlertAmount,
+                            highDepositAlertAmount = (data["riskHighDepositAlertAmount"] as? Number)?.toDouble()?.coerceAtLeast(100.0)
+                                ?: prevConfig.rtpAndRiskConfig.highDepositAlertAmount,
+                            abnormalWinRatioThreshold = (data["riskAbnormalWinRatioThreshold"] as? Number)?.toDouble()?.coerceIn(1.05, 5.0)
+                                ?: prevConfig.rtpAndRiskConfig.abnormalWinRatioThreshold,
+                            maxPendingWithdrawalsAlertCount = (data["riskMaxPendingWithdrawalsAlertCount"] as? Number)?.toInt()?.coerceIn(1, 100)
+                                ?: prevConfig.rtpAndRiskConfig.maxPendingWithdrawalsAlertCount
+                        ),
                         fiftyGamesOutcomeMode = (data["fiftyGamesOutcomeMode"] as? String)?.takeIf { it.isNotBlank() }
                             ?: prevConfig.fiftyGamesOutcomeMode,
                         nonAviatorMasterMode = (data["nonAviatorMasterMode"] as? String)?.takeIf { it.isNotBlank() }
@@ -3229,6 +3266,17 @@ class GameRepository private constructor(private val context: Context) {
                             .putBoolean("wa_otp_req_login", nextConfig.requireWhatsAppOtpOnLogin)
                             .putBoolean("wa_otp_req_signup", nextConfig.requireWhatsAppOtpOnSignup)
                             .putString("wa_admin_number", nextConfig.adminWhatsAppNumber)
+                            .putFloat("rtp_global_pct", nextConfig.globalRtpPercent.toFloat())
+                            .putFloat("rtp_aviator_pct", nextConfig.aviatorRtpPercent.toFloat())
+                            .putFloat("rtp_color_parity_pct", nextConfig.colorParityRtpPercent.toFloat())
+                            .putFloat("rtp_slots_pct", nextConfig.slotsRtpPercent.toFloat())
+                            .putFloat("rtp_live_casino_pct", nextConfig.liveCasinoRtpPercent.toFloat())
+                            .putFloat("crash_max_multiplier", nextConfig.crashMaxMultiplier.toFloat())
+                            .putString("crash_algorithm_mode", nextConfig.crashAlgorithmMode)
+                            .putFloat("risk_high_withdraw_alert", nextConfig.highWithdrawalAlertAmount.toFloat())
+                            .putFloat("risk_high_deposit_alert", nextConfig.highDepositAlertAmount.toFloat())
+                            .putFloat("risk_abnormal_win_ratio", nextConfig.abnormalWinRatioThreshold.toFloat())
+                            .putInt("risk_max_pending_withdrawals", nextConfig.maxPendingWithdrawalsAlertCount)
                             .apply()
 
                         if (prevProvider != provider) {
@@ -15965,6 +16013,78 @@ class GameRepository private constructor(private val context: Context) {
         _pfNonce.value = currentNonce + 1L
         _pfRecentProofs.value = (listOf(proof) + _pfRecentProofs.value).take(20)
         return proof
+    }
+
+    /**
+     * Saves mathematical RTP %, Crash Algorithm parameters, and Risk/Fraud thresholds
+     * locally and syncs them immediately to Firestore adminConfig.
+     */
+    fun updateRtpAndRiskConfig(
+        next: RtpAndRiskConfig,
+        onResult: (Boolean, String) -> Unit = { _, _ -> }
+    ) {
+        val allowedModes = setOf("PROVABLY_FAIR_HMAC", "CONTROLLED_RTP", "FIXED_ADMIN")
+        val sanitized = next.copy(
+            globalRtpPercent = next.globalRtpPercent.coerceIn(70.0, 99.0),
+            aviatorRtpPercent = next.aviatorRtpPercent.coerceIn(70.0, 99.0),
+            colorParityRtpPercent = next.colorParityRtpPercent.coerceIn(70.0, 99.0),
+            slotsRtpPercent = next.slotsRtpPercent.coerceIn(70.0, 99.0),
+            liveCasinoRtpPercent = next.liveCasinoRtpPercent.coerceIn(70.0, 99.0),
+            crashMaxMultiplier = next.crashMaxMultiplier.coerceIn(2.0, 10_000.0),
+            crashAlgorithmMode = next.crashAlgorithmMode.uppercase().takeIf { it in allowedModes } ?: "PROVABLY_FAIR_HMAC",
+            highWithdrawalAlertAmount = next.highWithdrawalAlertAmount.coerceAtLeast(100.0),
+            highDepositAlertAmount = next.highDepositAlertAmount.coerceAtLeast(100.0),
+            abnormalWinRatioThreshold = next.abnormalWinRatioThreshold.coerceIn(1.05, 5.0),
+            maxPendingWithdrawalsAlertCount = next.maxPendingWithdrawalsAlertCount.coerceIn(1, 100)
+        )
+
+        prefs.edit()
+            .putFloat("rtp_global_pct", sanitized.globalRtpPercent.toFloat())
+            .putFloat("rtp_aviator_pct", sanitized.aviatorRtpPercent.toFloat())
+            .putFloat("rtp_color_parity_pct", sanitized.colorParityRtpPercent.toFloat())
+            .putFloat("rtp_slots_pct", sanitized.slotsRtpPercent.toFloat())
+            .putFloat("rtp_live_casino_pct", sanitized.liveCasinoRtpPercent.toFloat())
+            .putFloat("crash_max_multiplier", sanitized.crashMaxMultiplier.toFloat())
+            .putString("crash_algorithm_mode", sanitized.crashAlgorithmMode)
+            .putFloat("risk_high_withdraw_alert", sanitized.highWithdrawalAlertAmount.toFloat())
+            .putFloat("risk_high_deposit_alert", sanitized.highDepositAlertAmount.toFloat())
+            .putFloat("risk_abnormal_win_ratio", sanitized.abnormalWinRatioThreshold.toFloat())
+            .putInt("risk_max_pending_withdrawals", sanitized.maxPendingWithdrawalsAlertCount)
+            .apply()
+
+        _adminConfig.value = _adminConfig.value.copy(rtpAndRiskConfig = sanitized)
+        logAudit(
+            "RTP_RISK_CONFIG_UPDATE",
+            "Admin",
+            "GlobalRTP=${sanitized.globalRtpPercent}%, AviatorRTP=${sanitized.aviatorRtpPercent}%, Mode=${sanitized.crashAlgorithmMode}, Cap=${sanitized.crashMaxMultiplier}x"
+        )
+
+        val fs = firestore
+        if (fs == null) {
+            onResult(true, "✅ RTP, Crash Algorithm & Risk settings locally saved!")
+            return
+        }
+        writeAdminConfigFields(
+            hashMapOf(
+                "rtpGlobalPercent" to sanitized.globalRtpPercent,
+                "rtpAviatorPercent" to sanitized.aviatorRtpPercent,
+                "rtpColorParityPercent" to sanitized.colorParityRtpPercent,
+                "rtpSlotsPercent" to sanitized.slotsRtpPercent,
+                "rtpLiveCasinoPercent" to sanitized.liveCasinoRtpPercent,
+                "crashMaxMultiplier" to sanitized.crashMaxMultiplier,
+                "crashAlgorithmMode" to sanitized.crashAlgorithmMode,
+                "riskHighWithdrawalAlertAmount" to sanitized.highWithdrawalAlertAmount,
+                "riskHighDepositAlertAmount" to sanitized.highDepositAlertAmount,
+                "riskAbnormalWinRatioThreshold" to sanitized.abnormalWinRatioThreshold,
+                "riskMaxPendingWithdrawalsAlertCount" to sanitized.maxPendingWithdrawalsAlertCount
+            )
+        ) { ok, err ->
+            if (ok) {
+                onResult(true, "✅ RTP, Crash Algorithm & Risk settings cloud synced!")
+            } else {
+                onResult(false, "Saved locally, cloud sync error: $err")
+            }
+        }
     }
 
     fun setSelectedAvatarStyle(avatarId: String) {

@@ -342,6 +342,20 @@ data class GmailOtpConfig(
     val isEmailApiKeySaved: Boolean = false
 )
 
+data class RtpAndRiskConfig(
+    val globalRtpPercent: Double = 96.0,
+    val aviatorRtpPercent: Double = 97.0,
+    val colorParityRtpPercent: Double = 95.0,
+    val slotsRtpPercent: Double = 96.0,
+    val liveCasinoRtpPercent: Double = 97.3,
+    val crashMaxMultiplier: Double = 1000.0,
+    val crashAlgorithmMode: String = "PROVABLY_FAIR_HMAC", // "PROVABLY_FAIR_HMAC", "CONTROLLED_RTP", "FIXED_ADMIN"
+    val highWithdrawalAlertAmount: Double = 5000.0,
+    val highDepositAlertAmount: Double = 25000.0,
+    val abnormalWinRatioThreshold: Double = 1.35,
+    val maxPendingWithdrawalsAlertCount: Int = 5
+)
+
 data class AdminConfig(
     val masterPin: String = "8888",
     val maintenanceMode: Boolean = false,
@@ -640,8 +654,23 @@ data class AdminConfig(
 
     // 50 New Games Arena Suite Controls (g50_01 .. g50_50)
     val disabledFiftyGameIds: List<String> = emptyList(),
-    val fiftyGamesOutcomeMode: String = "HOUSE_WIN" // "PLAYER_WIN", "HOUSE_WIN", "FAIR"
+    val fiftyGamesOutcomeMode: String = "HOUSE_WIN", // "PLAYER_WIN", "HOUSE_WIN", "FAIR"
+
+    // Mathematical RTP, Crash Algorithm & Risk/Fraud Threshold Configuration
+    val rtpAndRiskConfig: RtpAndRiskConfig = RtpAndRiskConfig()
 ) {
+    val globalRtpPercent: Double get() = rtpAndRiskConfig.globalRtpPercent
+    val aviatorRtpPercent: Double get() = rtpAndRiskConfig.aviatorRtpPercent
+    val colorParityRtpPercent: Double get() = rtpAndRiskConfig.colorParityRtpPercent
+    val slotsRtpPercent: Double get() = rtpAndRiskConfig.slotsRtpPercent
+    val liveCasinoRtpPercent: Double get() = rtpAndRiskConfig.liveCasinoRtpPercent
+    val crashMaxMultiplier: Double get() = rtpAndRiskConfig.crashMaxMultiplier
+    val crashAlgorithmMode: String get() = rtpAndRiskConfig.crashAlgorithmMode
+    val highWithdrawalAlertAmount: Double get() = rtpAndRiskConfig.highWithdrawalAlertAmount
+    val highDepositAlertAmount: Double get() = rtpAndRiskConfig.highDepositAlertAmount
+    val abnormalWinRatioThreshold: Double get() = rtpAndRiskConfig.abnormalWinRatioThreshold
+    val maxPendingWithdrawalsAlertCount: Int get() = rtpAndRiskConfig.maxPendingWithdrawalsAlertCount
+
     val gmailOtpProvider: String get() = gmailOtpConfig.provider
     val gmailOtpLength: Int get() = gmailOtpConfig.otpLength
     val gmailOtpExpiryMinutes: Int get() = gmailOtpConfig.expiryMinutes

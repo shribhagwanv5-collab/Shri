@@ -83,6 +83,7 @@ enum class AdminTab {
     PLAN_PROGRAM,
     MINING_RIGS,
     ENACH_MANDATE,
+    OPERATIONS_HUB,
     SYSTEM
 }
 
@@ -117,6 +118,7 @@ fun AdminPanelScreen(
                 AdminTab.REFUNDS,
                 AdminTab.BONUS_REWARDS,
                 AdminTab.LIVE_CHATS,
+                AdminTab.OPERATIONS_HUB,
                 AdminTab.SYSTEM
             )
         }
@@ -399,6 +401,7 @@ fun AdminPanelScreen(
                     AdminTab.PLAN_PROGRAM -> "Plan Program 📋"
                     AdminTab.MINING_RIGS -> "Active Rigs & APY 📊"
                     AdminTab.ENACH_MANDATE -> "e-NACH & Aadhaar ($pendingMandateCount) 🏦"
+                    AdminTab.OPERATIONS_HUB -> "Ops & Reports 🛡️"
                     AdminTab.SYSTEM -> "Settings ⚙️"
                 }
                 Tab(
@@ -427,6 +430,9 @@ fun AdminPanelScreen(
             AdminTab.PLAN_PROGRAM -> AdminPlanProgramTab(repository, adminConfig)
             AdminTab.MINING_RIGS -> AdminActiveMiningRigsTab(repository, adminConfig)
             AdminTab.ENACH_MANDATE -> AdminENachMandateTab(repository, adminConfig)
+            AdminTab.OPERATIONS_HUB -> AdminOperationsHubTabHost(repository, adminConfig, isMiningOnly) { target ->
+                selectedTab = target
+            }
             AdminTab.SYSTEM -> SystemSettingsTabHost(repository, adminConfig)
         }
     }
@@ -518,6 +524,24 @@ private fun BonusControlTabHost(
 private fun LiveSupportChatsTabHost(repository: GameRepository) {
     val supportMessages by repository.supportMessages.collectAsState()
     LiveSupportChatsTab(repository, supportMessages)
+}
+
+@Composable
+private fun AdminOperationsHubTabHost(
+    repository: GameRepository,
+    config: AdminConfig,
+    isMiningOnly: Boolean,
+    onOpenTab: (AdminTab) -> Unit
+) {
+    val users by repository.allUsers.collectAsState()
+    val visibleTransactions = rememberVisibleAdminTransactions(repository, isMiningOnly)
+    AdminOperationsHubTab(
+        repository = repository,
+        config = config,
+        users = users,
+        transactions = visibleTransactions,
+        onOpenTab = onOpenTab
+    )
 }
 
 @Composable

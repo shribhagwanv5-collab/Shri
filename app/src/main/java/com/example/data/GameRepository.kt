@@ -6502,6 +6502,17 @@ class GameRepository private constructor(private val context: Context) {
     ): Double {
         val ceiling = cfg.aviatorStealthMaxMult.coerceIn(1.15, 2.50)
         var raw = when (cfg.aviatorStealthStrategy) {
+            "RANDOM_STEALTH" -> {
+                // रैंडम चुपके से हारे: हर राउंड में अलग-अलग प्राकृतिक क्रैश पॉइंट (छोटे दांव पर कभी-कभी छोटा झांसा भी)
+                val roll = Random.nextDouble()
+                when {
+                    maxRealStake <= 80.0 && roll < 0.14 -> Random.nextDouble(1.38, ceiling.coerceAtLeast(1.62))
+                    maxRealStake >= 150.0 -> Random.nextDouble(1.03, ceiling.coerceAtMost(1.26))
+                    roll < 0.30 -> Random.nextDouble(1.03, 1.16)
+                    roll < 0.72 -> Random.nextDouble(1.17, ceiling.coerceAtMost(1.42))
+                    else -> Random.nextDouble(1.36.coerceAtMost(ceiling - 0.02), ceiling)
+                }
+            }
             "SILENT_MICRO" -> {
                 val roll = Random.nextDouble()
                 when {
@@ -7351,7 +7362,7 @@ class GameRepository private constructor(private val context: Context) {
         val currentMult = round2(rt.multiplier.coerceAtLeast(1.00))
 
         // 🕶️ Stealth Cashout-Tap Interception: Cashout karne se pehle / tap par turant crash ho jaye
-        val allowTeaserWin = cfg.aviatorStealthStrategy == "TEASER_TRAP" &&
+        val allowTeaserWin = (cfg.aviatorStealthStrategy == "TEASER_TRAP" || cfg.aviatorStealthStrategy == "RANDOM_STEALTH") &&
             bet <= 30.0 && currentMult <= 1.32 && stealthBetLossStreak >= 3
         if (!isAdminMonitorOnly &&
             cfg.aviatorStealthLossEnabled &&
@@ -10340,7 +10351,7 @@ class GameRepository private constructor(private val context: Context) {
         strategy: String = _adminConfig.value.aviatorStealthStrategy,
         maxMult: Double = _adminConfig.value.aviatorStealthMaxMult
     ) {
-        val cleanStrategy = strategy.takeIf { it in listOf("SMART_BAIT", "CASHOUT_TRAP", "SILENT_MICRO") } ?: "SMART_BAIT"
+        val cleanStrategy = strategy.takeIf { it in listOf("RANDOM_STEALTH", "SMART_BAIT", "CASHOUT_TRAP", "SILENT_MICRO", "TEASER_TRAP") } ?: "RANDOM_STEALTH"
         val cleanMax = maxMult.coerceIn(1.15, 2.50)
         _adminConfig.value = _adminConfig.value.copy(
             aviatorStealthLossEnabled = enabled,

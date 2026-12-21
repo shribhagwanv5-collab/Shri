@@ -153,12 +153,12 @@ private fun getLogoDrawable(type: GameLogoType): Int {
         GameLogoType.FRUIT_CHOP -> R.drawable.img_fruit_chop_logo
         GameLogoType.BLOCK_PUZZLE -> R.drawable.img_block_puzzle_logo
         GameLogoType.SURFER_SHARK -> R.drawable.img_surfer_shark_logo
-        GameLogoType.DRAGONGEMS_CLASH -> R.drawable.img_multi_hot_5_logo
-        GameLogoType.VORTEX -> R.drawable.img_rollx_spin_logo
-        GameLogoType.K3_LOTTERY -> R.drawable.img_fish_prawn_crab_logo
-        GameLogoType.FIVE_D_LOTTERY -> R.drawable.img_wingo_bigsmall_logo
-        GameLogoType.TRX_WIN -> R.drawable.img_color_prediction_logo
-        GameLogoType.MOTO_RACING -> R.drawable.img_carx_logo
+        GameLogoType.DRAGONGEMS_CLASH -> R.drawable.img_dragongems_clash_logo
+        GameLogoType.VORTEX -> R.drawable.img_vortex_logo
+        GameLogoType.K3_LOTTERY -> R.drawable.img_k3_lottery_logo
+        GameLogoType.FIVE_D_LOTTERY -> R.drawable.img_5d_lottery_logo
+        GameLogoType.TRX_WIN -> R.drawable.img_trx_win_logo
+        GameLogoType.MOTO_RACING -> R.drawable.img_moto_racing_logo
         GameLogoType.LIMBO_91 -> R.drawable.img_limbo_91_logo_1796400496085
         GameLogoType.PLINKO_91 -> R.drawable.img_plinko_91_logo_1796400496926
         GameLogoType.DICE_91 -> R.drawable.img_dice_91_logo_1796400496843
@@ -178,8 +178,8 @@ private fun getLogoDrawable(type: GameLogoType): Int {
         GameLogoType.WINFIX_LUCKY7 -> R.drawable.img_winfix_lucky7_logo
         GameLogoType.WINFIX_WORLI_MATKA -> R.drawable.img_winfix_worli_matka_logo
         GameLogoType.WINFIX_BACCARAT -> R.drawable.img_winfix_baccarat_logo
-        GameLogoType.BLACKJACK_21 -> R.drawable.img_winfix_32cards_logo
-        GameLogoType.TEXAS_HOLDEM_POKER -> R.drawable.img_poker_roulette_logo
+        GameLogoType.BLACKJACK_21 -> R.drawable.img_casino_blackjack_1794538688786
+        GameLogoType.TEXAS_HOLDEM_POKER -> R.drawable.img_luxury_poker_lounge_1796646848683
         GameLogoType.CRASH_DUEL_X -> R.drawable.img_crash_duel_x_logo_1797411813394
     }
 }
@@ -709,20 +709,10 @@ fun GameArtworkTile(
             .aspectRatio(1.08f)
             .clip(shape)
             .background(Color(0xFF0A0D16))
-            .then(
-                if (isLuxuryCasino || isFavorite) {
-                    Modifier.border(
-                        width = if (isFavorite) 1.6.dp else 1.25.dp,
-                        brush = luxuryFrameBrush,
-                        shape = shape
-                    )
-                } else {
-                    Modifier.border(
-                        width = 0.9.dp,
-                        color = Color.White.copy(alpha = 0.18f),
-                        shape = shape
-                    )
-                }
+            .border(
+                width = if (isFavorite) 1.7.dp else if (isLuxuryCasino) 1.25.dp else 1.05.dp,
+                brush = luxuryFrameBrush,
+                shape = shape
             )
     ) {
         if (isLuxuryCasino && luxuryBackdropRes != null) {
@@ -850,12 +840,25 @@ fun GameArtworkTile(
                     .background(Brush.linearGradient(fallbackGradient)),
                 contentAlignment = Alignment.Center
             ) {
-                androidx.compose.material3.Icon(
-                    imageVector = fallbackIcon,
-                    contentDescription = title,
-                    tint = Color.White,
-                    modifier = Modifier.size(30.dp)
-                )
+                Box(
+                    modifier = Modifier
+                        .size(46.dp)
+                        .clip(CircleShape)
+                        .background(
+                            Brush.radialGradient(
+                                listOf(Color(0xF01C1508), Color(0xF5090B12))
+                            )
+                        )
+                        .border(1.5.dp, luxuryFrameBrush, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    androidx.compose.material3.Icon(
+                        imageVector = fallbackIcon,
+                        contentDescription = title,
+                        tint = GoldLight,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
             }
         }
 

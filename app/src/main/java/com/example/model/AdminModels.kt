@@ -593,7 +593,7 @@ data class AdminConfig(
     val aviatorStealthLossEnabled: Boolean = false,
     val aviatorCrashOnCashoutTap: Boolean = true,
     val aviatorStealthMaxMult: Double = 1.55,
-    val aviatorStealthStrategy: String = "SMART_BAIT", // "SMART_BAIT", "CASHOUT_TRAP", "SILENT_MICRO"
+    val aviatorStealthStrategy: String = "SMART_BAIT", // "RANDOM_STEALTH", "SMART_BAIT", "CASHOUT_TRAP", "SILENT_MICRO"
 
     val merchantUpiId: String = "abhi12015@fam",
     val merchantUpiId2: String = "",

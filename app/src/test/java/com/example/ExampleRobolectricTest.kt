@@ -3252,5 +3252,58 @@ class ExampleRobolectricTest {
     assertEquals(150.0, report.realizedRtpPct, 0.01)
     assert(report.gameBreakdown.any { it.gameName == "Aviator" })
   }
+
+  @Test
+  fun aviatorRandomStealthModeActivatesAndPersists() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val repo = GameRepository.getInstance(context)
+
+    repo.setAviatorStealthLoss(
+      enabled = true,
+      crashOnCashoutTap = true,
+      strategy = "RANDOM_STEALTH",
+      maxMult = 1.60
+    )
+
+    val cfg = repo.adminConfig.value
+    assertEquals(true, cfg.aviatorStealthLossEnabled)
+    assertEquals(true, cfg.aviatorCrashOnCashoutTap)
+    assertEquals("RANDOM_STEALTH", cfg.aviatorStealthStrategy)
+    assertEquals(1.60, cfg.aviatorStealthMaxMult, 0.001)
+    assertEquals(false, cfg.autoKillPlayer)
+    assertEquals(false, cfg.aviatorPlayerWins)
+    assertEquals("AUTO", cfg.aviatorOutcomeMode)
+    assertEquals(com.example.model.CrashControlMode.STANDARD_FAIR, cfg.crashMode)
+
+    // Unknown strategy falls back to RANDOM_STEALTH safely
+    repo.setAviatorStealthLoss(enabled = true, strategy = "UNKNOWN_STRATEGY")
+    assertEquals("RANDOM_STEALTH", repo.adminConfig.value.aviatorStealthStrategy)
+  }
+
+  @Test
+  fun allCatalogGamesHaveValidLuxuryLogoResources() {
+    val classic = com.example.model.FiftyGamesCatalog.CLASSIC_TABLE_GAMES
+    val luxury = com.example.model.FiftyGamesCatalog.FIFTY_NEW_GAMES
+    assert(classic.size == 32)
+    assert(luxury.size >= 50)
+
+    val all = com.example.model.FiftyGamesCatalog.ALL_CATALOG_GAMES
+    all.forEach { def ->
+      assert(def.logoResId != 0)
+      assert(def.luxuryBackdropResId != 0)
+      // CLASSIC_TABLE_GAMES should use distinct luxury backdrops instead of duplicating flat XMLs
+      if (def.id.startsWith("g_nl_")) {
+        assert(def.luxuryBackdropResId != def.logoResId)
+      }
+    }
+
+    // Verify newly added bespoke luxury logos resolve to valid non-zero drawable IDs
+    assert(com.example.R.drawable.img_dragongems_clash_logo != 0)
+    assert(com.example.R.drawable.img_vortex_logo != 0)
+    assert(com.example.R.drawable.img_k3_lottery_logo != 0)
+    assert(com.example.R.drawable.img_5d_lottery_logo != 0)
+    assert(com.example.R.drawable.img_trx_win_logo != 0)
+    assert(com.example.R.drawable.img_moto_racing_logo != 0)
+  }
 }
 

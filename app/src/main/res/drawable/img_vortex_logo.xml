@@ -1,0 +1,40 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:pathData="M0,0h108v108h-108z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:endX="108" android:endY="108" android:startX="0" android:startY="0" android:type="linear">
+                <item android:color="#FF1E0A2F" android:offset="0.0" />
+                <item android:color="#FF0F1B33" android:offset="0.5" />
+                <item android:color="#FF2D0A1B" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Luxury Gold Outer Bezel -->
+    <path android:fillColor="#00000000" android:pathData="M54,8A46,46 0,1 1,53.99 8Z" android:strokeColor="#FFD54F" android:strokeWidth="3.2" />
+    <!-- Outer Water Ring (Cyan) -->
+    <path android:fillColor="#00000000" android:pathData="M54,18A36,36 0,1 1,53.99 18Z" android:strokeColor="#00E5FF" android:strokeWidth="5.5" />
+    <path android:fillColor="#00000000" android:pathData="M54,18A36,36 0,0 1,86 38" android:strokeColor="#FFD54F" android:strokeWidth="2.0" />
+    <!-- Middle Earth Ring (Emerald) -->
+    <path android:fillColor="#00000000" android:pathData="M54,28A26,26 0,1 1,53.99 28Z" android:strokeColor="#00E676" android:strokeWidth="5.5" />
+    <!-- Inner Fire Ring (Ruby-Gold) -->
+    <path android:fillColor="#00000000" android:pathData="M54,38A16,16 0,1 1,53.99 38Z" android:strokeColor="#FF5252" android:strokeWidth="5.0" />
+    <!-- Golden Energy Swirl Arcs -->
+    <path android:fillColor="#00000000" android:pathData="M24,42 C34,26 68,20 82,42" android:strokeColor="#FFF3C4" android:strokeWidth="2.4" android:strokeLineCap="round" />
+    <path android:fillColor="#00000000" android:pathData="M84,66 C74,82 40,88 26,66" android:strokeColor="#FFD54F" android:strokeWidth="2.4" android:strokeLineCap="round" />
+    <!-- Core Sovereign Gold Orb -->
+    <path android:pathData="M54,54m-11,0a11,11 0,1 1,22 0a11,11 0,1 1,-22 0" android:strokeColor="#FFF8DC" android:strokeWidth="1.5">
+        <aapt:attr name="android:fillColor">
+            <gradient android:centerX="51" android:centerY="50" android:gradientRadius="12" android:type="radial">
+                <item android:color="#FFFFFFFF" android:offset="0.0" />
+                <item android:color="#FFFFD54F" android:offset="0.55" />
+                <item android:color="#FFFF6D00" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Top Pointer Jewel -->
+    <path android:fillColor="#FFD54F" android:pathData="M54,11 L60,22 L48,22 Z" android:strokeColor="#12141E" android:strokeWidth="1.0" />
+</vector>

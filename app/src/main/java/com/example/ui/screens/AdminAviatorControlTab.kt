@@ -884,10 +884,10 @@ fun AviatorControlTab(
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "⚡ AVIATOR CRASH CONTROL • PROMOTION / TARGET / FIXED / FAIR",
+                        text = "⚡ AVIATOR CRASH CONTROL • PROMOTION / TARGET / FIXED / FAIR / RANDOM STEALTH",
                         color = GoldLight,
                         fontWeight = FontWeight.Black,
-                        fontSize = 13.sp
+                        fontSize = 12.sp
                     )
 
                     // Big Emergency Force Crash & Next High Row
@@ -1045,6 +1045,56 @@ fun AviatorControlTab(
                                 fontWeight = FontWeight.Black,
                                 fontSize = 10.sp,
                                 maxLines = 1
+                            )
+                        }
+                    }
+
+                    // 🎲 Random Stealth Mode (पता भी न चले • चुपके से हारे) — Matches All Non-Aviator Games Master Control
+                    val isRandomStealth = config.aviatorStealthLossEnabled && config.aviatorStealthStrategy == "RANDOM_STEALTH"
+                    Button(
+                        onClick = {
+                            quickSubMode = "RANDOM_STEALTH"
+                            repository.setAviatorStealthLoss(
+                                enabled = true,
+                                crashOnCashoutTap = true,
+                                strategy = "RANDOM_STEALTH"
+                            )
+                            Toast.makeText(
+                                context,
+                                "🎲 Random Stealth ON: चुपके से हारे (पता न चले • सभी 5 Aviator Engines)",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (isRandomStealth) GoldPrimary else Color(0xFF1F1630)
+                        ),
+                        border = BorderStroke(
+                            if (isRandomStealth) 2.dp else 1.2.dp,
+                            if (isRandomStealth) Color.White else GoldPrimary.copy(alpha = 0.75f)
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 52.dp)
+                            .testTag("admin_mode_random_stealth_btn")
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                text = if (isRandomStealth) "🎲 RANDOM STEALTH ✅ ACTIVE — चुपके से हारे" else "🎲 RANDOM STEALTH — चुपके से हारे",
+                                color = if (isRandomStealth) DarkBackground else GoldLight,
+                                fontWeight = FontWeight.Black,
+                                fontSize = 11.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "बिना बेट 2x–12x असली जैसा • बेट लगते ही अलग-अलग पॉइंट या Cashout से पहले क्रैश (पता न चले)",
+                                color = if (isRandomStealth) DarkBackground.copy(alpha = 0.85f) else TextSecondary,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -1562,45 +1612,52 @@ fun AviatorControlTab(
                         fontWeight = FontWeight.Bold
                     )
                     val strategies = listOf(
+                        "RANDOM_STEALTH" to "🎲 Random (चुपके हारे)",
                         "SMART_BAIT" to "Smart Bait",
                         "CASHOUT_TRAP" to "Cashout Trap",
                         "SILENT_MICRO" to "Micro Varied"
                     )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        strategies.forEach { (key, label) ->
-                            val isSel = config.aviatorStealthStrategy == key
-                            OutlinedButton(
-                                onClick = {
-                                    repository.setAviatorStealthLoss(
-                                        enabled = true,
-                                        strategy = key
+                    strategies.chunked(2).forEach { rowItems ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            rowItems.forEach { (key, label) ->
+                                val isSel = config.aviatorStealthStrategy == key
+                                OutlinedButton(
+                                    onClick = {
+                                        repository.setAviatorStealthLoss(
+                                            enabled = true,
+                                            strategy = key
+                                        )
+                                        Toast.makeText(context, "Stealth: $label Activated", Toast.LENGTH_SHORT).show()
+                                    },
+                                    border = BorderStroke(
+                                        if (isSel && config.aviatorStealthLossEnabled) 1.5.dp else 1.dp,
+                                        if (isSel && config.aviatorStealthLossEnabled) {
+                                            if (key == "RANDOM_STEALTH") GoldPrimary else Color(0xFFE040FB)
+                                        } else DarkBorder
+                                    ),
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        containerColor = if (isSel && config.aviatorStealthLossEnabled) {
+                                            if (key == "RANDOM_STEALTH") GoldPrimary.copy(alpha = 0.24f) else Color(0xFF4A148C).copy(alpha = 0.5f)
+                                        } else DarkCardSurface
+                                    ),
+                                    contentPadding = PaddingValues(horizontal = 6.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .testTag("admin_stealth_strategy_$key")
+                                ) {
+                                    Text(
+                                        text = label,
+                                        color = if (isSel && config.aviatorStealthLossEnabled) GoldLight else TextPrimary,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 10.5.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
-                                    Toast.makeText(context, "Stealth: $label Activated", Toast.LENGTH_SHORT).show()
-                                },
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (isSel && config.aviatorStealthLossEnabled) Color(0xFFE040FB) else DarkBorder
-                                ),
-                                colors = ButtonDefaults.outlinedButtonColors(
-                                    containerColor = if (isSel && config.aviatorStealthLossEnabled) Color(0xFF4A148C).copy(alpha = 0.5f) else DarkCardSurface
-                                ),
-                                contentPadding = PaddingValues(horizontal = 6.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .defaultMinSize(minHeight = 48.dp)
-                                    .testTag("admin_stealth_strategy_$key")
-                            ) {
-                                Text(
-                                    text = label,
-                                    color = if (isSel && config.aviatorStealthLossEnabled) GoldLight else TextPrimary,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 11.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                }
                             }
                         }
                     }

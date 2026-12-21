@@ -1,0 +1,37 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:pathData="M0,0h108v108h-108z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:endX="108" android:endY="108" android:startX="0" android:startY="0" android:type="linear">
+                <item android:color="#FF3D0C08" android:offset="0.0" />
+                <item android:color="#FF7F1D0A" android:offset="0.48" />
+                <item android:color="#FF100E12" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Luxury Gold Bezel -->
+    <path android:fillColor="#00000000" android:pathData="M54,8A46,46 0,1 1,53.99 8Z" android:strokeColor="#FFD54F" android:strokeWidth="3.2" />
+    <!-- Gold Speed Lines -->
+    <path android:fillColor="#FFD54F" android:pathData="M14,42 L40,42 L34,46 L14,46 Z M12,52 L34,52 L28,56 L12,56 Z M16,62 L38,62 L32,66 L16,66 Z" />
+    <!-- Racing Superbike Helmet -->
+    <path android:pathData="M34,64 C32,42 46,27 68,29 C84,31 91,45 87,62 L76,72 L40,72 Z" android:strokeColor="#FFD54F" android:strokeWidth="2.4">
+        <aapt:attr name="android:fillColor">
+            <gradient android:endX="88" android:endY="72" android:startX="34" android:startY="28" android:type="linear">
+                <item android:color="#FFFF5252" android:offset="0.0" />
+                <item android:color="#FFD50000" android:offset="0.6" />
+                <item android:color="#FF4E0A0A" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Gold Racing Stripe -->
+    <path android:fillColor="#FFD54F" android:pathData="M48,32 L62,29 L56,43 L44,44 Z" />
+    <!-- Glossy Dark Visor -->
+    <path android:fillColor="#0B1320" android:pathData="M57,43 C69,41 82,42 86,49 L81,58 C69,60 58,57 54,50 Z" android:strokeColor="#00E5FF" android:strokeWidth="1.6" />
+    <path android:fillColor="#88FFFFFF" android:pathData="M60,46 L76,45 L71,49 L59,49 Z" />
+    <!-- Checkered Flag Accent Bottom -->
+    <path android:fillColor="#FFFFFF" android:pathData="M36,77h6v5h-6z M48,77h6v5h-6z M60,77h6v5h-6z M42,82h6v5h-6z M54,82h6v5h-6z M66,82h6v5h-6z" />
+</vector>

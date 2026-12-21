@@ -335,6 +335,45 @@ private fun inferGameLogoType(title: String, backTestTag: String): GameLogoType?
         "chop" in key || "slicer" in key -> GameLogoType.FRUIT_CHOP
         "block" in key -> GameLogoType.BLOCK_PUZZLE
         "shark" in key || "surfer" in key -> GameLogoType.SURFER_SHARK
-        else -> null
+        "dragongems" in key || "dragon gems" in key -> GameLogoType.DRAGONGEMS_CLASH
+        "vortex" in key -> GameLogoType.VORTEX
+        "k3" in key -> GameLogoType.K3_LOTTERY
+        "5d" in key || "five d" in key -> GameLogoType.FIVE_D_LOTTERY
+        "trx" in key -> GameLogoType.TRX_WIN
+        "moto" in key -> GameLogoType.MOTO_RACING
+        "limbo" in key -> GameLogoType.LIMBO_91
+        "plinko" in key -> GameLogoType.PLINKO_91
+        "dice" in key -> GameLogoType.DICE_91
+        "hi-lo" in key || "hilo" in key -> GameLogoType.DAMAN_HILO
+        "goal" in key || "football" in key -> GameLogoType.DAMAN_GOAL
+        "tower" in key -> GameLogoType.DAMAN_TOWER
+        "fishing" in key -> GameLogoType.DAMAN_MEGA_FISHING
+        "keno" in key -> GameLogoType.DAMAN_KENO
+        "7 up" in key || "7up" in key -> GameLogoType.DAMAN_7UP_DOWN
+        "jhandi" in key || "munda" in key -> GameLogoType.DAMAN_JHANDI_MUNDA
+        "coin flip" in key || "coinflip" in key -> GameLogoType.DAMAN_COIN_FLIP
+        "exchange" in key -> GameLogoType.WINFIX_EXCHANGE_CRICKET
+        "amar" in key || "akbar" in key || "aaa" in key -> GameLogoType.WINFIX_AAA
+        "32 card" in key || "32card" in key -> GameLogoType.WINFIX_32_CARDS
+        "20-20" in key || "tp2020" in key -> GameLogoType.WINFIX_TP_2020
+        "andar" in key || "bahar" in key -> GameLogoType.WINFIX_ANDAR_BAHAR
+        "lucky 7" in key || "lucky7" in key -> GameLogoType.WINFIX_LUCKY7
+        "matka" in key || "worli" in key -> GameLogoType.WINFIX_WORLI_MATKA
+        "baccarat" in key -> GameLogoType.WINFIX_BACCARAT
+        "teen patti" in key || "teenpatti" in key -> GameLogoType.TEEN_PATTI
+        "dragon" in key && "tiger" in key -> GameLogoType.DRAGON_TIGER
+        "big" in key && "small" in key || "wingo" in key -> GameLogoType.BIG_SMALL_WINGO
+        "color" in key || "parity" in key -> GameLogoType.COLOR_PARITY
+        "ludo" in key -> GameLogoType.LUDO
+        "spin" in key -> GameLogoType.GANESH_SPIN
+        "balloon" in key -> GameLogoType.BALLOON_GAME
+        "chicken" in key -> GameLogoType.CHICKEN_ROAD
+        "mine" in key -> GameLogoType.MINES_GAME
+        "fruit" in key -> GameLogoType.FRUITS_SLOT
+        "eagle" in key -> GameLogoType.EAGLE_GAME
+        "aviator" in key -> GameLogoType.SPRIBE_AVIATOR
+        "jetx" in key -> GameLogoType.TURBO_JETX
+        "spaceman" in key -> GameLogoType.PRAGMATIC_SPACEMAN
+        else -> GameLogoType.LIVE_CASINO
     }
 }

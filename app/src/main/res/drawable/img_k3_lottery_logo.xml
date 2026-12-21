@@ -1,0 +1,39 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:pathData="M0,0h108v108h-108z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:endX="108" android:endY="108" android:startX="0" android:startY="0" android:type="linear">
+                <item android:color="#FF3B0B14" android:offset="0.0" />
+                <item android:color="#FF6B1E08" android:offset="0.5" />
+                <item android:color="#FF120C0A" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Luxury Gold Bezel -->
+    <path android:fillColor="#00000000" android:pathData="M54,8A46,46 0,1 1,53.99 8Z" android:strokeColor="#FFD54F" android:strokeWidth="3.2" />
+    <path android:fillColor="#00000000" android:pathData="M54,14A40,40 0,1 1,53.99 14Z" android:strokeColor="#FF8F00" android:strokeWidth="1.2" />
+    <!-- Top Crown -->
+    <path android:fillColor="#FFD54F" android:pathData="M42,24 L46,17 L54,22 L62,17 L66,24 Z" />
+    <!-- Left Gold Dice -->
+    <path android:fillColor="#FFFDF5" android:pathData="M21,41h24a5,5 0,0 1,5 5v24a5,5 0,0 1,-5 5h-24a5,5 0,0 1,-5 -5v-24a5,5 0,0 1,5 -5z" android:strokeColor="#FFD54F" android:strokeWidth="2.0" />
+    <path android:fillColor="#D50000" android:pathData="M26,48a3.2,3.2 0,1 1,-0.1 0z M40,48a3.2,3.2 0,1 1,-0.1 0z M26,62a3.2,3.2 0,1 1,-0.1 0z M40,62a3.2,3.2 0,1 1,-0.1 0z" />
+    <!-- Right Gold Dice -->
+    <path android:fillColor="#FFFDF5" android:pathData="M63,41h24a5,5 0,0 1,5 5v24a5,5 0,0 1,-5 5h-24a5,5 0,0 1,-5 -5v-24a5,5 0,0 1,5 -5z" android:strokeColor="#FFD54F" android:strokeWidth="2.0" />
+    <path android:fillColor="#111827" android:pathData="M69,48a3.2,3.2 0,1 1,-0.1 0z M81,62a3.2,3.2 0,1 1,-0.1 0z M75,55a3.2,3.2 0,1 1,-0.1 0z" />
+    <!-- Center Sovereign Hero Dice -->
+    <path android:pathData="M41,31h26a6,6 0,0 1,6 6v26a6,6 0,0 1,-6 6h-26a6,6 0,0 1,-6 -6v-26a6,6 0,0 1,6 -6z" android:strokeColor="#FFF3C4" android:strokeWidth="2.2">
+        <aapt:attr name="android:fillColor">
+            <gradient android:endX="73" android:endY="69" android:startX="35" android:startY="31" android:type="linear">
+                <item android:color="#FFFFE082" android:offset="0.0" />
+                <item android:color="#FFFFB300" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path android:fillColor="#B71C1C" android:pathData="M54,47a4.6,4.6 0,1 1,-0.1 0z" />
+    <!-- Spark Accent -->
+    <path android:fillColor="#FFF8DC" android:pathData="M54,78 L57,84 L63,86 L57,88 L54,94 L51,88 L45,86 L51,84 Z" />
+</vector>

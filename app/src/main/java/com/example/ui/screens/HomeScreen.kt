@@ -230,9 +230,9 @@ fun HomeScreen(
                 enabled = true,
                 customDrawableRes = def.logoResId,
                 fiftyGameId = def.id,
-                luxuryBackdropRes = null,
-                isLuxuryCasino = false,
-                luxuryGlyph = null
+                luxuryBackdropRes = def.luxuryBackdropResId,
+                isLuxuryCasino = true,
+                luxuryGlyph = def.crestGlyph
             )
         } + FiftyGamesCatalog.FIFTY_NEW_GAMES.map { def ->
             FeaturedGameItem(
@@ -248,11 +248,11 @@ fun HomeScreen(
                 logoType = null,
                 livePlayers = def.livePlayers,
                 enabled = true,
-                customDrawableRes = def.luxuryBackdropResId,
+                customDrawableRes = def.logoResId,
                 fiftyGameId = def.id,
-                luxuryBackdropRes = null,
-                isLuxuryCasino = false,
-                luxuryGlyph = null
+                luxuryBackdropRes = def.luxuryBackdropResId,
+                isLuxuryCasino = true,
+                luxuryGlyph = def.crestGlyph
             )
         }
     }
@@ -1582,17 +1582,27 @@ fun GameFeatureCard(
             } else {
                 Box(
                     modifier = Modifier
-                        .size(52.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(Brush.linearGradient(gradient)),
+                        .size(62.dp)
+                        .clip(RoundedCornerShape(15.dp))
+                        .background(Brush.linearGradient(gradient))
+                        .border(1.5.dp, LuxuryBrushes.goldBezelHorizontal, RoundedCornerShape(15.dp)),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = title,
-                        tint = TextPrimary,
-                        modifier = Modifier.size(28.dp)
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xE60B0E17))
+                            .border(1.dp, GoldPrimary, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = title,
+                            tint = GoldLight,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
                 }
             }
 

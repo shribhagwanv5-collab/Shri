@@ -106,23 +106,31 @@ fun GamesOnOffControlTab(
             GameSwitchItem("limbo91", "Limbo 91 Target Multiplier", GameLogoType.LIMBO_91, "CRASH"),
             GameSwitchItem("plinko91", "Plinko 91 Pro Pyramid", GameLogoType.PLINKO_91, "ARCADE"),
             GameSwitchItem("dice91", "Dice 91 Over/Under", GameLogoType.DICE_91, "CASINO"),
-            GameSwitchItem("damanHiLo", "Daman Hi-Lo Card", null, "DAMAN"),
-            GameSwitchItem("damanGoal", "Daman Goal Shootout", null, "DAMAN"),
-            GameSwitchItem("damanTower", "Daman Tower Climb", null, "DAMAN"),
-            GameSwitchItem("damanFishing", "Mega Fishing (JILI)", null, "DAMAN"),
-            GameSwitchItem("damanKeno", "Daman Keno 10-Ball", null, "DAMAN"),
-            GameSwitchItem("daman7UpDown", "7 Up Down Lucky 7", null, "DAMAN"),
-            GameSwitchItem("damanJhandiMunda", "Jhandi Munda (Langur Burja)", null, "DAMAN"),
-            GameSwitchItem("damanCoinFlip", "Daman Coin Flip Streak", null, "DAMAN")
+            GameSwitchItem("damanHiLo", "Daman Hi-Lo Card", GameLogoType.DAMAN_HILO, "DAMAN"),
+            GameSwitchItem("damanGoal", "Daman Goal Shootout", GameLogoType.DAMAN_GOAL, "DAMAN"),
+            GameSwitchItem("damanTower", "Daman Tower Climb", GameLogoType.DAMAN_TOWER, "DAMAN"),
+            GameSwitchItem("damanFishing", "Mega Fishing (JILI)", GameLogoType.DAMAN_MEGA_FISHING, "DAMAN"),
+            GameSwitchItem("damanKeno", "Daman Keno 10-Ball", GameLogoType.DAMAN_KENO, "DAMAN"),
+            GameSwitchItem("daman7UpDown", "7 Up Down Lucky 7", GameLogoType.DAMAN_7UP_DOWN, "DAMAN"),
+            GameSwitchItem("damanJhandiMunda", "Jhandi Munda (Langur Burja)", GameLogoType.DAMAN_JHANDI_MUNDA, "DAMAN"),
+            GameSwitchItem("damanCoinFlip", "Daman Coin Flip Streak", GameLogoType.DAMAN_COIN_FLIP, "DAMAN"),
+            GameSwitchItem("winfixExchange", "Winfix Cricket Exchange", GameLogoType.WINFIX_EXCHANGE_CRICKET, "WINFIX"),
+            GameSwitchItem("winfixAaa", "Winfix Amar Akbar Anthony", GameLogoType.WINFIX_AAA, "WINFIX"),
+            GameSwitchItem("winfix32Cards", "Winfix 32 Cards", GameLogoType.WINFIX_32_CARDS, "WINFIX"),
+            GameSwitchItem("winfixTp2020", "Winfix Teen Patti 20-20", GameLogoType.WINFIX_TP_2020, "WINFIX"),
+            GameSwitchItem("winfixAndarBahar", "Winfix Andar Bahar", GameLogoType.WINFIX_ANDAR_BAHAR, "WINFIX"),
+            GameSwitchItem("winfixLucky7", "Winfix Lucky 7 Card", GameLogoType.WINFIX_LUCKY7, "WINFIX"),
+            GameSwitchItem("winfixWorliMatka", "Winfix Worli Matka", GameLogoType.WINFIX_WORLI_MATKA, "WINFIX"),
+            GameSwitchItem("winfixBaccarat", "Winfix Baccarat Pro", GameLogoType.WINFIX_BACCARAT, "WINFIX")
         ) + FiftyGamesCatalog.ALL_CATALOG_GAMES.map { def ->
             GameSwitchItem(
                 key = def.id,
                 title = "${def.number}. ${def.name}",
                 logoType = null,
                 category = if (def.id.startsWith("g_nl_")) "DICE & TABLE • ${def.category}" else "250 CASINO • ${def.category}",
-                customDrawableRes = def.luxuryBackdropResId,
+                customDrawableRes = def.logoResId,
                 isFiftyGame = true,
-                luxuryBackdropRes = null
+                luxuryBackdropRes = def.luxuryBackdropResId
             )
         }
     }
@@ -148,6 +156,9 @@ fun GamesOnOffControlTab(
         config.isDice91Enabled, config.isDamanHiLoEnabled, config.isDamanGoalEnabled,
         config.isDamanTowerEnabled, config.isDamanFishingEnabled, config.isDamanKenoEnabled,
         config.isDaman7UpDownEnabled, config.isDamanJhandiMundaEnabled, config.isDamanCoinFlipEnabled,
+        config.isWinfixExchangeEnabled, config.isWinfixAaaEnabled, config.isWinfix32CardsEnabled,
+        config.isWinfixTp2020Enabled, config.isWinfixAndarBaharEnabled, config.isWinfixLucky7Enabled,
+        config.isWinfixWorliMatkaEnabled, config.isWinfixBaccaratEnabled,
         config.disabledFiftyGameIds
     ) {
         Any()
@@ -537,6 +548,14 @@ private fun isGameSwitchItemEnabled(item: GameSwitchItem, config: AdminConfig): 
         "daman7UpDown" -> config.isDaman7UpDownEnabled
         "damanJhandiMunda" -> config.isDamanJhandiMundaEnabled
         "damanCoinFlip" -> config.isDamanCoinFlipEnabled
+        "winfixExchange" -> config.isWinfixExchangeEnabled
+        "winfixAaa" -> config.isWinfixAaaEnabled
+        "winfix32Cards" -> config.isWinfix32CardsEnabled
+        "winfixTp2020" -> config.isWinfixTp2020Enabled
+        "winfixAndarBahar" -> config.isWinfixAndarBaharEnabled
+        "winfixLucky7" -> config.isWinfixLucky7Enabled
+        "winfixWorliMatka" -> config.isWinfixWorliMatkaEnabled
+        "winfixBaccarat" -> config.isWinfixBaccaratEnabled
         else -> true
     }
 }

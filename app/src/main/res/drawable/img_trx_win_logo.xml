@@ -1,0 +1,37 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:pathData="M0,0h108v108h-108z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:endX="108" android:endY="108" android:startX="0" android:startY="0" android:type="linear">
+                <item android:color="#FF2E0B4A" android:offset="0.0" />
+                <item android:color="#FF1A1038" android:offset="0.55" />
+                <item android:color="#FF090B14" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Luxury Gold Bezel -->
+    <path android:fillColor="#00000000" android:pathData="M54,8A46,46 0,1 1,53.99 8Z" android:strokeColor="#FFD54F" android:strokeWidth="3.2" />
+    <!-- Soft Violet Glow -->
+    <path android:fillColor="#33E040FB" android:pathData="M54,54m-35,0a35,35 0,1 1,70 0a35,35 0,1 1,-70 0" />
+    <!-- Tron-style Geometric Prism Triangle -->
+    <path android:fillColor="#22000000" android:pathData="M24,30 L84,36 L52,85 Z" android:strokeColor="#FFD54F" android:strokeWidth="3.0" android:strokeLineJoin="round" />
+    <path android:fillColor="#00000000" android:pathData="M24,30 L56,50 L52,85" android:strokeColor="#E040FB" android:strokeWidth="2.8" android:strokeLineJoin="round" />
+    <path android:fillColor="#00000000" android:pathData="M84,36 L56,50 L72,26" android:strokeColor="#00E5FF" android:strokeWidth="2.4" android:strokeLineJoin="round" />
+    <!-- Energy Core Line -->
+    <path android:pathData="M24,30 L72,26 L84,36 L56,50 Z" android:strokeColor="#FFF3C4" android:strokeWidth="1.2">
+        <aapt:attr name="android:fillColor">
+            <gradient android:endX="84" android:endY="50" android:startX="24" android:startY="26" android:type="linear">
+                <item android:color="#88E040FB" android:offset="0.0" />
+                <item android:color="#99FFD54F" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Gold Spark Nodes -->
+    <path android:fillColor="#FFF8DC" android:pathData="M24,30m-3.5,0a3.5,3.5 0,1 0,7 0a3.5,3.5 0,1 0,-7 0" />
+    <path android:fillColor="#FFD54F" android:pathData="M84,36m-3.5,0a3.5,3.5 0,1 0,7 0a3.5,3.5 0,1 0,-7 0" />
+    <path android:fillColor="#00E5FF" android:pathData="M52,85m-3.5,0a3.5,3.5 0,1 0,7 0a3.5,3.5 0,1 0,-7 0" />
+</vector>

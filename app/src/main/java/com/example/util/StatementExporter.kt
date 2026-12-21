@@ -408,6 +408,492 @@ object StatementExporter {
         }
     }
 
+    fun buildTransactionProofHash(txn: TransactionRecord): String {
+        val raw = "${txn.id}|${txn.userMobile}|${String.format(Locale.US, "%.2f", txn.amount)}|${txn.timestamp}|${txn.status.name}|${txn.utrNumber}"
+        return try {
+            val md = java.security.MessageDigest.getInstance("SHA-256")
+            md.digest(raw.toByteArray(Charsets.UTF_8))
+                .joinToString("") { "%02x".format(it) }
+                .take(16)
+                .uppercase(Locale.US)
+        } catch (_: Exception) {
+            raw.hashCode().toUInt().toString(16).uppercase(Locale.US).padStart(8, '0')
+        }
+    }
+
+    fun buildTransactionProofText(
+        txn: TransactionRecord,
+        playerName: String = txn.userName,
+        playerId: String = "",
+        merchantUpiId: String = "",
+        currentWalletBalance: Double? = null
+    ): String {
+        val dateStr = SimpleDateFormat("dd MMM yyyy, hh:mm:ss a", Locale.US).format(Date(txn.timestamp))
+        val verifyCode = buildTransactionProofHash(txn)
+        val statusLabel = when {
+            txn.status == TransactionStatus.APPROVED && txn.type == TransactionType.DEPOSIT -> "SUCCESS (CREDITED)"
+            txn.status == TransactionStatus.APPROVED -> "SUCCESS"
+            txn.status == TransactionStatus.PENDING -> "PENDING VERIFICATION"
+            else -> "FAILED / REJECTED"
+        }
+        return buildString {
+            appendLine("51CLUB — OFFICIAL PAYMENT PROOF RECEIPT")
+            appendLine("Transaction ID: ${txn.id}")
+            appendLine("Verification Code: $verifyCode")
+            appendLine("Player: ${playerName.ifBlank { "Player" }}${if (playerId.isNotBlank()) " (ID: $playerId)" else ""}")
+            appendLine("Mobile: +91 ${txn.userMobile}")
+            appendLine("Type: ${txn.type.title}")
+            appendLine("Amount: ₹${String.format(Locale.US, "%.2f", txn.amount)}")
+            appendLine("Status: $statusLabel")
+            appendLine("Method: ${txn.paymentMethod.ifBlank { "UPI" }}")
+            if (txn.utrNumber.isNotBlank()) appendLine("UTR / Ref No: ${txn.utrNumber}")
+            val dest = txn.upiId.ifBlank { merchantUpiId }
+            if (dest.isNotBlank()) appendLine("UPI / Account: $dest")
+            appendLine("Date & Time: $dateStr")
+            if (currentWalletBalance != null) {
+                appendLine("Current Wallet Balance: ₹${String.format(Locale.US, "%.2f", currentWalletBalance)}")
+            }
+            if (txn.agentRemark.isNotBlank()) appendLine("Admin Note: ${txn.agentRemark}")
+        }.trim()
+    }
+
+    fun generateAndSaveTransactionReceiptPdf(
+        context: Context,
+        txn: TransactionRecord,
+        playerName: String = txn.userName,
+        playerId: String = "",
+        merchantUpiId: String = "",
+        currentDepositBalance: Double? = null,
+        currentTotalWalletBalance: Double? = null
+    ): StatementExportResult {
+        val safeTxnId = txn.id.replace(Regex("[^A-Za-z0-9_-]"), "_").take(24).ifBlank { "TXN" }
+        val dateTag = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+        val fileName = "51CLUB_RECEIPT_${safeTxnId}_$dateTag.pdf"
+
+        val pdfDocument = PdfDocument()
+        return try {
+            val pageWidth = 595
+            val pageHeight = 842
+            val margin = 36f
+            val contentWidth = pageWidth - margin * 2f
+
+            val pageInfo = PdfDocument.PageInfo.Builder(pageWidth, pageHeight, 1).create()
+            val page = pdfDocument.startPage(pageInfo)
+            val canvas = page.canvas
+
+            val darkBgPaint = Paint().apply {
+                color = AndroidColor.rgb(18, 22, 34)
+                style = Paint.Style.FILL
+            }
+            val goldStrokePaint = Paint().apply {
+                color = AndroidColor.rgb(218, 165, 32)
+                style = Paint.Style.STROKE
+                strokeWidth = 2.0f
+            }
+            val goldTitlePaint = Paint().apply {
+                color = AndroidColor.rgb(245, 197, 66)
+                textSize = 18f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                isAntiAlias = true
+            }
+            val whiteSubPaint = Paint().apply {
+                color = AndroidColor.rgb(226, 232, 240)
+                textSize = 10f
+                isAntiAlias = true
+            }
+            val sectionHeaderPaint = Paint().apply {
+                color = AndroidColor.rgb(15, 23, 42)
+                textSize = 11f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                isAntiAlias = true
+            }
+            val labelPaint = Paint().apply {
+                color = AndroidColor.rgb(71, 85, 105)
+                textSize = 10f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                isAntiAlias = true
+            }
+            val valuePaint = Paint().apply {
+                color = AndroidColor.rgb(15, 23, 42)
+                textSize = 10.5f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
+                isAntiAlias = true
+            }
+            val boldValuePaint = Paint().apply {
+                color = AndroidColor.rgb(15, 23, 42)
+                textSize = 10.5f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                isAntiAlias = true
+            }
+            val dividerPaint = Paint().apply {
+                color = AndroidColor.rgb(226, 232, 240)
+                strokeWidth = 1.0f
+            }
+            val softBoxPaint = Paint().apply {
+                color = AndroidColor.rgb(248, 250, 252)
+                style = Paint.Style.FILL
+            }
+
+            // Determine Status Colors & Headline
+            val isRefundEntry = txn.id.startsWith("REF-", ignoreCase = true) ||
+                txn.paymentMethod.contains("Refund", ignoreCase = true) ||
+                txn.remarks.startsWith("REFUND:", ignoreCase = true)
+            val (stampBg, stampBorder, stampTextColor, stampHeadline) = when {
+                isRefundEntry -> listOf(
+                    AndroidColor.rgb(224, 242, 254),
+                    AndroidColor.rgb(3, 105, 161),
+                    AndroidColor.rgb(3, 105, 161),
+                    "REFUND CREDITED TO WALLET"
+                )
+                txn.status == TransactionStatus.APPROVED && txn.type == TransactionType.DEPOSIT -> listOf(
+                    AndroidColor.rgb(220, 252, 231),
+                    AndroidColor.rgb(21, 128, 61),
+                    AndroidColor.rgb(21, 128, 61),
+                    "PAYMENT SUCCESSFUL & CREDITED"
+                )
+                txn.status == TransactionStatus.APPROVED -> listOf(
+                    AndroidColor.rgb(220, 252, 231),
+                    AndroidColor.rgb(21, 128, 61),
+                    AndroidColor.rgb(21, 128, 61),
+                    "TRANSACTION SUCCESSFUL"
+                )
+                txn.status == TransactionStatus.PENDING -> listOf(
+                    AndroidColor.rgb(254, 243, 199),
+                    AndroidColor.rgb(180, 83, 9),
+                    AndroidColor.rgb(180, 83, 9),
+                    "PENDING VERIFICATION"
+                )
+                else -> listOf(
+                    AndroidColor.rgb(254, 226, 226),
+                    AndroidColor.rgb(185, 28, 28),
+                    AndroidColor.rgb(185, 28, 28),
+                    "PAYMENT FAILED / REJECTED"
+                )
+            }
+
+            val dateFullFmt = SimpleDateFormat("dd MMM yyyy, hh:mm:ss a", Locale.US)
+            val generatedAt = dateFullFmt.format(Date())
+            val txnDateText = dateFullFmt.format(Date(txn.timestamp))
+            val verifyCode = buildTransactionProofHash(txn)
+
+            // Outer Gold Page Frame
+            canvas.drawRect(margin - 10f, margin - 10f, pageWidth - margin + 10f, pageHeight - margin + 10f, Paint().apply {
+                color = AndroidColor.rgb(218, 165, 32)
+                style = Paint.Style.STROKE
+                strokeWidth = 1.2f
+            })
+
+            var y = margin
+
+            // 1. Header Banner
+            canvas.drawRect(margin, y, pageWidth - margin, y + 78f, darkBgPaint)
+            canvas.drawRect(margin, y, pageWidth - margin, y + 78f, goldStrokePaint)
+            canvas.drawText("51CLUB — OFFICIAL PAYMENT PROOF RECEIPT", margin + 16f, y + 30f, goldTitlePaint)
+            canvas.drawText("Verified Digital Transaction Certificate • Proof of Credit / Payout", margin + 16f, y + 48f, whiteSubPaint)
+            canvas.drawText("Generated: $generatedAt   |   Verification Code: $verifyCode", margin + 16f, y + 64f, whiteSubPaint)
+            y += 94f
+
+            // 2. Status Stamp & Amount Hero Card
+            val stampBgPaint = Paint().apply { color = stampBg as Int; style = Paint.Style.FILL }
+            val stampStrokePaint = Paint().apply { color = stampBorder as Int; style = Paint.Style.STROKE; strokeWidth = 1.8f }
+            val stampLabelPaint = Paint().apply {
+                color = stampTextColor as Int
+                textSize = 12.5f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                isAntiAlias = true
+            }
+            val heroAmountPaint = Paint().apply {
+                color = AndroidColor.rgb(15, 23, 42)
+                textSize = 28f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                isAntiAlias = true
+            }
+            canvas.drawRect(margin, y, pageWidth - margin, y + 86f, stampBgPaint)
+            canvas.drawRect(margin, y, pageWidth - margin, y + 86f, stampStrokePaint)
+            canvas.drawText("✓  $stampHeadline", margin + 18f, y + 26f, stampLabelPaint)
+            val amtDisplay = "₹${String.format(Locale.US, "%.2f", txn.amount)}"
+            canvas.drawText(amtDisplay, margin + 18f, y + 60f, heroAmountPaint)
+            canvas.drawText(
+                "${txn.type.title}  •  ${txn.paymentMethod.ifBlank { "51CLUB UPI" }}  •  $txnDateText",
+                margin + 18f,
+                y + 76f,
+                valuePaint
+            )
+            // Right-side badge pill text
+            val badgeTextPaint = Paint().apply {
+                color = stampTextColor as Int
+                textSize = 10f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                isAntiAlias = true
+            }
+            canvas.drawText("ID: ${txn.id.take(18)}", pageWidth - margin - 145f, y + 26f, badgeTextPaint)
+            canvas.drawText("CODE: $verifyCode", pageWidth - margin - 145f, y + 42f, labelPaint)
+            y += 102f
+
+            // Helper to draw key-value table rows cleanly
+            fun drawDetailRow(label: String, value: String, highlight: Boolean = false) {
+                val safeVal = value.ifBlank { "—" }
+                if (highlight) {
+                    canvas.drawRect(margin, y, pageWidth - margin, y + 24f, softBoxPaint)
+                }
+                canvas.drawText(label, margin + 14f, y + 16f, labelPaint)
+                val maxChars = 54
+                val clipped = if (safeVal.length > maxChars) safeVal.take(maxChars - 3) + "..." else safeVal
+                canvas.drawText(clipped, margin + 185f, y + 16f, if (highlight) boldValuePaint else valuePaint)
+                canvas.drawLine(margin, y + 24f, pageWidth - margin, y + 24f, dividerPaint)
+                y += 24f
+            }
+
+            // 3. Player Account Details Section
+            canvas.drawRect(margin, y, pageWidth - margin, y + 24f, darkBgPaint)
+            canvas.drawText("PLAYER / ACCOUNT DETAILS", margin + 14f, y + 16f, Paint(whiteSubPaint).apply {
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                color = AndroidColor.rgb(245, 197, 66)
+            })
+            y += 24f
+
+            drawDetailRow("Player Name", playerName.ifBlank { txn.userName.ifBlank { "Player" } }, highlight = true)
+            drawDetailRow("Mobile Number", "+91 ${txn.userMobile}")
+            drawDetailRow("Merchant / Game ID", playerId.ifBlank { "—" }, highlight = true)
+            if (currentDepositBalance != null) {
+                drawDetailRow("Deposit Wallet Balance", "₹${String.format(Locale.US, "%.2f", currentDepositBalance)}")
+            }
+            if (currentTotalWalletBalance != null) {
+                drawDetailRow("Total Wallet Balance", "₹${String.format(Locale.US, "%.2f", currentTotalWalletBalance)}", highlight = true)
+            }
+            y += 12f
+
+            // 4. Transaction Verification Details Section
+            canvas.drawRect(margin, y, pageWidth - margin, y + 24f, darkBgPaint)
+            canvas.drawText("TRANSACTION VERIFICATION DETAILS", margin + 14f, y + 16f, Paint(whiteSubPaint).apply {
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                color = AndroidColor.rgb(245, 197, 66)
+            })
+            y += 24f
+
+            drawDetailRow("Transaction ID", txn.id, highlight = true)
+            drawDetailRow("Transaction Type", txn.type.title)
+            drawDetailRow("Final Status", when {
+                isRefundEntry -> "REFUNDED (CREDITED)"
+                txn.status == TransactionStatus.APPROVED -> "SUCCESS / APPROVED"
+                txn.status == TransactionStatus.PENDING -> "PENDING"
+                else -> "REJECTED / FAILED"
+            }, highlight = true)
+            drawDetailRow("Requested Amount", "₹${String.format(Locale.US, "%.2f", txn.amount)}")
+            if (txn.gstCharge > 0.0) {
+                drawDetailRow("Fee / GST Charge", "₹${String.format(Locale.US, "%.2f", txn.gstCharge)}")
+            }
+            val settledVal = if (txn.netPayout > 0.0) txn.netPayout else txn.amount
+            drawDetailRow(
+                "Credited / Settled Amount",
+                if (txn.status == TransactionStatus.APPROVED || isRefundEntry) "₹${String.format(Locale.US, "%.2f", settledVal)}" else "—",
+                highlight = true
+            )
+            drawDetailRow("Payment Method / Channel", txn.paymentMethod.ifBlank { "51CLUB UPI" })
+            drawDetailRow("UTR / Bank Ref Number", txn.utrNumber.ifBlank { "—" }, highlight = true)
+            val upiOrBank = when {
+                txn.upiId.isNotBlank() -> txn.upiId
+                txn.bankAccountNumber.isNotBlank() -> "${txn.bankAccountNumber} (IFSC: ${txn.bankIfsc})"
+                txn.type == TransactionType.DEPOSIT && merchantUpiId.isNotBlank() -> merchantUpiId
+                else -> "—"
+            }
+            drawDetailRow("UPI ID / Bank Account", upiOrBank)
+            drawDetailRow("Date & Time", txnDateText, highlight = true)
+            if (txn.bankHolderName.isNotBlank()) {
+                drawDetailRow("Account Holder", txn.bankHolderName)
+            }
+            if (txn.txnHash.isNotBlank()) {
+                drawDetailRow("System Txn Hash", txn.txnHash)
+            }
+            drawDetailRow("Verification Proof Code", verifyCode, highlight = true)
+            if (txn.remarks.isNotBlank()) {
+                drawDetailRow("Transaction Remark", txn.remarks)
+            }
+            if (txn.agentRemark.isNotBlank()) {
+                drawDetailRow("Admin / Agent Note", txn.agentRemark, highlight = true)
+            }
+
+            y += 14f
+
+            // 5. Optional Attached Payment Screenshot Preview
+            if (txn.receiptImageBase64.isNotBlank() && y < pageHeight - 180f) {
+                val bmp = try {
+                    ImageUtils.base64ToSampledBitmap(txn.receiptImageBase64, 420)
+                } catch (_: Exception) {
+                    null
+                }
+                if (bmp != null) {
+                    canvas.drawText("ATTACHED PAYMENT SCREENSHOT:", margin, y + 12f, sectionHeaderPaint)
+                    y += 18f
+                    val maxImgW = contentWidth.coerceAtMost(220f)
+                    val maxImgH = (pageHeight - y - 120f).coerceAtMost(140f)
+                    val scale = minOf(maxImgW / bmp.width.toFloat(), maxImgH / bmp.height.toFloat()).coerceAtMost(1f)
+                    val drawW = (bmp.width * scale).toInt().coerceAtLeast(1)
+                    val drawH = (bmp.height * scale).toInt().coerceAtLeast(1)
+                    val destRect = android.graphics.Rect(margin.toInt(), y.toInt(), margin.toInt() + drawW, y.toInt() + drawH)
+                    canvas.drawBitmap(bmp, null, destRect, null)
+                    canvas.drawRect(margin, y, margin + drawW, y + drawH, dividerPaint)
+                    y += drawH + 14f
+                }
+            }
+
+            // 6. Official Proof Disclaimer Box
+            val noteTop = y.coerceAtMost(pageHeight - 118f)
+            canvas.drawRect(margin, noteTop, pageWidth - margin, noteTop + 56f, softBoxPaint)
+            canvas.drawRect(margin, noteTop, pageWidth - margin, noteTop + 56f, Paint(goldStrokePaint).apply { strokeWidth = 0.9f })
+            val proofSummaryLine = if (txn.status == TransactionStatus.APPROVED && txn.type == TransactionType.DEPOSIT) {
+                "OFFICIAL CONFIRMATION: Deposit of ₹${String.format(Locale.US, "%.2f", txn.amount)} (Txn: ${txn.id}) is marked SUCCESS & CREDITED"
+            } else {
+                "OFFICIAL CONFIRMATION: Record for ₹${String.format(Locale.US, "%.2f", txn.amount)} (Txn: ${txn.id}) — Status: ${txn.status.label.uppercase(Locale.US)}."
+            }
+            canvas.drawText(proofSummaryLine, margin + 12f, noteTop + 20f, Paint(boldValuePaint).apply { textSize = 8.8f })
+            canvas.drawText(
+                "in the 51CLUB ledger for +91 ${txn.userMobile}. Verification Code: $verifyCode.",
+                margin + 12f,
+                noteTop + 34f,
+                Paint(valuePaint).apply { textSize = 8.6f }
+            )
+            canvas.drawText(
+                "If balance still appears delayed, refresh wallet or share this PDF receipt with support.",
+                margin + 12f,
+                noteTop + 48f,
+                Paint(labelPaint).apply { textSize = 8.2f }
+            )
+
+            // Footer
+            canvas.drawLine(margin, pageHeight - 48f, pageWidth - margin, pageHeight - 48f, dividerPaint)
+            canvas.drawText(
+                "51CLUB • Official Digital Payment Proof • Verifiable Code: $verifyCode • Page 1 of 1",
+                margin,
+                pageHeight - 32f,
+                labelPaint
+            )
+
+            pdfDocument.finishPage(page)
+
+            val cacheFile = ensureCacheFile(context, fileName)
+            FileOutputStream(cacheFile).use { fos ->
+                pdfDocument.writeTo(fos)
+            }
+            val bytes = cacheFile.readBytes()
+            val (downloadUri, locLabel) = saveBytesToDownloads(context, fileName, "application/pdf", bytes)
+
+            StatementExportResult(
+                success = true,
+                fileName = fileName,
+                mimeType = "application/pdf",
+                cacheFile = cacheFile,
+                downloadUri = downloadUri,
+                savedLocationLabel = locLabel
+            )
+        } catch (e: Exception) {
+            try {
+                val fallbackBytes = buildSimpleProofPdfBytes(
+                    txn = txn,
+                    playerName = playerName,
+                    playerId = playerId,
+                    merchantUpiId = merchantUpiId,
+                    currentDepositBalance = currentDepositBalance,
+                    currentTotalWalletBalance = currentTotalWalletBalance
+                )
+                val cacheFile = ensureCacheFile(context, fileName)
+                cacheFile.writeBytes(fallbackBytes)
+                val (downloadUri, locLabel) = saveBytesToDownloads(context, fileName, "application/pdf", fallbackBytes)
+                StatementExportResult(
+                    success = true,
+                    fileName = fileName,
+                    mimeType = "application/pdf",
+                    cacheFile = cacheFile,
+                    downloadUri = downloadUri,
+                    savedLocationLabel = locLabel
+                )
+            } catch (fallbackErr: Exception) {
+                fallbackErr.printStackTrace()
+                StatementExportResult(
+                    success = false,
+                    fileName = fileName,
+                    mimeType = "application/pdf",
+                    errorMessage = e.message ?: fallbackErr.message ?: "Receipt PDF export error"
+                )
+            }
+        } finally {
+            try { pdfDocument.close() } catch (_: Exception) {}
+        }
+    }
+
+    private fun buildSimpleProofPdfBytes(
+        txn: TransactionRecord,
+        playerName: String,
+        playerId: String,
+        merchantUpiId: String,
+        currentDepositBalance: Double?,
+        currentTotalWalletBalance: Double?
+    ): ByteArray {
+        val textLines = buildTransactionProofText(
+            txn = txn,
+            playerName = playerName,
+            playerId = playerId,
+            merchantUpiId = merchantUpiId,
+            currentWalletBalance = currentTotalWalletBalance
+        ).lines().toMutableList()
+        if (currentDepositBalance != null) {
+            textLines.add("Current Deposit Balance: Rs. ${String.format(Locale.US, "%.2f", currentDepositBalance)}")
+        }
+        textLines.add("")
+        textLines.add("Generated: ${SimpleDateFormat("dd MMM yyyy, hh:mm:ss a", Locale.US).format(Date())}")
+        textLines.add("If balance appears delayed, refresh wallet or share this PDF proof with support.")
+
+        fun pdfEscape(raw: String): String = raw
+            .replace("₹", "Rs. ")
+            .replace("—", "-")
+            .replace("•", "|")
+            .filter { it.code in 32..126 }
+            .replace("\\", "\\\\")
+            .replace("(", "\\(")
+            .replace(")", "\\)")
+
+        val streamContent = buildString {
+            append("BT\n/F1 12 Tf\n50 780 Td\n16 TL\n")
+            textLines.forEachIndexed { idx, line ->
+                val prefix = if (idx == 0) "/F1 14 Tf\n" else if (idx == 1) "/F1 10.5 Tf\n" else ""
+                append(prefix)
+                append("(${pdfEscape(line)}) Tj T*\n")
+            }
+            append("ET\n")
+        }.toByteArray(Charsets.US_ASCII)
+
+        val out = java.io.ByteArrayOutputStream()
+        val offsets = mutableListOf(0)
+        fun writeObj(id: Int, body: ByteArray) {
+            offsets.add(out.size())
+            out.write("$id 0 obj\n".toByteArray(Charsets.US_ASCII))
+            out.write(body)
+            out.write("\nendobj\n".toByteArray(Charsets.US_ASCII))
+        }
+        out.write("%PDF-1.4\n".toByteArray(Charsets.US_ASCII))
+        writeObj(1, "<< /Type /Catalog /Pages 2 0 R >>".toByteArray(Charsets.US_ASCII))
+        writeObj(2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".toByteArray(Charsets.US_ASCII))
+        writeObj(3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>".toByteArray(Charsets.US_ASCII))
+        writeObj(4, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".toByteArray(Charsets.US_ASCII))
+        val contentHeader = "<< /Length ${streamContent.size} >>\nstream\n".toByteArray(Charsets.US_ASCII)
+        val contentFooter = "\nendstream".toByteArray(Charsets.US_ASCII)
+        val contentBody = java.io.ByteArrayOutputStream().apply {
+            write(contentHeader)
+            write(streamContent)
+            write(contentFooter)
+        }.toByteArray()
+        writeObj(5, contentBody)
+
+        val xrefStart = out.size()
+        out.write("xref\n0 ${offsets.size}\n".toByteArray(Charsets.US_ASCII))
+        out.write("0000000000 65535 f \n".toByteArray(Charsets.US_ASCII))
+        for (i in 1 until offsets.size) {
+            out.write(String.format(Locale.US, "%010d 00000 n \n", offsets[i]).toByteArray(Charsets.US_ASCII))
+        }
+        out.write("trailer\n<< /Size ${offsets.size} /Root 1 0 R >>\nstartxref\n$xrefStart\n%%EOF\n".toByteArray(Charsets.US_ASCII))
+        return out.toByteArray()
+    }
+
     fun openExportedFile(context: Context, result: StatementExportResult): Boolean {
         return try {
             val uri = result.cacheFile?.let {

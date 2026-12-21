@@ -911,18 +911,9 @@ fun AviatorScreen(
                                     )
                                 } else {
                                     crashHistory.take(15).forEachIndexed { rIdx, roundItem ->
-                                        val isMega = roundItem.multiplier >= 10.0
-                                        val isHigh = roundItem.multiplier >= 2.0
-                                        val badgeColor = when {
-                                            isMega -> RoyalViolet
-                                            isHigh -> NeonGreen
-                                            else -> NeonRed
-                                        }
-                                        val badgeLabel = when {
-                                            isMega -> "MEGA 10x+"
-                                            isHigh -> "HIGH 2x+"
-                                            else -> "LOW <2x"
-                                        }
+                                        val isGreen = aviatorIsGreenMultiplier(roundItem.multiplier)
+                                        val badgeColor = if (isGreen) NeonGreen else Color.White
+                                        val badgeLabel = if (isGreen) "GREEN 1.51x+" else "WHITE ≤1.50x"
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
@@ -1021,7 +1012,7 @@ fun AviatorScreen(
                                             )
                                             Text(
                                                 text = if (entry.mult > 0.0) "${String.format(Locale.US, "%.2f", entry.mult)}x" else "--",
-                                                color = if (entry.mult >= 2.0) NeonGreen else GoldLight,
+                                                color = if (aviatorIsGreenMultiplier(entry.mult)) NeonGreen else Color.White,
                                                 fontWeight = FontWeight.Bold,
                                                 fontSize = 10.sp,
                                                 textAlign = TextAlign.End,
@@ -1049,7 +1040,7 @@ fun AviatorScreen(
             // =========================================================================
             item(key = "recent_results") {
                 val recent10 = crashHistory.take(10)
-                val hotCount = recent10.count { it.multiplier >= 2.0 }
+                val hotCount = recent10.count { aviatorIsGreenMultiplier(it.multiplier) }
                 val avgMult = if (recent10.isNotEmpty()) recent10.map { it.multiplier }.average() else 1.0
 
                 Card(
@@ -1162,7 +1153,7 @@ fun AviatorScreen(
                         Text("🛡️ Verified Crash: ", color = TextPrimary, fontSize = 16.sp)
                         Text(
                             "${String.format(Locale.US, "%.2f", item.multiplier)}x",
-                            color = if (item.multiplier >= 10.0) RoyalViolet else if (item.isHot) GoldPrimary else electricBlue,
+                            color = aviatorMultiplierColor(item.multiplier),
                             fontWeight = FontWeight.Black,
                             fontSize = 18.sp
                         )
@@ -1258,8 +1249,7 @@ fun AviatorFlightViewport(
     multiplierFlow: StateFlow<Double>
 ) {
     val multiplier by multiplierFlow.collectAsState()
-    val isBluePhase = multiplier >= 1.50 && state == AviatorState.FLYING
-    val isJackpotPhase = multiplier >= 10.0 && state == AviatorState.FLYING
+    val isGreenPhase = aviatorIsGreenMultiplier(multiplier) && state == AviatorState.FLYING
 
     // Smooth asymptotic curve so plane climbs steadily from 1.00x up through 50x+ without freezing at 4.6x
     val targetProgress = remember(state, multiplier) {
@@ -1295,8 +1285,8 @@ fun AviatorFlightViewport(
 
     val activeLineColor = when {
         state == AviatorState.CRASHED -> NeonRed
-        isJackpotPhase -> Color(0xFFD500F9)
-        isBluePhase -> electricBlue
+        isGreenPhase -> NeonGreen
+        state == AviatorState.FLYING -> Color.White
         else -> providerThemeColor
     }
 
@@ -1386,11 +1376,7 @@ fun AviatorFlightViewport(
                             style = Stroke(width = 3.2.dp.toPx())
                         )
 
-                        val tipColor = when {
-                            isJackpotPhase -> Color(0xFFE040FB)
-                            isBluePhase -> Color(0xFF00E5FF)
-                            else -> providerAccentColor
-                        }
+                        val tipColor = if (isGreenPhase) NeonGreen else Color.White
                         drawCircle(
                             brush = Brush.radialGradient(
                                 listOf(tipColor.copy(alpha = 0.55f), Color.Transparent),
@@ -1498,11 +1484,7 @@ fun AviatorFlightViewport(
                                 style = MaterialTheme.typography.displayLarge.copy(
                                     fontFamily = PlayfairDisplayFontFamily,
                                     fontWeight = FontWeight.Black,
-                                    color = when {
-                                        isJackpotPhase -> Color(0xFFE040FB)
-                                        isBluePhase -> Color(0xFF00E5FF)
-                                        else -> GoldCream
-                                    }
+                                    color = if (isGreenPhase) NeonGreen else Color.White
                                 )
                             )
                         }
@@ -1522,7 +1504,7 @@ fun AviatorFlightViewport(
                                 fontFamily = PlayfairDisplayFontFamily,
                                 style = MaterialTheme.typography.headlineMedium.copy(
                                     fontWeight = FontWeight.Black,
-                                    color = Color(0xFFFF8A9E)
+                                    color = aviatorMultiplierColor(multiplier)
                                 )
                             )
                         }
@@ -1998,10 +1980,11 @@ fun ActiveUserBetRow(
                         )
                     }
                 } else if (state == AviatorState.FLYING) {
-                    Surface(color = GoldPrimary.copy(alpha = 0.2f), shape = RoundedCornerShape(4.dp)) {
+                    val liveFlyColor = aviatorMultiplierColor(multiplier)
+                    Surface(color = liveFlyColor.copy(alpha = 0.2f), shape = RoundedCornerShape(4.dp)) {
                         Text(
                             text = "${String.format(java.util.Locale.US, "%.2f", multiplier)}x",
-                            color = GoldPrimary,
+                            color = liveFlyColor,
                             fontWeight = FontWeight.Bold,
                             fontSize = 10.sp,
                             modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
@@ -2023,16 +2006,27 @@ fun ActiveUserBetRow(
     }
 }
 
+fun aviatorIsGreenMultiplier(multiplier: Double): Boolean {
+    if (multiplier.isNaN() || multiplier.isInfinite()) return false
+    return java.math.BigDecimal.valueOf(multiplier)
+        .setScale(2, java.math.RoundingMode.HALF_UP) >= java.math.BigDecimal("1.51")
+}
+
+fun aviatorMultiplierColor(multiplier: Double): Color =
+    if (aviatorIsGreenMultiplier(multiplier)) NeonGreen else Color.White
+
 @Composable
 fun HistoryPill(item: AviatorHistoryItem, onClick: (() -> Unit)? = null) {
-    val pillColor = if (item.multiplier >= 10.0) RoyalViolet else if (item.multiplier >= 2.0) GoldDark else if (item.multiplier >= 1.50) Color(0xFF1E3A8A) else DarkSurfaceVariant
-    val textColor = if (item.multiplier >= 10.0) Color.White else if (item.multiplier >= 2.0) TextGold else if (item.multiplier >= 1.50) Color(0xFF90CAF9) else TextSecondary
+    val isGreen = aviatorIsGreenMultiplier(item.multiplier)
+    val pillColor = if (isGreen) Color(0xFF1B5E20) else Color(0xFF2B303A)
+    val borderColor = if (isGreen) NeonGreen.copy(alpha = 0.70f) else Color.White.copy(alpha = 0.55f)
+    val textColor = if (isGreen) NeonGreen else Color.White
 
     Surface(
         onClick = { onClick?.invoke() },
         color = pillColor,
         shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(1.dp, DarkBorder)
+        border = BorderStroke(1.dp, borderColor)
     ) {
         Text(
             text = "${String.format("%.2f", item.multiplier)}x",

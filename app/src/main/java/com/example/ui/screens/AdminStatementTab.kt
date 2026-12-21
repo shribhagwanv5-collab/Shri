@@ -97,6 +97,7 @@ fun AdminStatementTab(
     var selectedFilter by remember { mutableStateOf("ALL") } // ALL, DEPOSIT, WITHDRAW, SUCCESS, PENDING, REJECTED, REFUNDED
     var lastExport by remember { mutableStateOf<StatementExportResult?>(null) }
     var refundTargetTxn by remember { mutableStateOf<TransactionRecord?>(null) }
+    var receiptProofState by remember { mutableStateOf<Triple<TransactionRecord, StatementExportResult, User?>?>(null) }
 
     val userByMobile = remember(users) { users.associateBy { it.mobileNumber } }
 
@@ -429,7 +430,7 @@ fun AdminStatementTab(
                         StmtHeaderCell("PAY STATUS", 96.dp)
                         StmtHeaderCell("UTR / REF NO", 132.dp)
                         StmtHeaderCell("UPI ID / ACCOUNT", 184.dp)
-                        StmtHeaderCell("ACTION", 128.dp)
+                        StmtHeaderCell("ACTION / PDF PROOF", 216.dp)
                     }
                     HorizontalDivider(color = StmtDivider, thickness = 1.dp)
 
@@ -695,50 +696,87 @@ fun AdminStatementTab(
                             }
                         }
 
-                        // 15. Quick Action (Approve/Reject for Pending, Refund for eligible txns)
-                        Box(modifier = Modifier.width(128.dp), contentAlignment = Alignment.CenterStart) {
+                        // 15. Quick Action (Per-row Official PDF Proof + Approve/Reject/Refund)
+                        Row(
+                            modifier = Modifier.width(216.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    val res = StatementExporter.generateAndSaveTransactionReceiptPdf(
+                                        context = context,
+                                        txn = txn,
+                                        playerName = displayName,
+                                        playerId = merchantId,
+                                        merchantUpiId = adminConfig.merchantUpiId,
+                                        currentDepositBalance = user?.wallet?.depositBalance,
+                                        currentTotalWalletBalance = user?.wallet?.totalBalance
+                                    )
+                                    lastExport = res
+                                    if (res.success) {
+                                        receiptProofState = Triple(txn, res, user)
+                                        Toast.makeText(context, "✅ Proof PDF Saved: ${res.savedLocationLabel}", Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        Toast.makeText(context, "❌ ${res.errorMessage ?: "PDF failed"}", Toast.LENGTH_LONG).show()
+                                    }
+                                },
+                                border = BorderStroke(1.dp, GoldPrimary),
+                                colors = ButtonDefaults.outlinedButtonColors(containerColor = Color(0xFFFFFBEB)),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                shape = RoundedCornerShape(6.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("admin_stmt_pdf_${txn.id}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.PictureAsPdf,
+                                    contentDescription = "Download PDF Proof",
+                                    tint = Color(0xFFB45309),
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(modifier = Modifier.width(3.dp))
+                                Text("PDF", color = Color(0xFF92400E), fontSize = 11.sp, fontWeight = FontWeight.Black)
+                            }
+
                             when {
                                 txn.status == TransactionStatus.PENDING -> {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                                        IconButton(
-                                            onClick = {
-                                                repository.approveTransaction(txn.id, agentRemark = "Success")
-                                                Toast.makeText(context, "Success: ₹${txn.amount.toInt()}", Toast.LENGTH_SHORT).show()
-                                            }
-                                        ) {
-                                            Icon(Icons.Default.Check, contentDescription = "Mark Success", tint = StmtSuccessText, modifier = Modifier.size(18.dp))
+                                    IconButton(
+                                        onClick = {
+                                            repository.approveTransaction(txn.id, agentRemark = "Success")
+                                            Toast.makeText(context, "Success: ₹${txn.amount.toInt()}", Toast.LENGTH_SHORT).show()
                                         }
-                                        IconButton(
-                                            onClick = {
-                                                repository.rejectTransaction(txn.id, reason = "Rejected by Admin")
-                                                Toast.makeText(context, "Rejected", Toast.LENGTH_SHORT).show()
-                                            }
-                                        ) {
-                                            Icon(Icons.Default.Close, contentDescription = "Reject", tint = StmtFailedText, modifier = Modifier.size(18.dp))
+                                    ) {
+                                        Icon(Icons.Default.Check, contentDescription = "Mark Success", tint = StmtSuccessText, modifier = Modifier.size(18.dp))
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            repository.rejectTransaction(txn.id, reason = "Rejected by Admin")
+                                            Toast.makeText(context, "Rejected", Toast.LENGTH_SHORT).show()
                                         }
-                                        IconButton(
-                                            onClick = { refundTargetTxn = txn }
-                                        ) {
-                                            Icon(Icons.Default.Replay, contentDescription = "Refund", tint = StmtRefundText, modifier = Modifier.size(17.dp))
-                                        }
+                                    ) {
+                                        Icon(Icons.Default.Close, contentDescription = "Reject", tint = StmtFailedText, modifier = Modifier.size(18.dp))
+                                    }
+                                    IconButton(
+                                        onClick = { refundTargetTxn = txn }
+                                    ) {
+                                        Icon(Icons.Default.Replay, contentDescription = "Refund", tint = StmtRefundText, modifier = Modifier.size(17.dp))
                                     }
                                 }
                                 !isRefEntry && !isRefundedOrig && (txn.type == TransactionType.DEPOSIT || txn.type == TransactionType.WITHDRAWAL) -> {
                                     OutlinedButton(
                                         onClick = { refundTargetTxn = txn },
                                         border = BorderStroke(1.dp, StmtRefundText.copy(alpha = 0.6f)),
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                                         shape = RoundedCornerShape(6.dp),
-                                        modifier = Modifier.heightIn(min = 38.dp)
+                                        modifier = Modifier.heightIn(min = 48.dp)
                                     ) {
                                         Icon(Icons.Default.Replay, contentDescription = null, tint = StmtRefundText, modifier = Modifier.size(14.dp))
-                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Spacer(modifier = Modifier.width(3.dp))
                                         Text("Refund", color = StmtRefundText, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                     }
                                 }
-                                else -> {
-                                    Text("—", color = StmtTextMuted, fontSize = 13.sp)
-                                }
+                                else -> {}
                             }
                         }
                     }
@@ -765,6 +803,123 @@ fun AdminStatementTab(
                 )
                 Toast.makeText(context, result.message, Toast.LENGTH_LONG).show()
                 refundTargetTxn = null
+            }
+        )
+    }
+
+    receiptProofState?.let { (txn, exportRes, playerUser) ->
+        val verifyCode = remember(txn) { StatementExporter.buildTransactionProofHash(txn) }
+        val proofText = remember(txn, playerUser, adminConfig.merchantUpiId) {
+            StatementExporter.buildTransactionProofText(
+                txn = txn,
+                playerName = txn.userName.ifBlank { playerUser?.name ?: "Player" },
+                playerId = playerUser?.id.orEmpty(),
+                merchantUpiId = adminConfig.merchantUpiId,
+                currentWalletBalance = playerUser?.wallet?.totalBalance
+            )
+        }
+        AlertDialog(
+            onDismissRequest = { receiptProofState = null },
+            containerColor = DarkSurface,
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.PictureAsPdf, contentDescription = null, tint = GoldPrimary)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Payment Proof PDF Ready",
+                        color = GoldLight,
+                        fontWeight = FontWeight.Black,
+                        fontSize = 16.sp
+                    )
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Surface(
+                        color = DarkCardSurface,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, NeonGreen.copy(alpha = 0.55f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = "${txn.type.title} • ₹${String.format(Locale.US, "%.2f", txn.amount)} • ${txn.status.label.uppercase(Locale.US)}",
+                                color = if (txn.status == TransactionStatus.APPROVED) NeonGreen else GoldLight,
+                                fontWeight = FontWeight.Black,
+                                fontSize = 12.sp
+                            )
+                            Text("Player: ${txn.userName} (+91 ${txn.userMobile})", color = TextPrimary, fontSize = 11.5.sp)
+                            Text("Txn ID: ${txn.id}", color = TextSecondary, fontSize = 10.5.sp)
+                            if (txn.utrNumber.isNotBlank()) {
+                                Text("UTR / Ref: ${txn.utrNumber}", color = GoldPrimary, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                            }
+                            Text("Verify Code: $verifyCode", color = NeonGreen, fontFamily = FontFamily.Monospace, fontSize = 10.5.sp)
+                            if (playerUser != null) {
+                                Text(
+                                    "Current Wallet: ₹${String.format(Locale.US, "%.2f", playerUser.wallet.totalBalance)}",
+                                    color = TextPrimary,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 11.sp
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        text = "Saved: ${exportRes.savedLocationLabel}",
+                        color = TextSecondary,
+                        fontSize = 10.5.sp
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = { StatementExporter.openExportedFile(context, exportRes) },
+                            colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                        ) {
+                            Icon(Icons.Default.Download, contentDescription = null, tint = DarkBackground, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("OPEN PDF", color = DarkBackground, fontWeight = FontWeight.Black, fontSize = 11.sp)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                StatementExporter.shareExportedFile(
+                                    context,
+                                    exportRes,
+                                    "Payment Proof Receipt - ${txn.id}"
+                                )
+                            },
+                            border = BorderStroke(1.dp, NeonGreen),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                        ) {
+                            Icon(Icons.Default.Share, contentDescription = null, tint = NeonGreen, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("SHARE", color = NeonGreen, fontWeight = FontWeight.Black, fontSize = 11.sp)
+                        }
+                    }
+                    TextButton(
+                        onClick = {
+                            clipboardManager.setText(AnnotatedString(proofText))
+                            Toast.makeText(context, "Proof details copied!", Toast.LENGTH_SHORT).show()
+                        },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    ) {
+                        Icon(Icons.Default.ContentCopy, contentDescription = null, tint = GoldLight, modifier = Modifier.size(15.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Copy Proof Summary Text", color = GoldLight, fontWeight = FontWeight.Bold, fontSize = 11.5.sp)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { receiptProofState = null },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text("Close", color = TextSecondary, fontWeight = FontWeight.Bold)
+                }
             }
         )
     }

@@ -8318,6 +8318,22 @@ class GameRepository private constructor(private val context: Context) {
             .sumOf { it.amount }
     }
 
+    @Volatile
+    var lastDepositError: String = ""
+        private set
+
+    fun normalizeUtr(raw: String): String =
+        raw.trim().filter { it.isLetterOrDigit() }.uppercase(java.util.Locale.US)
+
+    fun isUtrAlreadySubmitted(utrNumber: String): Boolean {
+        val normalized = normalizeUtr(utrNumber)
+        if (normalized.length < 8) return false
+        return _transactions.value.any { existing ->
+            existing.utrNumber.isNotBlank() &&
+                normalizeUtr(existing.utrNumber) == normalized
+        }
+    }
+
     /**
      * User submits a Deposit request with UPI UTR number.
      * Uploaded to Firestore `transactions/{id}` so Admin phone sees it instantly!
@@ -8327,41 +8343,62 @@ class GameRepository private constructor(private val context: Context) {
         utrNumber: String,
         paymentMethod: String,
         receiptImageBase64: String = "",
-        userRemark: String = ""
+        userRemark: String = "",
+        requireScreenshot: Boolean = false
     ): Boolean {
+        lastDepositError = ""
         val user = _currentUser.value ?: return false
         val minDep = _adminConfig.value.minDepositAmount
         val maxDep = _adminConfig.value.maxDepositAmount
         val cleanUtr = utrNumber.trim()
         if (amount < minDep) {
+            lastDepositError = "Deposit amount (₹${String.format("%.2f", amount)}) is below minimum limit ₹${minDep.toInt()}"
             dispatchTransactionFailureGmailAlert(
                 user = user,
                 type = TransactionType.DEPOSIT,
                 amount = amount,
                 paymentMethod = paymentMethod,
-                failureReason = "Deposit amount (₹${String.format("%.2f", amount)}) is below minimum limit ₹${minDep.toInt()}",
+                failureReason = lastDepositError,
                 utrNumber = cleanUtr
             )
             return false
         }
         if (amount > maxDep) {
+            lastDepositError = "Deposit amount (₹${String.format("%.2f", amount)}) exceeds maximum limit ₹${maxDep.toInt()}"
             dispatchTransactionFailureGmailAlert(
                 user = user,
                 type = TransactionType.DEPOSIT,
                 amount = amount,
                 paymentMethod = paymentMethod,
-                failureReason = "Deposit amount (₹${String.format("%.2f", amount)}) exceeds maximum limit ₹${maxDep.toInt()}",
+                failureReason = lastDepositError,
                 utrNumber = cleanUtr
             )
             return false
         }
+        if (requireScreenshot && receiptImageBase64.isBlank()) {
+            lastDepositError = "Pehle payment screenshot photo upload karein"
+            return false
+        }
         if (cleanUtr.length < 8) {
+            lastDepositError = "Please enter valid 12-digit UTR number"
             dispatchTransactionFailureGmailAlert(
                 user = user,
                 type = TransactionType.DEPOSIT,
                 amount = amount,
                 paymentMethod = paymentMethod,
                 failureReason = "Invalid UTR number (minimum 8 characters required)",
+                utrNumber = cleanUtr
+            )
+            return false
+        }
+        if (isUtrAlreadySubmitted(cleanUtr)) {
+            lastDepositError = "UTR already submit"
+            dispatchTransactionFailureGmailAlert(
+                user = user,
+                type = TransactionType.DEPOSIT,
+                amount = amount,
+                paymentMethod = paymentMethod,
+                failureReason = "UTR already submit (Duplicate UTR: $cleanUtr)",
                 utrNumber = cleanUtr
             )
             return false

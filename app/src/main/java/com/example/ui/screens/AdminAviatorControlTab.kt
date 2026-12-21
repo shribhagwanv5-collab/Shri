@@ -515,8 +515,8 @@ fun AviatorControlTab(
                     }
 
                     if (crashHistory.isNotEmpty()) {
-                        val lowCrashes = crashHistory.count { it.multiplier < 2.0 }
-                        val highCrashes = crashHistory.count { it.multiplier >= 2.0 }
+                        val lowCrashes = crashHistory.count { !aviatorIsGreenMultiplier(it.multiplier) }
+                        val highCrashes = crashHistory.count { aviatorIsGreenMultiplier(it.multiplier) }
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -530,7 +530,7 @@ fun AviatorControlTab(
                                     fontSize = 11.sp
                                 )
                                 Text(
-                                    text = "Low <2x: $lowCrashes • High >=2x: $highCrashes",
+                                    text = "White ≤1.50x: $lowCrashes • Green ≥1.51x: $highCrashes",
                                     color = TextSecondary,
                                     fontWeight = FontWeight.SemiBold,
                                     fontSize = 10.sp
@@ -541,23 +541,18 @@ fun AviatorControlTab(
                             }
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 items(recentCrashItems, key = { (idx, it) -> "${idx}_${it.providerId}_${it.nonce}_${it.multiplier}" }) { (_, item) ->
+                                    val isGreen = aviatorIsGreenMultiplier(item.multiplier)
                                     Surface(
-                                        color = when {
-                                            item.multiplier >= 10.0 -> Color(0xFF4A148C)
-                                            item.multiplier >= 2.0 -> Color(0xFF1B5E20)
-                                            else -> Color(0xFF1E293B)
-                                        },
+                                        color = if (isGreen) Color(0xFF1B5E20) else Color(0xFF2B303A),
                                         shape = RoundedCornerShape(8.dp),
                                         border = BorderStroke(
                                             0.8.dp,
-                                            if (item.multiplier >= 10.0) GoldPrimary.copy(alpha = 0.6f)
-                                            else if (item.multiplier >= 2.0) NeonGreen.copy(alpha = 0.5f)
-                                            else DarkBorder
+                                            if (isGreen) NeonGreen.copy(alpha = 0.6f) else Color.White.copy(alpha = 0.55f)
                                         )
                                     ) {
                                         Text(
                                             text = "${String.format(Locale.US, "%.2f", item.multiplier)}x",
-                                            color = if (item.multiplier >= 10.0) GoldCream else if (item.multiplier >= 2.0) NeonGreen else Color(0xFFCBD5E1),
+                                            color = if (isGreen) NeonGreen else Color.White,
                                             fontWeight = FontWeight.Black,
                                             fontSize = 11.sp,
                                             modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
@@ -1841,9 +1836,7 @@ private fun AviatorLiveMultiplierReadout(
         val multColor = when {
             state == AviatorState.CRASHED -> NeonRed
             state == AviatorState.WAITING_BETS -> GoldPrimary
-            currentMultiplier >= 10.0 -> Color(0xFFD500F9)
-            currentMultiplier >= 2.0 -> NeonGreen
-            else -> TextGold
+            else -> aviatorMultiplierColor(currentMultiplier)
         }
         Text(
             text = multText,

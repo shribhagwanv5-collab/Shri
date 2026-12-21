@@ -345,6 +345,8 @@ fun WalletGatewayScreen(
                 userMobile = currentUser?.mobileNumber ?: "",
                 userName = currentUser?.name ?: "Player",
                 userId = currentUser?.id ?: "",
+                currentDepositBalance = currentUser?.wallet?.depositBalance,
+                currentTotalWalletBalance = currentUser?.wallet?.totalBalance,
                 repository = repository,
                 selectedFilter = passbookFilter,
                 onFilterChange = { passbookFilter = it },
@@ -371,6 +373,7 @@ fun DepositTab(
     val currentUser by repository.currentUser.collectAsState()
     val adminConfig by repository.adminConfig.collectAsState()
     val isMiningOnly by repository.isMiningOnlyMode.collectAsState()
+    val allTransactions by repository.transactions.collectAsState()
 
     val startingAmount = remember(minDeposit, initialDepositAmount) {
         (initialDepositAmount ?: minDeposit).coerceAtLeast(minDeposit)
@@ -435,12 +438,21 @@ fun DepositTab(
                         if (!foundUtr.isNullOrBlank()) {
                             ocrDetectedUtr = foundUtr
                             utrNumber = foundUtr
-                            statusMessage = "✅ Screenshot se UTR auto-fill ho gaya: $foundUtr (${scanResult.detectedApp})"
-                            Toast.makeText(
-                                context,
-                                "✅ UTR Auto-Filled: $foundUtr",
-                                Toast.LENGTH_SHORT
-                            ).show()
+                            if (repository.isUtrAlreadySubmitted(foundUtr)) {
+                                statusMessage = "⚠️ UTR already submit ($foundUtr)"
+                                Toast.makeText(
+                                    context,
+                                    "UTR already submit",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            } else {
+                                statusMessage = "✅ Screenshot se UTR auto-fill ho gaya: $foundUtr (${scanResult.detectedApp})"
+                                Toast.makeText(
+                                    context,
+                                    "✅ UTR Auto-Filled: $foundUtr",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
                         } else {
                             statusMessage = "📸 Screenshot attached! Agar UTR auto-detect na ho to neeche 12-digit UTR daalein."
                         }
@@ -1356,6 +1368,10 @@ fun DepositTab(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
+                    val hasUploadedScreenshot = uploadedReceiptBase64.isNotBlank() && !isOcrScanning
+                    val isDuplicateUtr = remember(utrNumber, allTransactions) {
+                        repository.isUtrAlreadySubmitted(utrNumber)
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -1366,6 +1382,19 @@ fun DepositTab(
                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold, color = GoldLight),
                             modifier = Modifier.weight(1f)
                         )
+                        Surface(
+                            color = if (hasUploadedScreenshot) NeonGreen.copy(alpha = 0.16f) else WarningOrange.copy(alpha = 0.18f),
+                            shape = RoundedCornerShape(6.dp),
+                            border = BorderStroke(1.dp, if (hasUploadedScreenshot) NeonGreen else WarningOrange)
+                        ) {
+                            Text(
+                                text = if (hasUploadedScreenshot) "✓ PHOTO READY" else "REQUIRED",
+                                color = if (hasUploadedScreenshot) NeonGreen else WarningOrange,
+                                fontWeight = FontWeight.Black,
+                                fontSize = 9.sp,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                            )
+                        }
                     }
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
@@ -1487,11 +1516,12 @@ fun DepositTab(
 
                     // ⚡ Automatic UTR Detected Card & Quick 1-Click Auto Submit
                     if (ocrDetectedUtr != null && !isOcrScanning) {
+                        val isOcrDup = isDuplicateUtr
                         Spacer(modifier = Modifier.height(10.dp))
                         Card(
-                            colors = CardDefaults.cardColors(containerColor = Color(0xFF06331A)),
+                            colors = CardDefaults.cardColors(containerColor = if (isOcrDup) Color(0xFF330A10) else Color(0xFF06331A)),
                             shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.5.dp, NeonGreen),
+                            border = BorderStroke(1.5.dp, if (isOcrDup) NeonRed else NeonGreen),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(modifier = Modifier.padding(12.dp)) {
@@ -1501,20 +1531,36 @@ fun DepositTab(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = NeonGreen, modifier = Modifier.size(20.dp))
+                                        Icon(
+                                            if (isOcrDup) Icons.Default.ErrorOutline else Icons.Default.AutoAwesome,
+                                            contentDescription = null,
+                                            tint = if (isOcrDup) NeonRed else NeonGreen,
+                                            modifier = Modifier.size(20.dp)
+                                        )
                                         Spacer(modifier = Modifier.width(6.dp))
-                                        Text("UTR: $ocrDetectedUtr", color = NeonGreen, fontWeight = FontWeight.Black, fontSize = 13.sp)
+                                        Text(
+                                            if (isOcrDup) "UTR already submit ($ocrDetectedUtr)" else "UTR: $ocrDetectedUtr",
+                                            color = if (isOcrDup) NeonRed else NeonGreen,
+                                            fontWeight = FontWeight.Black,
+                                            fontSize = 13.sp
+                                        )
                                     }
                                 }
                                 Spacer(modifier = Modifier.height(8.dp))
                                 Button(
                                     onClick = {
+                                        if (!hasUploadedScreenshot) {
+                                            statusMessage = "📸 Pehle payment screenshot photo upload karein."
+                                            Toast.makeText(context, "Pehle photo upload karein", Toast.LENGTH_SHORT).show()
+                                            return@Button
+                                        }
                                         val success = repository.depositViaGateway(
                                             amount = depositAmount,
                                             utrNumber = utrNumber,
                                             paymentMethod = "UPI ($ocrDetectedApp • Auto UTR)",
                                             receiptImageBase64 = uploadedReceiptBase64,
-                                            userRemark = paymentRemark
+                                            userRemark = paymentRemark,
+                                            requireScreenshot = true
                                         )
                                         if (success) {
                                             triggerDepositGmailAlert()
@@ -1529,18 +1575,35 @@ fun DepositTab(
                                             uploadedReceiptBitmap = null
                                             Toast.makeText(context, "✅ Submitted!", Toast.LENGTH_LONG).show()
                                         } else {
-                                            statusMessage = "Failed to submit. Please check details."
+                                            val errMsg = repository.lastDepositError.ifBlank { "Failed to submit. Please check details." }
+                                            statusMessage = "⚠️ $errMsg"
+                                            Toast.makeText(context, errMsg, Toast.LENGTH_LONG).show()
                                         }
                                     },
-                                    colors = ButtonDefaults.buttonColors(containerColor = NeonGreen),
+                                    enabled = hasUploadedScreenshot && !isOcrDup,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = if (isOcrDup) NeonRed.copy(alpha = 0.3f) else NeonGreen,
+                                        disabledContainerColor = if (isOcrDup) NeonRed.copy(alpha = 0.25f) else DarkSurfaceVariant
+                                    ),
                                     shape = RoundedCornerShape(10.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(48.dp)
+                                        .testTag("deposit_auto_submit_btn")
                                 ) {
-                                    Icon(Icons.Default.FlashOn, contentDescription = null, tint = DarkBackground, modifier = Modifier.size(18.dp))
+                                    Icon(
+                                        if (isOcrDup) Icons.Default.Block else Icons.Default.FlashOn,
+                                        contentDescription = null,
+                                        tint = if (isOcrDup) NeonRed else DarkBackground,
+                                        modifier = Modifier.size(18.dp)
+                                    )
                                     Spacer(modifier = Modifier.width(6.dp))
-                                    Text("${strings.confirmDeposit} (₹${depositAmount.toInt()})", color = DarkBackground, fontWeight = FontWeight.Black, fontSize = 13.sp)
+                                    Text(
+                                        if (isOcrDup) "UTR ALREADY SUBMIT" else "${strings.confirmDeposit} (₹${depositAmount.toInt()})",
+                                        color = if (isOcrDup) NeonRed else DarkBackground,
+                                        fontWeight = FontWeight.Black,
+                                        fontSize = 13.sp
+                                    )
                                 }
                             }
                         }
@@ -1549,7 +1612,45 @@ fun DepositTab(
                     if (selectedMethod == PaymentCategory.UPI_APPS) {
                         Spacer(modifier = Modifier.height(12.dp))
 
-                        // Manual UTR Input Field (With Paste from Clipboard & Auto-Detected Highlight)
+                        if (!hasUploadedScreenshot) {
+                            Surface(
+                                color = WarningOrange.copy(alpha = 0.14f),
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, WarningOrange.copy(alpha = 0.65f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 8.dp)
+                                    .testTag("utr_photo_required_banner")
+                            ) {
+                                Text(
+                                    text = "📸 Pehle payment screenshot photo upload karein — photo ke bina UTR submit nahi hoga.",
+                                    color = WarningOrange,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 11.sp,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                                )
+                            }
+                        } else if (isDuplicateUtr) {
+                            Surface(
+                                color = NeonRed.copy(alpha = 0.14f),
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, NeonRed.copy(alpha = 0.75f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 8.dp)
+                                    .testTag("utr_already_submit_banner")
+                            ) {
+                                Text(
+                                    text = "⚠️ UTR already submit — ye UTR pehle hi submit ho chuka hai.",
+                                    color = NeonRed,
+                                    fontWeight = FontWeight.Black,
+                                    fontSize = 11.sp,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                                )
+                            }
+                        }
+
+                        // Manual UTR Input Field (Locked until payment screenshot photo is uploaded)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically
@@ -1557,14 +1658,22 @@ fun DepositTab(
                             OutlinedTextField(
                                 value = utrNumber,
                                 onValueChange = { utrNumber = it },
+                                enabled = hasUploadedScreenshot,
+                                isError = isDuplicateUtr,
                                 label = { Text(if (ocrDetectedUtr != null && utrNumber == ocrDetectedUtr) "✅ UTR (Auto)" else strings.utrHint) },
-                                leadingIcon = { Icon(Icons.Default.ReceiptLong, contentDescription = null, tint = if (utrNumber.isNotBlank()) NeonGreen else GoldPrimary) },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Default.ReceiptLong,
+                                        contentDescription = null,
+                                        tint = if (isDuplicateUtr) NeonRed else if (utrNumber.isNotBlank()) NeonGreen else GoldPrimary
+                                    )
+                                },
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                 singleLine = true,
                                 colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = if (ocrDetectedUtr != null && utrNumber == ocrDetectedUtr) NeonGreen else GoldPrimary,
-                                    focusedLabelColor = if (ocrDetectedUtr != null && utrNumber == ocrDetectedUtr) NeonGreen else GoldPrimary,
-                                    unfocusedBorderColor = if (ocrDetectedUtr != null && utrNumber == ocrDetectedUtr) NeonGreen.copy(alpha = 0.8f) else DarkBorder
+                                    focusedBorderColor = if (isDuplicateUtr) NeonRed else if (ocrDetectedUtr != null && utrNumber == ocrDetectedUtr) NeonGreen else GoldPrimary,
+                                    focusedLabelColor = if (isDuplicateUtr) NeonRed else if (ocrDetectedUtr != null && utrNumber == ocrDetectedUtr) NeonGreen else GoldPrimary,
+                                    unfocusedBorderColor = if (isDuplicateUtr) NeonRed else if (ocrDetectedUtr != null && utrNumber == ocrDetectedUtr) NeonGreen.copy(alpha = 0.8f) else DarkBorder
                                 ),
                                 modifier = Modifier
                                     .weight(1f)
@@ -1575,20 +1684,27 @@ fun DepositTab(
                                 onClick = {
                                     val clip = clipboardManager.getText()?.text.orEmpty()
                                     val digitsOnly = clip.filter { it.isDigit() }
-                                    if (digitsOnly.length >= 12) {
-                                        utrNumber = digitsOnly.take(12)
-                                        Toast.makeText(context, "UTR Pasted: $utrNumber", Toast.LENGTH_SHORT).show()
-                                    } else if (clip.isNotBlank()) {
-                                        utrNumber = clip.trim()
-                                        Toast.makeText(context, "Pasted: $utrNumber", Toast.LENGTH_SHORT).show()
+                                    val nextUtr = if (digitsOnly.length >= 12) digitsOnly.take(12) else clip.trim()
+                                    if (nextUtr.isNotBlank()) {
+                                        utrNumber = nextUtr
+                                        if (repository.isUtrAlreadySubmitted(nextUtr)) {
+                                            statusMessage = "⚠️ UTR already submit"
+                                            Toast.makeText(context, "UTR already submit", Toast.LENGTH_LONG).show()
+                                        } else {
+                                            Toast.makeText(context, "UTR Pasted: $utrNumber", Toast.LENGTH_SHORT).show()
+                                        }
                                     }
                                 },
-                                colors = ButtonDefaults.buttonColors(containerColor = DarkSurfaceVariant),
+                                enabled = hasUploadedScreenshot,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = DarkSurfaceVariant,
+                                    disabledContainerColor = DarkSurfaceVariant.copy(alpha = 0.45f)
+                                ),
                                 shape = RoundedCornerShape(8.dp),
-                                border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.5f)),
+                                border = BorderStroke(1.dp, GoldPrimary.copy(alpha = if (hasUploadedScreenshot) 0.5f else 0.2f)),
                                 modifier = Modifier.height(54.dp)
                             ) {
-                                Text("PASTE", color = GoldLight, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                Text("PASTE", color = if (hasUploadedScreenshot) GoldLight else TextMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                             }
                         }
 
@@ -1596,13 +1712,24 @@ fun DepositTab(
 
                         Button(
                             onClick = {
-                                if (utrNumber.length >= 8) {
+                                if (!hasUploadedScreenshot) {
+                                    statusMessage = "📸 Pehle payment screenshot photo upload karein."
+                                    Toast.makeText(context, "Pehle photo upload karein", Toast.LENGTH_SHORT).show()
+                                    return@Button
+                                }
+                                if (repository.isUtrAlreadySubmitted(utrNumber)) {
+                                    statusMessage = "⚠️ UTR already submit"
+                                    Toast.makeText(context, "UTR already submit", Toast.LENGTH_LONG).show()
+                                    return@Button
+                                }
+                                if (utrNumber.trim().length >= 8) {
                                     val success = repository.depositViaGateway(
                                         amount = depositAmount,
                                         utrNumber = utrNumber,
                                         paymentMethod = "UPI (BharatPe Gateway)",
                                         receiptImageBase64 = uploadedReceiptBase64,
-                                        userRemark = paymentRemark
+                                        userRemark = paymentRemark,
+                                        requireScreenshot = true
                                     )
                                     if (success) {
                                         triggerDepositGmailAlert()
@@ -1616,24 +1743,36 @@ fun DepositTab(
                                         uploadedReceiptBase64 = ""
                                         uploadedReceiptBitmap = null
                                     } else {
-                                        statusMessage = "Failed to submit. Please check details."
+                                        val errMsg = repository.lastDepositError.ifBlank { "Failed to submit. Please check details." }
+                                        statusMessage = "⚠️ $errMsg"
+                                        Toast.makeText(context, errMsg, Toast.LENGTH_LONG).show()
                                     }
                                 } else {
-                                    repository.depositViaGateway(
-                                        amount = depositAmount,
-                                        utrNumber = utrNumber,
-                                        paymentMethod = "UPI (BharatPe Gateway)",
-                                        receiptImageBase64 = uploadedReceiptBase64,
-                                        userRemark = paymentRemark
-                                    )
                                     statusMessage = "Please enter valid 12-digit UTR number"
+                                    Toast.makeText(context, "Please enter valid 12-digit UTR number", Toast.LENGTH_SHORT).show()
                                 }
                             },
-                            colors = ButtonDefaults.buttonColors(containerColor = NeonGreen),
+                            enabled = hasUploadedScreenshot && !isDuplicateUtr,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = NeonGreen,
+                                disabledContainerColor = if (isDuplicateUtr) NeonRed.copy(alpha = 0.25f) else DarkSurfaceVariant
+                            ),
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.fillMaxWidth().height(50.dp).testTag("submit_deposit_button")
                         ) {
-                            Text("${strings.confirmDeposit} (₹${depositAmount.toInt()})", color = DarkBackground, fontWeight = FontWeight.Black)
+                            Text(
+                                text = when {
+                                    !hasUploadedScreenshot -> "📸 PEHLE PHOTO UPLOAD KAREIN"
+                                    isDuplicateUtr -> "⚠️ UTR ALREADY SUBMIT"
+                                    else -> "${strings.confirmDeposit} (₹${depositAmount.toInt()})"
+                                },
+                                color = when {
+                                    !hasUploadedScreenshot -> TextSecondary
+                                    isDuplicateUtr -> NeonRed
+                                    else -> DarkBackground
+                                },
+                                fontWeight = FontWeight.Black
+                            )
                         }
                     }
 
@@ -2920,6 +3059,8 @@ fun PassbookTab(
     userMobile: String,
     userName: String = "Player",
     userId: String = "",
+    currentDepositBalance: Double? = null,
+    currentTotalWalletBalance: Double? = null,
     repository: GameRepository? = null,
     selectedFilter: String = "DEP_WITHDRAW",
     onFilterChange: (String) -> Unit = {},
@@ -3255,6 +3396,10 @@ fun PassbookTab(
                     txn = txn,
                     strings = strings,
                     canUploadScreenshot = repository != null && txn.type == TransactionType.DEPOSIT,
+                    playerName = userName.ifBlank { txn.userName },
+                    playerId = userId,
+                    currentDepositBalance = currentDepositBalance,
+                    currentTotalWalletBalance = currentTotalWalletBalance,
                     onViewScreenshot = { b64 -> previewReceiptBase64 = b64 },
                     onUploadScreenshot = { txnId ->
                         uploadTargetTxnId = txnId
@@ -3325,9 +3470,14 @@ fun PassbookCard(
     txn: TransactionRecord,
     strings: LocalizedStrings = LocalAppStrings.current,
     canUploadScreenshot: Boolean = false,
+    playerName: String = txn.userName,
+    playerId: String = "",
+    currentDepositBalance: Double? = null,
+    currentTotalWalletBalance: Double? = null,
     onViewScreenshot: (String) -> Unit = {},
     onUploadScreenshot: (String) -> Unit = {}
 ) {
+    val cardContext = LocalContext.current
     val isRefundEntry = txn.id.startsWith("REF-", ignoreCase = true) ||
         txn.paymentMethod.contains("Refund", ignoreCase = true) ||
         txn.remarks.startsWith("REFUND:", ignoreCase = true)
@@ -3544,6 +3694,81 @@ fun PassbookCard(
                 value = effectiveAgentRemark,
                 valueColor = if (txn.status == TransactionStatus.REJECTED) NeonRed else TextPrimary
             )
+
+            // 1-Tap Official PDF Proof Receipt for Deposit / Withdrawal / Refund
+            if (txn.type == TransactionType.DEPOSIT || txn.type == TransactionType.WITHDRAWAL || isRefundEntry) {
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            val res = StatementExporter.generateAndSaveTransactionReceiptPdf(
+                                context = cardContext,
+                                txn = txn,
+                                playerName = playerName,
+                                playerId = playerId,
+                                currentDepositBalance = currentDepositBalance,
+                                currentTotalWalletBalance = currentTotalWalletBalance
+                            )
+                            if (res.success) {
+                                Toast.makeText(cardContext, "✅ Receipt PDF Saved: ${res.savedLocationLabel}", Toast.LENGTH_SHORT).show()
+                                StatementExporter.openExportedFile(cardContext, res)
+                            } else {
+                                Toast.makeText(cardContext, "❌ ${res.errorMessage ?: "PDF failed"}", Toast.LENGTH_LONG).show()
+                            }
+                        },
+                        border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.85f)),
+                        colors = ButtonDefaults.outlinedButtonColors(containerColor = GoldPrimary.copy(alpha = 0.12f)),
+                        shape = RoundedCornerShape(8.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("download_receipt_pdf_${txn.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.PictureAsPdf,
+                            contentDescription = "Download PDF Receipt",
+                            tint = GoldLight,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Download PDF Receipt", color = GoldLight, fontWeight = FontWeight.Black, fontSize = 11.sp, maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val res = StatementExporter.generateAndSaveTransactionReceiptPdf(
+                                context = cardContext,
+                                txn = txn,
+                                playerName = playerName,
+                                playerId = playerId,
+                                currentDepositBalance = currentDepositBalance,
+                                currentTotalWalletBalance = currentTotalWalletBalance
+                            )
+                            if (res.success) {
+                                StatementExporter.shareExportedFile(cardContext, res, "Payment Proof Receipt - ${txn.id}")
+                            } else {
+                                Toast.makeText(cardContext, "❌ ${res.errorMessage ?: "PDF failed"}", Toast.LENGTH_LONG).show()
+                            }
+                        },
+                        border = BorderStroke(1.dp, NeonGreen.copy(alpha = 0.7f)),
+                        shape = RoundedCornerShape(8.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("share_receipt_pdf_${txn.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Share,
+                            contentDescription = "Share PDF Receipt",
+                            tint = NeonGreen,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
         }
     }
 }

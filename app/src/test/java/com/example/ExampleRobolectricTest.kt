@@ -3305,5 +3305,120 @@ class ExampleRobolectricTest {
     assert(com.example.R.drawable.img_trx_win_logo != 0)
     assert(com.example.R.drawable.img_moto_racing_logo != 0)
   }
+
+  @Test
+  fun singleTransactionDepositProofPdfExportsSuccessfully() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val txn = com.example.model.TransactionRecord(
+      id = "DEP-PROOF-1001",
+      userName = "Rohan Sharma",
+      userMobile = "9876543210",
+      type = com.example.model.TransactionType.DEPOSIT,
+      amount = 500.0,
+      status = com.example.model.TransactionStatus.APPROVED,
+      paymentMethod = "UPI (PhonePe)",
+      utrNumber = "432198765432",
+      upiId = "abhi12015@fam",
+      agentRemark = "Credited to wallet",
+      timestamp = 1734768000000L
+    )
+
+    val hash1 = com.example.util.StatementExporter.buildTransactionProofHash(txn)
+    val hash2 = com.example.util.StatementExporter.buildTransactionProofHash(txn)
+    assertEquals(16, hash1.length)
+    assertEquals(hash1, hash2)
+    assert(hash1.all { it in '0'..'9' || it in 'A'..'F' })
+
+    val proofText = com.example.util.StatementExporter.buildTransactionProofText(
+      txn = txn,
+      playerName = "Rohan Sharma",
+      playerId = "USR-901",
+      merchantUpiId = "abhi12015@fam",
+      currentWalletBalance = 1250.0
+    )
+    assert(proofText.contains("SUCCESS (CREDITED)"))
+    assert(proofText.contains("500.00"))
+    assert(proofText.contains("432198765432"))
+    assert(proofText.contains("DEP-PROOF-1001"))
+    assert(proofText.contains("9876543210"))
+    assert(proofText.contains(hash1))
+    assert(proofText.contains("1,250.00") || proofText.contains("1250.00"))
+
+    val exportResult = com.example.util.StatementExporter.generateAndSaveTransactionReceiptPdf(
+      context = context,
+      txn = txn,
+      playerName = "Rohan Sharma",
+      playerId = "USR-901",
+      merchantUpiId = "abhi12015@fam",
+      currentDepositBalance = 750.0,
+      currentTotalWalletBalance = 1250.0
+    )
+    assertEquals(true, exportResult.success)
+    assertEquals("application/pdf", exportResult.mimeType)
+    assert(exportResult.fileName.contains("RECEIPT"))
+    assert(exportResult.cacheFile != null && exportResult.cacheFile!!.exists() && exportResult.cacheFile!!.length() > 0L)
+    val pdfContent = exportResult.cacheFile!!.readText(Charsets.US_ASCII)
+    assert(pdfContent.startsWith("%PDF-"))
+    assert(pdfContent.contains("%%EOF"))
+    assert(pdfContent.contains("DEP-PROOF-1001"))
+    assert(pdfContent.contains("432198765432"))
+    assert(pdfContent.contains(hash1))
+  }
+
+  @Test
+  fun aviatorMultiplierColorThresholdIsWhiteAt150AndGreenAt151() {
+    assertEquals(false, com.example.ui.screens.aviatorIsGreenMultiplier(1.00))
+    assertEquals(false, com.example.ui.screens.aviatorIsGreenMultiplier(1.49))
+    assertEquals(false, com.example.ui.screens.aviatorIsGreenMultiplier(1.50))
+    assertEquals(false, com.example.ui.screens.aviatorIsGreenMultiplier(1.504))
+    assertEquals(true, com.example.ui.screens.aviatorIsGreenMultiplier(1.505))
+    assertEquals(true, com.example.ui.screens.aviatorIsGreenMultiplier(1.51))
+    assertEquals(true, com.example.ui.screens.aviatorIsGreenMultiplier(2.00))
+    assertEquals(androidx.compose.ui.graphics.Color.White, com.example.ui.screens.aviatorMultiplierColor(1.50))
+    assertEquals(com.example.ui.theme.NeonGreen, com.example.ui.screens.aviatorMultiplierColor(1.51))
+    assertEquals(com.example.ui.theme.NeonGreen, com.example.ui.screens.aviatorMultiplierColor(10.00))
+    assertEquals(com.example.ui.theme.NeonGreen, com.example.ui.screens.aviatorMultiplierColor(100.00))
+  }
+
+  @Test
+  fun depositRequiresScreenshotAndBlocksDuplicateUtr() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val repo = GameRepository.getInstance(context)
+    val uniqueUtr = "998877665544"
+
+    // 1. Direct UTR submit without screenshot must be blocked
+    val noPhotoOk = repo.depositViaGateway(
+      amount = 500.0,
+      utrNumber = uniqueUtr,
+      paymentMethod = "UPI (BharatPe Gateway)",
+      receiptImageBase64 = "",
+      requireScreenshot = true
+    )
+    assertEquals(false, noPhotoOk)
+    assert(repo.lastDepositError.contains("photo", ignoreCase = true))
+
+    // 2. Submit with screenshot + unique UTR succeeds
+    val firstOk = repo.depositViaGateway(
+      amount = 500.0,
+      utrNumber = uniqueUtr,
+      paymentMethod = "UPI (BharatPe Gateway)",
+      receiptImageBase64 = "data:image/jpeg;base64,VALIDPROOFIMAGE",
+      requireScreenshot = true
+    )
+    assertEquals(true, firstOk)
+    assertEquals(true, repo.isUtrAlreadySubmitted(uniqueUtr))
+    assertEquals(true, repo.isUtrAlreadySubmitted(" 9988-7766-5544 "))
+
+    // 3. Same UTR submitted again must be blocked with exact "UTR already submit" error
+    val dupOk = repo.depositViaGateway(
+      amount = 500.0,
+      utrNumber = " $uniqueUtr ",
+      paymentMethod = "UPI (BharatPe Gateway)",
+      receiptImageBase64 = "data:image/jpeg;base64,ANOTHERPROOF",
+      requireScreenshot = true
+    )
+    assertEquals(false, dupOk)
+    assertEquals("UTR already submit", repo.lastDepositError)
+  }
 }
 

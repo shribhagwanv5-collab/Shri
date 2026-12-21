@@ -107,11 +107,14 @@ class AdminPaymentMonitorService : Service() {
         if (collectGameAlertsJob == null || collectGameAlertsJob?.isActive != true) {
             collectGameAlertsJob = serviceScope.launch {
                 repository.playerGameAlertEvents.collect { event ->
-                    PaymentRingtonePlayer.playPlayerGameAlertRingtone(
-                        context = applicationContext,
-                        eventId = event.eventId
-                    )
-                    showIncomingPlayerGameNotification(event)
+                    val cfg = PaymentRingtonePlayer.refreshConfig(applicationContext)
+                    if (cfg.gameEntryAlertEnabled) {
+                        PaymentRingtonePlayer.playPlayerGameAlertRingtone(
+                            context = applicationContext,
+                            eventId = event.eventId
+                        )
+                        showIncomingPlayerGameNotification(event)
+                    }
                 }
             }
         }
@@ -207,7 +210,7 @@ class AdminPaymentMonitorService : Service() {
         return NotificationCompat.Builder(this, CHANNEL_MONITOR_ID)
             .setSmallIcon(R.drawable.ic_club51_icon_fg)
             .setContentTitle("51CLUB Admin Live • Monitor ON")
-            .setContentText("QR payment & player game entry aate hi '$songName' bajega")
+            .setContentText("QR / Add Money payment aate hi '$songName' bajega")
             .setOngoing(true)
             .setSilent(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)

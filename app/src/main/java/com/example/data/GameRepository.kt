@@ -237,6 +237,7 @@ class GameRepository private constructor(private val context: Context) {
         fromCloudSnapshot: Boolean = false
     ) {
         if (!isAdminMonitorOnly) return
+        if (!com.example.util.PaymentRingtonePlayer.refreshConfig(context.applicationContext).gameEntryAlertEnabled) return
         val cleanMobile = userMobile.trim()
         val cleanName = userName.trim().ifBlank { "Player" }
         val cleanGame = gameName.trim()
@@ -417,12 +418,37 @@ class GameRepository private constructor(private val context: Context) {
         }
     }
 
+    internal fun shouldEmitDepositNotificationForTxn(txn: TransactionRecord): Boolean {
+        if (txn.type != TransactionType.DEPOSIT) return false
+        val idUpper = txn.id.uppercase(java.util.Locale.US)
+        if (idUpper.startsWith("BET-") ||
+            idUpper.startsWith("WIN-") ||
+            idUpper.startsWith("GAME-") ||
+            idUpper.startsWith("REF-") ||
+            idUpper.startsWith("ADM-") ||
+            idUpper.startsWith("BON-") ||
+            idUpper.startsWith("WDR-")
+        ) {
+            return false
+        }
+        val methodLower = txn.paymentMethod.lowercase(java.util.Locale.US)
+        if (methodLower.contains("game") ||
+            methodLower.contains("aviator") ||
+            methodLower.contains("refund") ||
+            methodLower.contains("bonus") ||
+            methodLower.contains("payout")
+        ) {
+            return false
+        }
+        return true
+    }
+
     private fun maybeEmitPaymentRingtoneForTxn(
         txn: TransactionRecord,
         prevStatus: TransactionStatus?,
         fromCloudSnapshot: Boolean = false
     ) {
-        if (txn.type != TransactionType.DEPOSIT) return
+        if (!shouldEmitDepositNotificationForTxn(txn)) return
         val adminMode = isAdminMonitorOnly
         val activeUserMobile = _currentUser.value?.mobileNumber.orEmpty()
 
@@ -3445,8 +3471,15 @@ class GameRepository private constructor(private val context: Context) {
             val id = doc.id
             val userName = doc.getString("userName") ?: "Player"
             val userMobile = doc.getString("userMobile") ?: ""
-            val typeStr = doc.getString("type") ?: "DEPOSIT"
-            val type = try { TransactionType.valueOf(typeStr) } catch (_: Exception) { TransactionType.DEPOSIT }
+            val typeStr = doc.getString("type")?.trim().orEmpty()
+            val type = when {
+                typeStr.isNotEmpty() -> try { TransactionType.valueOf(typeStr) } catch (_: Exception) { return null }
+                id.startsWith("BET-", ignoreCase = true) -> TransactionType.GAME_BET
+                id.startsWith("WIN-", ignoreCase = true) -> TransactionType.GAME_WIN
+                id.startsWith("WDR-", ignoreCase = true) -> TransactionType.WITHDRAWAL
+                id.startsWith("DEP-", ignoreCase = true) -> TransactionType.DEPOSIT
+                else -> return null
+            }
             val amount = doc.getDouble("amount") ?: 0.0
             val statusStr = doc.getString("status") ?: "PENDING"
             val status = try { TransactionStatus.valueOf(statusStr) } catch (_: Exception) { TransactionStatus.PENDING }

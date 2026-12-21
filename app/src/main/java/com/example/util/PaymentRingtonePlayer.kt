@@ -31,7 +31,7 @@ enum class PaymentRingtoneMode(val key: String, val label: String) {
 
 data class PaymentRingtoneConfig(
     val isEnabled: Boolean = true,
-    val gameEntryAlertEnabled: Boolean = true,
+    val gameEntryAlertEnabled: Boolean = false,
     val mode: PaymentRingtoneMode = PaymentRingtoneMode.MOBILE_RINGTONE,
     val customUriString: String = "",
     val customDisplayName: String = "Mobile Default Ringtone"
@@ -78,8 +78,14 @@ object PaymentRingtonePlayer {
 
     fun refreshConfig(context: Context): PaymentRingtoneConfig {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        if (!prefs.getBoolean("migrated_game_alert_off_v1", false)) {
+            prefs.edit()
+                .putBoolean(KEY_GAME_ENTRY_ENABLED, false)
+                .putBoolean("migrated_game_alert_off_v1", true)
+                .apply()
+        }
         val enabled = prefs.getBoolean(KEY_ENABLED, true)
-        val gameEntryEnabled = prefs.getBoolean(KEY_GAME_ENTRY_ENABLED, true)
+        val gameEntryEnabled = prefs.getBoolean(KEY_GAME_ENTRY_ENABLED, false)
         val modeKey = prefs.getString(KEY_MODE, PaymentRingtoneMode.MOBILE_RINGTONE.key)
         val mode = PaymentRingtoneMode.entries.find { it.key == modeKey } ?: PaymentRingtoneMode.MOBILE_RINGTONE
         val uriStr = prefs.getString(KEY_CUSTOM_URI, "") ?: ""

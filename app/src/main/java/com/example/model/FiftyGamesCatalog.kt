@@ -33,6 +33,7 @@ object FiftyGamesCatalog {
 
     private val LUXURY_BACKDROPS_CASINO: IntArray = intArrayOf(
         R.drawable.img_lux_casino_royal_1797148937534,
+        R.drawable.img_lux_cards_art_1797886096495,
         R.drawable.img_luxury_poker_lounge_1796646848683,
         R.drawable.img_royal_rummy_logo,
         R.drawable.img_poker_roulette_logo,
@@ -41,23 +42,27 @@ object FiftyGamesCatalog {
         R.drawable.img_casino_blackjack_1794538688786,
         R.drawable.img_casino_andar_bahar_1794538688244,
         R.drawable.img_luxury_salon_prive_1796646848083,
+        R.drawable.img_lux_dragongems_art_1797886097808,
         R.drawable.img_club51_luxury_seal_1796646848497
     )
 
     private val LUXURY_BACKDROPS_CRASH: IntArray = intArrayOf(
         R.drawable.img_turbo_jetx_logo,
         R.drawable.img_carx_logo,
+        R.drawable.img_lux_moto_art_1797886097060,
         R.drawable.img_lux_crash_jet_1797148936428,
         R.drawable.img_eagle_aviator_logo_1796395365405,
         R.drawable.img_spaceman_logo,
         R.drawable.img_trainx_logo,
         R.drawable.img_car_racing_aviator_1797055157170,
         R.drawable.img_limbo_91_logo_1796400496085,
+        R.drawable.img_lux_vortex_art_1797886094808,
         R.drawable.img_club51_luxury_seal_1796646848497
     )
 
     private val LUXURY_BACKDROPS_WHEEL: IntArray = intArrayOf(
         R.drawable.img_lux_fortune_wheel_1797148938386,
+        R.drawable.img_lux_vortex_art_1797886094808,
         R.drawable.img_tornado_roulette_logo,
         R.drawable.img_mini_roulette_logo,
         R.drawable.img_luxury_salon_prive_1796646848083,
@@ -67,15 +72,18 @@ object FiftyGamesCatalog {
 
     private val LUXURY_BACKDROPS_VAULT: IntArray = intArrayOf(
         R.drawable.img_lux_mines_vault_1797148938415,
+        R.drawable.img_lux_dragongems_art_1797886097808,
         R.drawable.img_daman_tower_logo_1796614555674,
         R.drawable.img_plinko_91_logo_1796400496926,
         R.drawable.img_angpt_luxury_logo_1795573842792,
         R.drawable.img_daman_fishing_logo_1796614556881,
+        R.drawable.img_lux_lottery_art_1797886096839,
         R.drawable.img_club51_luxury_seal_1796646848497
     )
 
     private val LUXURY_BACKDROPS_ARENA: IntArray = intArrayOf(
         R.drawable.img_lux_sports_dice_1797148939822,
+        R.drawable.img_lux_lottery_art_1797886096839,
         R.drawable.img_dice_91_logo_1796400496843,
         R.drawable.img_daman_jhandi_munda_logo_1796614556503,
         R.drawable.img_hot_cricket_logo,
@@ -112,7 +120,7 @@ object FiftyGamesCatalog {
         FiftyGameDef("g50_01", 1, "Turbo Jet X VIP", "Supersonic gold jet multiplier • Cashout before Mach burst", "CRASH", "50X JET ✈️", FiftyGameEngineType.CRASH_MULTIPLIER, 0xFFFFD54F, 0xFF0D1B2A, 0xFF2B200B, R.drawable.img_g50_01, R.drawable.img_turbo_jetx_logo, "✈", "1,420 Live"),
         FiftyGameDef("g50_02", 2, "Monaco Hyper Drift", "Midnight gold supercar drift • Instant Nitro exit", "CRASH", "DRIFT 🏎️", FiftyGameEngineType.CRASH_MULTIPLIER, 0xFFFFB300, 0xFF1A0B2E, 0xFF3D2209, R.drawable.img_g50_02, R.drawable.img_carx_logo, "🏎", "1,850 Live"),
         FiftyGameDef("g50_03", 3, "Dubai Gold Rocket", "Orbital gold booster flight • Auto cashout up to 99x", "CRASH", "99X 🚀", FiftyGameEngineType.CRASH_MULTIPLIER, 0xFFFFD200, 0xFF0F2027, 0xFF2D2208, R.drawable.img_g50_03, R.drawable.img_lux_crash_jet_1797148936428, "🚀", "2,110 Live"),
-        FiftyGameDef("g50_04", 4, "Bellagio Nitro GP", "Luxury superbike highway surge • Dual nitro boost", "CRASH", "MOTO 🏍️", FiftyGameEngineType.CRASH_MULTIPLIER, 0xFFFF8A65, 0xFF140B0B, 0xFF3A1C12, R.drawable.img_g50_04, R.drawable.img_car_racing_aviator_1797055157170, "🏍", "1,190 Live"),
+        FiftyGameDef("g50_04", 4, "Bellagio Nitro GP", "Luxury superbike highway surge • Dual nitro boost", "CRASH", "MOTO 🏍️", FiftyGameEngineType.CRASH_MULTIPLIER, 0xFFFF8A65, 0xFF140B0B, 0xFF3A1C12, R.drawable.img_g50_04, R.drawable.img_lux_moto_art_1797886097060, "🏍", "1,190 Live"),
         FiftyGameDef("g50_05", 5, "Imperial Falcon X", "Royal golden falcon climb • Rapid VIP cashout", "CRASH", "FALCON 🦅", FiftyGameEngineType.CRASH_MULTIPLIER, 0xFF00E676, 0xFF071E17, 0xFF114B3A, R.drawable.img_g50_05, R.drawable.img_eagle_aviator_logo_1796395365405, "🦅", "960 Live"),
         FiftyGameDef("g50_06", 6, "Sovereign Comet 99", "Blazing gold meteor curve • Live VIP multiplier", "CRASH", "COMET ☄️", FiftyGameEngineType.CRASH_MULTIPLIER, 0xFF4CC9F0, 0xFF0A1128, 0xFF1E3888, R.drawable.img_g50_06, R.drawable.img_spaceman_logo, "☄", "1,080 Live"),
         FiftyGameDef("g50_07", 7, "Obsidian Cyber Wing", "Stealth carbon wing glide • Zero lag cashout", "CRASH", "CYBER 🛸", FiftyGameEngineType.CRASH_MULTIPLIER, 0xFFFF9E00, 0xFF1F1135, 0xFF431259, R.drawable.img_g50_07, R.drawable.img_limbo_91_logo_1796400496085, "🛸", "890 Live"),
@@ -123,10 +131,10 @@ object FiftyGamesCatalog {
         // 11..20 Luxury Casino & Card Tables
         FiftyGameDef("g50_11", 11, "Royal Flush Privé", "Draw Ace-to-King gold cards • Beat VIP Dealer", "CASINO", "FLUSH ♠️", FiftyGameEngineType.CARD_SHOWDOWN, 0xFFFFD54F, 0xFF0D1B2A, 0xFF261D0A, R.drawable.img_g50_11, R.drawable.img_luxury_poker_lounge_1796646848683, "♠", "1,340 Live"),
         FiftyGameDef("g50_12", 12, "Maharaja Patti VIP", "Royal Indian 3-Card Showdown • Instant 2x–5x", "CASINO", "PATTI 👑", FiftyGameEngineType.CARD_SHOWDOWN, 0xFFFF6E9C, 0xFF1A0B2E, 0xFF3B185F, R.drawable.img_g50_12, R.drawable.img_lux_casino_royal_1797148937534, "♛", "2,040 Live"),
-        FiftyGameDef("g50_13", 13, "Emperor Dragon Tiger", "Fast 1-Card Luxury Duel • Dragon, Tiger or Tie 8x", "CASINO", "D vs T 🐉", FiftyGameEngineType.CARD_SHOWDOWN, 0xFFFFD200, 0xFF0F2027, 0xFF2B2009, R.drawable.img_g50_13, R.drawable.img_daman_hilo_logo_1796614556520, "🐉", "2,560 Live"),
+        FiftyGameDef("g50_13", 13, "Emperor Dragon Tiger", "Fast 1-Card Luxury Duel • Dragon, Tiger or Tie 8x", "CASINO", "D vs T 🐉", FiftyGameEngineType.CARD_SHOWDOWN, 0xFFFFD200, 0xFF0F2027, 0xFF2B2009, R.drawable.img_g50_13, R.drawable.img_lux_dragongems_art_1797886097808, "🐉", "2,560 Live"),
         FiftyGameDef("g50_14", 14, "Macau Gold Baccarat", "Player vs Banker Salon Privé • Tie pays 8x", "CASINO", "BACCARAT 💎", FiftyGameEngineType.CARD_SHOWDOWN, 0xFFFFD54F, 0xFF140B0B, 0xFF3A2412, R.drawable.img_g50_14, R.drawable.img_casino_speed_baccarat_1794538687783, "♦", "1,490 Live"),
         FiftyGameDef("g50_15", 15, "Bellagio Blackjack 21", "Closest to 21 instant showdown • 2.5x Blackjack", "CASINO", "21 VIP 🃏", FiftyGameEngineType.CARD_SHOWDOWN, 0xFF00E676, 0xFF071E17, 0xFF114B3A, R.drawable.img_g50_15, R.drawable.img_casino_blackjack_1794538688786, "♣", "1,720 Live"),
-        FiftyGameDef("g50_16", 16, "Crown Joker 777", "Wild Joker gold draw • Triple 777 VIP bonus", "CASINO", "777 👑", FiftyGameEngineType.CARD_SHOWDOWN, 0xFF4CC9F0, 0xFF0A1128, 0xFF1E3888, R.drawable.img_g50_16, R.drawable.img_poker_roulette_logo, "7", "1,110 Live"),
+        FiftyGameDef("g50_16", 16, "Crown Joker 777", "Wild Joker gold draw • Triple 777 VIP bonus", "CASINO", "777 👑", FiftyGameEngineType.CARD_SHOWDOWN, 0xFF4CC9F0, 0xFF0A1128, 0xFF1E3888, R.drawable.img_g50_16, R.drawable.img_lux_cards_art_1797886096495, "7", "1,110 Live"),
         FiftyGameDef("g50_17", 17, "Venetian Ace War", "High Card War against House • Instant double", "CASINO", "WAR ⚔️", FiftyGameEngineType.CARD_SHOWDOWN, 0xFFFF9E00, 0xFF1F1135, 0xFF431259, R.drawable.img_g50_17, R.drawable.img_royal_rummy_logo, "⚔", "920 Live"),
         FiftyGameDef("g50_18", 18, "Palais Imperial Rummy", "Luxury 3-Card Sequence Clash • Win up to 4x pot", "CASINO", "RUMMY 🃏", FiftyGameEngineType.CARD_SHOWDOWN, 0xFFF0EBD8, 0xFF0D1321, 0xFF1D2D44, R.drawable.img_g50_18, R.drawable.img_casino_andar_bahar_1794538688244, "♥", "1,880 Live"),
         FiftyGameDef("g50_19", 19, "Spade Monarch Club", "Pick Black Spade or Red Heart • 2x VIP table", "CASINO", "SPADE ♠️", FiftyGameEngineType.CARD_SHOWDOWN, 0xFFFFD166, 0xFF220901, 0xFF621708, R.drawable.img_g50_19, R.drawable.img_luxury_poker_lounge_1796646848683, "♠", "1,020 Live"),
@@ -141,19 +149,19 @@ object FiftyGamesCatalog {
         FiftyGameDef("g50_26", 26, "Sovereign Crown Spin", "Royal Crown Wheel • Spin for 2x, 3x, 5x & 10x", "CASINO", "CROWN 👑", FiftyGameEngineType.FORTUNE_WHEEL, 0xFF4CC9F0, 0xFF0A1128, 0xFF1E3888, R.drawable.img_g50_26, R.drawable.img_luxury_salon_prive_1796646848083, "👑", "1,120 Live"),
         FiftyGameDef("g50_27", 27, "Emerald VIP Roulette", "Obsidian Emerald Wheel • Instant Salon Privé spin", "CASINO", "EMERALD 💚", FiftyGameEngineType.FORTUNE_WHEEL, 0xFF00E676, 0xFF0C1E14, 0xFF1E4A32, R.drawable.img_g50_27, R.drawable.img_mini_roulette_logo, "❖", "940 Live"),
         FiftyGameDef("g50_28", 28, "Starlight Gold Wheel", "Cosmic Gold Star Multiplier Wheel • Quick spin", "CASINO", "STAR ⭐", FiftyGameEngineType.FORTUNE_WHEEL, 0xFFF0EBD8, 0xFF0D1321, 0xFF1D2D44, R.drawable.img_g50_28, R.drawable.img_lux_fortune_wheel_1797148938386, "★", "1,080 Live"),
-        FiftyGameDef("g50_29", 29, "Imperial Vortex 500X", "Spinning Vortex Jackpot • Up to 10x instant win", "CASINO", "VORTEX 🌀", FiftyGameEngineType.FORTUNE_WHEEL, 0xFFFFD166, 0xFF220901, 0xFF621708, R.drawable.img_g50_29, R.drawable.img_tornado_roulette_logo, "🌀", "1,360 Live"),
+        FiftyGameDef("g50_29", 29, "Imperial Vortex 500X", "Spinning Vortex Jackpot • Up to 10x instant win", "CASINO", "VORTEX 🌀", FiftyGameEngineType.FORTUNE_WHEEL, 0xFFFFD166, 0xFF220901, 0xFF621708, R.drawable.img_g50_29, R.drawable.img_lux_vortex_art_1797886094808, "🌀", "1,360 Live"),
         FiftyGameDef("g50_30", 30, "Grand Compass Casino", "Four-Winds Gold Fortune Wheel • 5x Sovereign Gold", "CASINO", "COMPASS 🧭", FiftyGameEngineType.FORTUNE_WHEEL, 0xFF00A6FB, 0xFF051923, 0xFF003554, R.drawable.img_g50_30, R.drawable.img_casino_lightning_roulette_1794538688146, "🧭", "790 Live"),
 
         // 31..40 Luxury Bullion Vaults & Mines
         FiftyGameDef("g50_31", 31, "Swiss Ruby Mines", "5x5 Ruby Vault Minefield • Cashout gems anytime", "CASINO", "MINES 💎", FiftyGameEngineType.GRID_MINES, 0xFFFFD54F, 0xFF15120A, 0xFF3A2B11, R.drawable.img_g50_31, R.drawable.img_lux_mines_vault_1797148938415, "💎", "2,190 Live"),
         FiftyGameDef("g50_32", 32, "Sovereign Pirate Vault", "25-Tile Gold Treasure Vault • Dodge Skull Traps", "SKILL", "VAULT 🏴‍☠️", FiftyGameEngineType.GRID_MINES, 0xFFFF2A85, 0xFF1A0B2E, 0xFF3B185F, R.drawable.img_g50_32, R.drawable.img_daman_tower_logo_1796614555674, "🗝", "1,320 Live"),
-        FiftyGameDef("g50_33", 33, "Cartier Crystal Rush", "Tap cut diamonds to stack multipliers up to 25x", "CASINO", "CRYSTAL 🔮", FiftyGameEngineType.GRID_MINES, 0xFFFFD200, 0xFF0F2027, 0xFF203A43, R.drawable.img_g50_33, R.drawable.img_plinko_91_logo_1796400496926, "💠", "1,470 Live"),
+        FiftyGameDef("g50_33", 33, "Cartier Crystal Rush", "Tap cut diamonds to stack multipliers up to 25x", "CASINO", "CRYSTAL 🔮", FiftyGameEngineType.GRID_MINES, 0xFFFFD200, 0xFF0F2027, 0xFF203A43, R.drawable.img_g50_33, R.drawable.img_lux_dragongems_art_1797886097808, "💠", "1,470 Live"),
         FiftyGameDef("g50_34", 34, "Bullion Tower Climb", "Climb safe 24K gold tiles • Instant cashout", "SKILL", "TOWER 🏰", FiftyGameEngineType.GRID_MINES, 0xFFFF4B2B, 0xFF140B0B, 0xFF3A1212, R.drawable.img_g50_34, R.drawable.img_daman_tower_logo_1796614555674, "🏰", "1,610 Live"),
         FiftyGameDef("g50_35", 35, "Vault Laser Grid", "Dodge Security Lasers inside the Gold Vault", "SKILL", "LASER ⚡", FiftyGameEngineType.GRID_MINES, 0xFF00E676, 0xFF071E17, 0xFF114B3A, R.drawable.img_g50_35, R.drawable.img_angpt_luxury_logo_1795573842792, "⚡", "990 Live"),
         FiftyGameDef("g50_36", 36, "Pharaoh Gold Tomb", "Ancient Pyramid Chests • Collect Scarab Bullion", "CASINO", "TOMB 🏺", FiftyGameEngineType.GRID_MINES, 0xFF4CC9F0, 0xFF0A1128, 0xFF1E3888, R.drawable.img_g50_36, R.drawable.img_lux_mines_vault_1797148938415, "🏺", "1,230 Live"),
         FiftyGameDef("g50_37", 37, "Obsidian Matrix 5x5", "Luxury Onyx Grid Tiles • Multipliers every tap", "SKILL", "MATRIX 🧩", FiftyGameEngineType.GRID_MINES, 0xFFFF9E00, 0xFF1F1135, 0xFF431259, R.drawable.img_g50_37, R.drawable.img_daman_fishing_logo_1796614556881, "❖", "1,150 Live"),
         FiftyGameDef("g50_38", 38, "Geneva Safe Cracker", "Crack Swiss Bank compartments • Avoid Alarm", "CASINO", "SAFE 🔐", FiftyGameEngineType.GRID_MINES, 0xFFF0EBD8, 0xFF0D1321, 0xFF1D2D44, R.drawable.img_g50_38, R.drawable.img_club51_luxury_seal_1796646848497, "🔐", "1,400 Live"),
-        FiftyGameDef("g50_39", 39, "Emerald Isle Gems", "Hidden Emerald & Sapphire tiles • Cashout anytime", "CASINO", "EMERALD 🌿", FiftyGameEngineType.GRID_MINES, 0xFFFFD166, 0xFF220901, 0xFF621708, R.drawable.img_g50_39, R.drawable.img_angpt_luxury_logo_1795573842792, "💚", "860 Live"),
+        FiftyGameDef("g50_39", 39, "Emerald Isle Gems", "Hidden Emerald & Sapphire tiles • Cashout anytime", "CASINO", "EMERALD 🌿", FiftyGameEngineType.GRID_MINES, 0xFFFFD166, 0xFF220901, 0xFF621708, R.drawable.img_g50_39, R.drawable.img_lux_dragongems_art_1797886097808, "💚", "860 Live"),
         FiftyGameDef("g50_40", 40, "Diamond Sweep Pro", "Classic Minesweeper VIP • Stack up to 25x win", "SKILL", "SWEEP 💣", FiftyGameEngineType.GRID_MINES, 0xFF00A6FB, 0xFF051923, 0xFF003554, R.drawable.img_g50_40, R.drawable.img_plinko_91_logo_1796400496926, "💣", "1,540 Live"),
 
         // 41..50 Luxury Sports, Trophy & Dice
@@ -254,8 +262,8 @@ object FiftyGamesCatalog {
         FiftyGameDef("g_nl_02", 252, "Sic Bo Dice", "Triple Casino Dice Roll • Big / Small & Lucky Sum 5x", "DICE_TABLE", "SIC BO 🐉", FiftyGameEngineType.DICE_ARENA, 0xFFEF4444, 0xFF2A080C, 0xFF5C0D18, R.drawable.img_nl_sic_bo_dice, R.drawable.img_casino_sic_bo_1794538689312, "🎲", "1,620 Live"),
         FiftyGameDef("g_nl_03", 253, "Craps", "Shooter 2-Dice Table • Pass 8-12, Seven 5x & Don't Pass", "DICE_TABLE", "CRAPS 🎯", FiftyGameEngineType.DICE_ARENA, 0xFF34D399, 0xFF052E16, 0xFF065F46, R.drawable.img_nl_craps, R.drawable.img_lux_sports_dice_1797148939822, "🎲", "1,290 Live"),
         FiftyGameDef("g_nl_04", 254, "Chuck-a-Luck", "Birdcage Brass Dice Tumbler • Pick Range or Lucky 7", "DICE_TABLE", "CAGE ⏳", FiftyGameEngineType.DICE_ARENA, 0xFFF59E0B, 0xFF1E1409, 0xFF451A03, R.drawable.img_nl_chuck_a_luck, R.drawable.img_daman_jhandi_munda_logo_1796614556503, "⏳", "910 Live"),
-        FiftyGameDef("g_nl_05", 255, "Keno", "10-Ball Lotto Grid • Tap Jewels & Cashout up to 25x", "DICE_TABLE", "KENO 🎱", FiftyGameEngineType.GRID_MINES, 0xFF38BDF8, 0xFF1E1B4B, 0xFF312E81, R.drawable.img_nl_keno, R.drawable.img_lux_mines_vault_1797148938415, "🎱", "1,410 Live"),
-        FiftyGameDef("g_nl_06", 256, "Bingo", "5x5 Royal Bingo Ticket • Reveal Stars & Win up to 25x", "DICE_TABLE", "BINGO 🎫", FiftyGameEngineType.GRID_MINES, 0xFFC084FC, 0xFF3B0764, 0xFF581C87, R.drawable.img_nl_bingo, R.drawable.img_club51_luxury_seal_1796646848497, "🎫", "1,340 Live"),
+        FiftyGameDef("g_nl_05", 255, "Keno", "10-Ball Lotto Grid • Tap Jewels & Cashout up to 25x", "DICE_TABLE", "KENO 🎱", FiftyGameEngineType.GRID_MINES, 0xFF38BDF8, 0xFF1E1B4B, 0xFF312E81, R.drawable.img_nl_keno, R.drawable.img_lux_lottery_art_1797886096839, "🎱", "1,410 Live"),
+        FiftyGameDef("g_nl_06", 256, "Bingo", "5x5 Royal Bingo Ticket • Reveal Stars & Win up to 25x", "DICE_TABLE", "BINGO 🎫", FiftyGameEngineType.GRID_MINES, 0xFFC084FC, 0xFF3B0764, 0xFF581C87, R.drawable.img_nl_bingo, R.drawable.img_lux_lottery_art_1797886096839, "🎫", "1,340 Live"),
         FiftyGameDef("g_nl_07", 257, "Plinko", "Glowing Neon Peg Pyramid • Safe Path Multipliers 25x", "DICE_TABLE", "PLINKO 🔵", FiftyGameEngineType.GRID_MINES, 0xFF00E5FF, 0xFF09152B, 0xFF0F294A, R.drawable.img_nl_plinko, R.drawable.img_plinko_91_logo_1796400496926, "🔵", "2,180 Live"),
         FiftyGameDef("g_nl_08", 258, "Wheel of Fortune", "8-Segment Prize Wheel • Spin for 2x, 3x, 5x & 10x", "DICE_TABLE", "WHEEL 🎡", FiftyGameEngineType.FORTUNE_WHEEL, 0xFFFBBF24, 0xFF111827, 0xFF374151, R.drawable.img_nl_wheel_of_fortune, R.drawable.img_lux_fortune_wheel_1797148938386, "🎡", "1,950 Live"),
         FiftyGameDef("g_nl_09", 259, "Hi-Lo", "High vs Low Card Showdown • Double or 8x Tie Bonus", "DICE_TABLE", "HI-LO 🃏", FiftyGameEngineType.CARD_SHOWDOWN, 0xFF10B981, 0xFF06281E, 0xFF064E3B, R.drawable.img_nl_hilo, R.drawable.img_daman_hilo_logo_1796614556520, "🃏", "1,560 Live"),
@@ -265,19 +273,19 @@ object FiftyGamesCatalog {
         FiftyGameDef("g_nl_13", 263, "Monopoly Live", "Board Fortune Wheel • Spin Crown & Chance 10x", "DICE_TABLE", "BOARD 🎩", FiftyGameEngineType.FORTUNE_WHEEL, 0xFF34D399, 0xFF064E3B, 0xFF047857, R.drawable.img_nl_monopoly_live, R.drawable.img_luxury_salon_prive_1796646848083, "🎩", "2,310 Live"),
         FiftyGameDef("g_nl_14", 264, "Crazy Time", "Electric Top-Slot Carnival Wheel • Bonus up to 10x", "DICE_TABLE", "CRAZY ⚡", FiftyGameEngineType.FORTUNE_WHEEL, 0xFFF472B6, 0xFF4A044E, 0xFF701A75, R.drawable.img_nl_crazy_time, R.drawable.img_casino_lightning_roulette_1794538688146, "⚡", "2,890 Live"),
         FiftyGameDef("g_nl_15", 265, "Lightning Roulette", "Struck Red & Black European Wheel • Up to 10x Flash", "DICE_TABLE", "FLASH ⚡", FiftyGameEngineType.FORTUNE_WHEEL, 0xFFFDE047, 0xFF11131C, 0xFF450A0A, R.drawable.img_nl_lightning_roulette, R.drawable.img_casino_lightning_roulette_1794538688146, "⚡", "2,120 Live"),
-        FiftyGameDef("g_nl_16", 266, "Mega Wheel", "Royal Purple Giant Wheel • Instant 2x–10x Win", "DICE_TABLE", "MEGA 👑", FiftyGameEngineType.FORTUNE_WHEEL, 0xFFA855F7, 0xFF1E1B4B, 0xFF4C1D95, R.drawable.img_nl_mega_wheel, R.drawable.img_casino_namaste_roulette_1794538689285, "👑", "1,830 Live"),
+        FiftyGameDef("g_nl_16", 266, "Mega Wheel", "Royal Purple Giant Wheel • Instant 2x–10x Win", "DICE_TABLE", "MEGA 👑", FiftyGameEngineType.FORTUNE_WHEEL, 0xFFA855F7, 0xFF1E1B4B, 0xFF4C1D95, R.drawable.img_nl_mega_wheel, R.drawable.img_lux_vortex_art_1797886094808, "👑", "1,830 Live"),
 
         // Iconic Slots
         FiftyGameDef("g_nl_17", 267, "Book of Ra", "Ancient Egyptian Scarab Reels • Expanding 25x Bonus", "SLOTS", "EGYPT 🏺", FiftyGameEngineType.SLOT_REELS, 0xFFF59E0B, 0xFF271406, 0xFF78350F, R.drawable.img_nl_book_of_ra, R.drawable.img_lux_casino_royal_1797148937534, "🏺", "2,410 Live"),
-        FiftyGameDef("g_nl_18", 268, "Starburst", "Cosmic Rainbow Crystal Reels • Wild Star Jackpot", "SLOTS", "STAR ✨", FiftyGameEngineType.SLOT_REELS, 0xFF38BDF8, 0xFF0F0529, 0xFF3B0764, R.drawable.img_nl_starburst, R.drawable.img_lux_mines_vault_1797148938415, "✨", "2,150 Live"),
+        FiftyGameDef("g_nl_18", 268, "Starburst", "Cosmic Rainbow Crystal Reels • Wild Star Jackpot", "SLOTS", "STAR ✨", FiftyGameEngineType.SLOT_REELS, 0xFF38BDF8, 0xFF0F0529, 0xFF3B0764, R.drawable.img_nl_starburst, R.drawable.img_lux_dragongems_art_1797886097808, "✨", "2,150 Live"),
         FiftyGameDef("g_nl_19", 269, "Mega Joker", "Classic Jester Crown 777 Reels • Supermeter 25x", "SLOTS", "JOKER 🃏", FiftyGameEngineType.SLOT_REELS, 0xFFEF4444, 0xFF2D0614, 0xFF7F1D1D, R.drawable.img_nl_mega_joker, R.drawable.img_club51_luxury_seal_1796646848497, "🃏", "1,680 Live"),
         FiftyGameDef("g_nl_20", 270, "Wild West Slots", "Sheriff Star & Gold Rush 3-Reel Saloon Spinner", "SLOTS", "WEST 🤠", FiftyGameEngineType.SLOT_REELS, 0xFFFBBF24, 0xFF3D1C0A, 0xFF7C2D12, R.drawable.img_nl_wild_west_slots, R.drawable.img_angpt_luxury_logo_1795573842792, "🤠", "1,790 Live"),
         FiftyGameDef("g_nl_21", 271, "Treasure Slots", "Pirate Bullion Chest 3-Reel Jackpot • Up to 25x", "SLOTS", "CHEST 💰", FiftyGameEngineType.SLOT_REELS, 0xFFFDE047, 0xFF1F1205, 0xFF713F12, R.drawable.img_nl_treasure_slots, R.drawable.img_daman_tower_logo_1796614555674, "💰", "1,540 Live"),
-        FiftyGameDef("g_nl_22", 272, "Diamond Slots", "Brilliant Cut Diamond 3-Reel VIP • 25x Triple Gem", "SLOTS", "DIAMOND 💎", FiftyGameEngineType.SLOT_REELS, 0xFF38BDF8, 0xFF082F49, 0xFF0369A1, R.drawable.img_nl_diamond_slots, R.drawable.img_lux_mines_vault_1797148938415, "💎", "1,920 Live"),
+        FiftyGameDef("g_nl_22", 272, "Diamond Slots", "Brilliant Cut Diamond 3-Reel VIP • 25x Triple Gem", "SLOTS", "DIAMOND 💎", FiftyGameEngineType.SLOT_REELS, 0xFF38BDF8, 0xFF082F49, 0xFF0369A1, R.drawable.img_nl_diamond_slots, R.drawable.img_lux_dragongems_art_1797886097808, "💎", "1,920 Live"),
 
         // Indian & Global Card Table Games
         FiftyGameDef("g_nl_23", 273, "Teen Patti", "Classic 3-Card Indian Showdown • 2x & 8x Tie", "DICE_TABLE", "PATTI 👑", FiftyGameEngineType.CARD_SHOWDOWN, 0xFFC084FC, 0xFF2E1065, 0xFF4C1D95, R.drawable.img_nl_teen_patti, R.drawable.img_lux_casino_royal_1797148937534, "👑", "2,670 Live"),
-        FiftyGameDef("g_nl_24", 274, "3 Patti Gold", "24K Royal Gold Teen Patti Duel • Instant Payout", "DICE_TABLE", "GOLD 🃏", FiftyGameEngineType.CARD_SHOWDOWN, 0xFFFDE047, 0xFF1C1405, 0xFF78350F, R.drawable.img_nl_3_patti_gold, R.drawable.img_luxury_salon_prive_1796646848083, "🃏", "2,390 Live"),
+        FiftyGameDef("g_nl_24", 274, "3 Patti Gold", "24K Royal Gold Teen Patti Duel • Instant Payout", "DICE_TABLE", "GOLD 🃏", FiftyGameEngineType.CARD_SHOWDOWN, 0xFFFDE047, 0xFF1C1405, 0xFF78350F, R.drawable.img_nl_3_patti_gold, R.drawable.img_lux_cards_art_1797886096495, "🃏", "2,390 Live"),
         FiftyGameDef("g_nl_25", 275, "Poker", "Royal Spade Poker Duel • Player vs House Showdown", "DICE_TABLE", "POKER ♠️", FiftyGameEngineType.CARD_SHOWDOWN, 0xFFEF4444, 0xFF0F172A, 0xFF1E293B, R.drawable.img_nl_poker, R.drawable.img_luxury_poker_lounge_1796646848683, "♠", "1,880 Live"),
         FiftyGameDef("g_nl_26", 276, "Texas Hold'em", "Pocket Aces Showdown • Beat House Hand 2x–8x", "DICE_TABLE", "TEXAS ⭐", FiftyGameEngineType.CARD_SHOWDOWN, 0xFFF59E0B, 0xFF1E293B, 0xFF334155, R.drawable.img_nl_texas_holdem, R.drawable.img_luxury_poker_lounge_1796646848683, "⭐", "1,740 Live"),
         FiftyGameDef("g_nl_27", 277, "Omaha Poker", "4-Card Omaha Hi-Hand Showdown • 2x / 8x Tie", "DICE_TABLE", "OMAHA ♦️", FiftyGameEngineType.CARD_SHOWDOWN, 0xFF14B8A6, 0xFF042F2E, 0xFF115E59, R.drawable.img_nl_omaha_poker, R.drawable.img_casino_speed_baccarat_1794538687783, "♦", "1,190 Live"),

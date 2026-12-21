@@ -3420,5 +3420,38 @@ class ExampleRobolectricTest {
     assertEquals(false, dupOk)
     assertEquals("UTR already submit", repo.lastDepositError)
   }
+
+  @Test
+  fun depositNotificationsStayEnabledWhileGamePlayAlertsAreDisabled() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val cfg = com.example.util.PaymentRingtonePlayer.refreshConfig(context)
+    assertEquals(true, cfg.isEnabled)
+    assertEquals(false, cfg.gameEntryAlertEnabled)
+
+    val repo = GameRepository.getInstance(context)
+    val genuineDeposit = com.example.model.TransactionRecord(
+      id = "DEP-9901", userName = "Player", userMobile = "9876543210",
+      type = com.example.model.TransactionType.DEPOSIT, amount = 500.0,
+      status = com.example.model.TransactionStatus.APPROVED, paymentMethod = "UPI (BharatPe Gateway)"
+    )
+    val gameBet = com.example.model.TransactionRecord(
+      id = "BET-9901", userName = "Player", userMobile = "9876543210",
+      type = com.example.model.TransactionType.GAME_BET, amount = 100.0,
+      status = com.example.model.TransactionStatus.APPROVED, paymentMethod = "Aviator"
+    )
+    val gameWin = com.example.model.TransactionRecord(
+      id = "WIN-9901", userName = "Player", userMobile = "9876543210",
+      type = com.example.model.TransactionType.GAME_WIN, amount = 250.0,
+      status = com.example.model.TransactionStatus.APPROVED, paymentMethod = "Aviator"
+    )
+    val spoofedGameAsDeposit = genuineDeposit.copy(id = "WIN-9902", paymentMethod = "Aviator Game")
+    val refundAsDeposit = genuineDeposit.copy(id = "REF-9903", paymentMethod = "Refund")
+
+    assertEquals(true, repo.shouldEmitDepositNotificationForTxn(genuineDeposit))
+    assertEquals(false, repo.shouldEmitDepositNotificationForTxn(gameBet))
+    assertEquals(false, repo.shouldEmitDepositNotificationForTxn(gameWin))
+    assertEquals(false, repo.shouldEmitDepositNotificationForTxn(spoofedGameAsDeposit))
+    assertEquals(false, repo.shouldEmitDepositNotificationForTxn(refundAsDeposit))
+  }
 }
 

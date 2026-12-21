@@ -153,12 +153,12 @@ private fun getLogoDrawable(type: GameLogoType): Int {
         GameLogoType.FRUIT_CHOP -> R.drawable.img_fruit_chop_logo
         GameLogoType.BLOCK_PUZZLE -> R.drawable.img_block_puzzle_logo
         GameLogoType.SURFER_SHARK -> R.drawable.img_surfer_shark_logo
-        GameLogoType.DRAGONGEMS_CLASH -> R.drawable.img_dragongems_clash_logo
-        GameLogoType.VORTEX -> R.drawable.img_vortex_logo
-        GameLogoType.K3_LOTTERY -> R.drawable.img_k3_lottery_logo
-        GameLogoType.FIVE_D_LOTTERY -> R.drawable.img_5d_lottery_logo
-        GameLogoType.TRX_WIN -> R.drawable.img_trx_win_logo
-        GameLogoType.MOTO_RACING -> R.drawable.img_moto_racing_logo
+        GameLogoType.DRAGONGEMS_CLASH -> R.drawable.img_lux_dragongems_art_1797886097808
+        GameLogoType.VORTEX -> R.drawable.img_lux_vortex_art_1797886094808
+        GameLogoType.K3_LOTTERY -> R.drawable.img_lux_lottery_art_1797886096839
+        GameLogoType.FIVE_D_LOTTERY -> R.drawable.img_lux_lottery_art_1797886096839
+        GameLogoType.TRX_WIN -> R.drawable.img_lux_vortex_art_1797886094808
+        GameLogoType.MOTO_RACING -> R.drawable.img_lux_moto_art_1797886097060
         GameLogoType.LIMBO_91 -> R.drawable.img_limbo_91_logo_1796400496085
         GameLogoType.PLINKO_91 -> R.drawable.img_plinko_91_logo_1796400496926
         GameLogoType.DICE_91 -> R.drawable.img_dice_91_logo_1796400496843
@@ -166,18 +166,18 @@ private fun getLogoDrawable(type: GameLogoType): Int {
         GameLogoType.DAMAN_GOAL -> R.drawable.img_daman_goal_logo_1796614557381
         GameLogoType.DAMAN_TOWER -> R.drawable.img_daman_tower_logo_1796614555674
         GameLogoType.DAMAN_MEGA_FISHING -> R.drawable.img_daman_fishing_logo_1796614556881
-        GameLogoType.DAMAN_KENO -> R.drawable.img_daman_keno_logo
-        GameLogoType.DAMAN_7UP_DOWN -> R.drawable.img_daman_7up_down_logo
+        GameLogoType.DAMAN_KENO -> R.drawable.img_lux_lottery_art_1797886096839
+        GameLogoType.DAMAN_7UP_DOWN -> R.drawable.img_dice_91_logo_1796400496843
         GameLogoType.DAMAN_JHANDI_MUNDA -> R.drawable.img_daman_jhandi_munda_logo_1796614556503
-        GameLogoType.DAMAN_COIN_FLIP -> R.drawable.img_daman_coin_flip_logo
-        GameLogoType.WINFIX_EXCHANGE_CRICKET -> R.drawable.img_winfix_exchange_cricket_logo
-        GameLogoType.WINFIX_AAA -> R.drawable.img_winfix_aaa_logo
-        GameLogoType.WINFIX_32_CARDS -> R.drawable.img_winfix_32cards_logo
-        GameLogoType.WINFIX_TP_2020 -> R.drawable.img_winfix_tp2020_logo
-        GameLogoType.WINFIX_ANDAR_BAHAR -> R.drawable.img_winfix_andar_bahar_logo
-        GameLogoType.WINFIX_LUCKY7 -> R.drawable.img_winfix_lucky7_logo
-        GameLogoType.WINFIX_WORLI_MATKA -> R.drawable.img_winfix_worli_matka_logo
-        GameLogoType.WINFIX_BACCARAT -> R.drawable.img_winfix_baccarat_logo
+        GameLogoType.DAMAN_COIN_FLIP -> R.drawable.img_club51_luxury_seal_1796646848497
+        GameLogoType.WINFIX_EXCHANGE_CRICKET -> R.drawable.img_hot_cricket_logo
+        GameLogoType.WINFIX_AAA -> R.drawable.img_lux_cards_art_1797886096495
+        GameLogoType.WINFIX_32_CARDS -> R.drawable.img_lux_cards_art_1797886096495
+        GameLogoType.WINFIX_TP_2020 -> R.drawable.img_teenpatti_royal_logo
+        GameLogoType.WINFIX_ANDAR_BAHAR -> R.drawable.img_casino_andar_bahar_1794538688244
+        GameLogoType.WINFIX_LUCKY7 -> R.drawable.img_lux_cards_art_1797886096495
+        GameLogoType.WINFIX_WORLI_MATKA -> R.drawable.img_lux_lottery_art_1797886096839
+        GameLogoType.WINFIX_BACCARAT -> R.drawable.img_casino_speed_baccarat_1794538687783
         GameLogoType.BLACKJACK_21 -> R.drawable.img_casino_blackjack_1794538688786
         GameLogoType.TEXAS_HOLDEM_POKER -> R.drawable.img_luxury_poker_lounge_1796646848683
         GameLogoType.CRASH_DUEL_X -> R.drawable.img_crash_duel_x_logo_1797411813394
@@ -726,93 +726,14 @@ fun GameArtworkTile(
                     .crossfade(false)
                     .build()
             }
-            Box(
+            AsyncImage(
+                model = backdropRequest,
+                contentDescription = title,
+                contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(bottom = footerHeight),
-                contentAlignment = Alignment.Center
-            ) {
-                AsyncImage(
-                    model = backdropRequest,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(
-                                    Color(0x44070910),
-                                    Color(0x66070910),
-                                    Color(0xC8080A12)
-                                )
-                            )
-                        )
-                )
-                // 24K Gold Luxury Crest Medallion in center
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(CircleShape)
-                        .background(
-                            Brush.radialGradient(
-                                listOf(Color(0xF0181308), Color(0xF5090B12))
-                            )
-                        )
-                        .border(1.5.dp, luxuryFrameBrush, CircleShape)
-                        .padding(3.5.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (resolvedDrawableRes != null) {
-                        val crestRequest = remember(resolvedDrawableRes, context) {
-                            ImageRequest.Builder(context)
-                                .data(resolvedDrawableRes)
-                                .size(120, 120)
-                                .precision(Precision.INEXACT)
-                                .bitmapConfig(Bitmap.Config.RGB_565)
-                                .memoryCacheKey("crest_${resolvedDrawableRes}_120")
-                                .crossfade(false)
-                                .build()
-                        }
-                        AsyncImage(
-                            model = crestRequest,
-                            contentDescription = title,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .clip(CircleShape)
-                        )
-                    } else {
-                        androidx.compose.material3.Icon(
-                            imageVector = fallbackIcon,
-                            contentDescription = title,
-                            tint = GoldLight,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-                }
-
-                if (!luxuryGlyph.isNullOrBlank()) {
-                    Surface(
-                        color = Color(0xEA0B0D16),
-                        shape = CircleShape,
-                        border = BorderStroke(0.8.dp, GoldPrimary),
-                        modifier = Modifier
-                            .align(Alignment.Center)
-                            .offset(x = 16.dp, y = 15.dp)
-                    ) {
-                        Text(
-                            text = luxuryGlyph,
-                            color = GoldLight,
-                            fontSize = 8.5.sp,
-                            fontWeight = FontWeight.Black,
-                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
-                        )
-                    }
-                }
-            }
+                    .padding(bottom = footerHeight)
+            )
         } else if (resolvedDrawableRes != null) {
             val request = remember(resolvedDrawableRes, context) {
                 ImageRequest.Builder(context)

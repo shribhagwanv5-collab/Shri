@@ -2452,44 +2452,21 @@ class GameRepository private constructor(private val context: Context) {
         if (loadedUsers.isNotEmpty()) {
             _allUsers.value = loadedUsers
         } else {
-            val defaultUser = User(
-                id = "51C-7821",
-                name = "51CLUB VIP Member",
-                mobileNumber = "9876543210",
-                securityPin = "1234",
-                wallet = Wallet(depositBalance = 0.0, winningsBalance = 0.0, bonusBalance = 0.0),
-                vipTier = VipTier.BRONZE,
-                kycStatus = KycStatus.VERIFIED,
-                isFrozen = false,
-                totalGamesPlayed = 0,
-                winStreak = 0,
-                referralCode = "CLUB54321"
-            )
-            val initialList = listOf(
-                defaultUser,
-                User(
-                    id = "51C-5412",
-                    name = "Rahul Sharma",
-                    mobileNumber = "9823001122",
-                    securityPin = "1234",
-                    wallet = Wallet(depositBalance = 0.0, winningsBalance = 0.0, bonusBalance = 0.0),
-                    vipTier = VipTier.SILVER,
-                    kycStatus = KycStatus.VERIFIED,
-                    referralCode = "CLUB01122"
-                ),
-                User(
-                    id = "51C-9923",
-                    name = "Vikram Singh",
-                    mobileNumber = "9711883344",
-                    securityPin = "1234",
-                    wallet = Wallet(depositBalance = 0.0, winningsBalance = 0.0, bonusBalance = 0.0),
-                    vipTier = VipTier.GOLD,
-                    kycStatus = KycStatus.PENDING_VERIFICATION,
-                    referralCode = "CLUB83344"
-                )
-            )
-            _allUsers.value = initialList
-            initialList.forEach { saveUserLocal(it) }
+            _allUsers.value = emptyList()
+        }
+
+        // One-time migration: clear previously auto-logged-in dummy 9876543210 session
+        // ONLY if it has zero balance and zero games played (never touches real accounts with money/history).
+        val migratedNoAutoDummy = prefs.getBoolean("migrated_no_auto_dummy_login_v1", false)
+        if (!migratedNoAutoDummy) {
+            prefs.edit().putBoolean("migrated_no_auto_dummy_login_v1", true).commit()
+            val prevActive = prefs.getString("active_session_mobile", null)
+            if (prevActive == "9876543210") {
+                val dummyUser = loadUserFromPrefs("9876543210")
+                if (dummyUser == null || (dummyUser.wallet.totalBalance <= 0.0 && dummyUser.totalGamesPlayed == 0)) {
+                    prefs.edit().remove("active_session_mobile").commit()
+                }
+            }
         }
 
         // Clean initial dummy seed balance so login shows Rs 0 starting, while preserving real deposits
@@ -2504,38 +2481,22 @@ class GameRepository private constructor(private val context: Context) {
             }
         }
 
-        // Transactions list (restore locally persisted ledger first, else initial sample)
+        // Transactions list (restore locally persisted ledger first, else empty)
         val savedTxns = deserializeTransactions(prefs.getString("transactions_json", null))
-        _transactions.value = if (savedTxns.isNotEmpty()) {
-            savedTxns.sortedByDescending { it.timestamp }
-        } else {
-            listOf(
-                TransactionRecord(
-                    id = "TXN-8801",
-                    userName = "Rahul Sharma",
-                    userMobile = "9823001122",
-                    type = TransactionType.DEPOSIT,
-                    amount = 500.0,
-                    status = TransactionStatus.PENDING,
-                    paymentMethod = "PhonePe UPI",
-                    utrNumber = "UTR389472198034",
-                    remarks = "Deposit awaiting admin verification"
-                )
-            )
-        }
+        _transactions.value = savedTxns.sortedByDescending { it.timestamp }
         seedTransactionBaseline(_transactions.value)
 
-        // AUTO-RESTORE LOGGED-IN SESSION (Never logout on account refresh or app relaunch)
-        var activeMobile = prefs.getString("active_session_mobile", null)
-        if (activeMobile.isNullOrBlank()) {
-            activeMobile = "9876543210"
-            prefs.edit().putString("active_session_mobile", activeMobile).commit()
-        }
-        val restored = loadUserFromPrefs(activeMobile) ?: _allUsers.value.find { it.mobileNumber == activeMobile }
-        if (restored != null && !restored.isFrozen) {
-            _currentUser.value = restored
-            setupUserDocListener(restored.mobileNumber)
-            reconcilePlayerApprovedDepositNotifications(restored)
+        // Restore ONLY an explicitly logged-in session (never auto-login any default/dummy number on install)
+        val activeMobile = prefs.getString("active_session_mobile", null)
+        if (!activeMobile.isNullOrBlank()) {
+            val restored = loadUserFromPrefs(activeMobile) ?: _allUsers.value.find { it.mobileNumber == activeMobile }
+            if (restored != null && !restored.isFrozen) {
+                _currentUser.value = restored
+                setupUserDocListener(restored.mobileNumber)
+                reconcilePlayerApprovedDepositNotifications(restored)
+            } else {
+                prefs.edit().remove("active_session_mobile").commit()
+            }
         }
     }
 
@@ -4728,8 +4689,8 @@ class GameRepository private constructor(private val context: Context) {
             lastSavedUserSnapshot[user.mobileNumber] = user
         }
 
-        // Maintain active session so user is never logged out unexpectedly
-        if (_currentUser.value?.mobileNumber == user.mobileNumber || prefs.getString("active_session_mobile", null) == null) {
+        // Maintain active session ONLY for the currently logged-in user
+        if (_currentUser.value?.mobileNumber == user.mobileNumber) {
             editor.putString("active_session_mobile", user.mobileNumber)
         }
         editor.apply()
@@ -4872,7 +4833,10 @@ class GameRepository private constructor(private val context: Context) {
      */
     fun refreshUserBalance(): Result<User> {
         val cur = _currentUser.value
-        val mobile = cur?.mobileNumber ?: prefs.getString("active_session_mobile", "9876543210") ?: "9876543210"
+        val mobile = cur?.mobileNumber ?: prefs.getString("active_session_mobile", null)
+        if (mobile.isNullOrBlank()) {
+            return Result.failure(Exception("Please login or sign up first"))
+        }
         val localUser = loadUserFromPrefs(mobile) ?: _allUsers.value.find { it.mobileNumber == mobile }
 
         val userToUpdate = when {
@@ -4886,14 +4850,7 @@ class GameRepository private constructor(private val context: Context) {
             }
             localUser != null -> localUser
             cur != null -> cur
-            else -> {
-                _allUsers.value.firstOrNull() ?: User(
-                    id = "51C-7821",
-                    name = "51CLUB VIP Member",
-                    mobileNumber = "9876543210",
-                    wallet = Wallet(depositBalance = 0.0, winningsBalance = 0.0, bonusBalance = 0.0)
-                )
-            }
+            else -> return Result.failure(Exception("Account not found. Please login or sign up."))
         }
 
         _currentUser.value = userToUpdate

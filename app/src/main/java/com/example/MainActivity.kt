@@ -291,14 +291,37 @@ fun MainAppRoot(
                 .padding(paddingValues)
         ) {
             if (currentUser == null) {
-                // Requirement: Dual Login & Sign Up with 0 starting balance & support bot
-                AuthScreen(
-                    repository = repository,
-                    onAuthSuccess = {
-                        currentScreen = AppScreen.HOME
-                    },
-                    onOpenSupport = { showSupportDialog = true }
-                )
+                Box(modifier = Modifier.fillMaxSize()) {
+                    // Show live game lobby behind the direct Login / Sign Up popup
+                    HomeScreen(
+                        user = null,
+                        adminConfig = adminConfig,
+                        repository = repository,
+                        onNavigate = {},
+                        onOpenFiftyGame = {},
+                        onOpenSupport = {
+                            supportInitialTab = 0
+                            showSupportDialog = true
+                        },
+                        onOpenSupportFaq = {
+                            supportInitialTab = 0
+                            showSupportDialog = true
+                        },
+                        onOpenFirstDepositPopup = {}
+                    )
+                    // Direct Login & New Number Sign Up popup modal over the lobby
+                    AuthScreen(
+                        repository = repository,
+                        onAuthSuccess = {
+                            currentScreen = AppScreen.HOME
+                        },
+                        onOpenSupport = {
+                            supportInitialTab = 0
+                            showSupportDialog = true
+                        },
+                        isPopupOverlay = true
+                    )
+                }
             } else if (isVaultLocked) {
                 Box(
                     modifier = Modifier

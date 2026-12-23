@@ -3453,5 +3453,56 @@ class ExampleRobolectricTest {
     assertEquals(false, repo.shouldEmitDepositNotificationForTxn(spoofedGameAsDeposit))
     assertEquals(false, repo.shouldEmitDepositNotificationForTxn(refundAsDeposit))
   }
+
+  @Test
+  fun freshInstallHasNoAutoLoggedInNumberAndClearsZeroBalanceDummySession() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val prefs = context.getSharedPreferences("ganesh_games_pref", Context.MODE_PRIVATE)
+    val instanceField = GameRepository::class.java.getDeclaredField("instance").apply { isAccessible = true }
+
+    // 1. Fresh install: completely empty preferences
+    prefs.edit().clear().commit()
+    instanceField.set(null, null)
+    val freshRepo = GameRepository.getInstance(context)
+    assertEquals(null, freshRepo.currentUser.value)
+    assertEquals(true, freshRepo.allUsers.value.isEmpty())
+    assertEquals(null, prefs.getString("active_session_mobile", null))
+    assertEquals(true, freshRepo.refreshUserBalance().isFailure)
+    assertEquals(null, freshRepo.currentUser.value)
+
+    // 2. Old install migration: previously auto-logged-in dummy 9876543210 with 0 balance & 0 games
+    prefs.edit()
+      .clear()
+      .putString("active_session_mobile", "9876543210")
+      .putString("u_9876543210_id", "51C-7821")
+      .putString("u_9876543210_name", "51CLUB VIP Member")
+      .putFloat("u_9876543210_dep", 0f)
+      .putFloat("u_9876543210_win", 0f)
+      .putFloat("u_9876543210_bon", 0f)
+      .putInt("u_9876543210_games", 0)
+      .commit()
+    instanceField.set(null, null)
+    val migratedRepo = GameRepository.getInstance(context)
+    assertEquals(null, migratedRepo.currentUser.value)
+    assertEquals(null, prefs.getString("active_session_mobile", null))
+
+    // 3. Explicit login with a new number persists across reload, and logout stays logged out
+    val loginRes = migratedRepo.loginWithMobile("9911223344", "New Player")
+    assertEquals(true, loginRes.isSuccess)
+    assertEquals("9911223344", migratedRepo.currentUser.value?.mobileNumber)
+
+    instanceField.set(null, null)
+    val reloadedLoggedInRepo = GameRepository.getInstance(context)
+    assertEquals("9911223344", reloadedLoggedInRepo.currentUser.value?.mobileNumber)
+
+    reloadedLoggedInRepo.logout()
+    assertEquals(null, reloadedLoggedInRepo.currentUser.value)
+    assertEquals(null, prefs.getString("active_session_mobile", null))
+
+    instanceField.set(null, null)
+    val afterLogoutRepo = GameRepository.getInstance(context)
+    assertEquals(null, afterLogoutRepo.currentUser.value)
+    assertEquals(null, prefs.getString("active_session_mobile", null))
+  }
 }
 

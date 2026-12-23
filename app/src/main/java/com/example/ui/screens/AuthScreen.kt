@@ -60,6 +60,7 @@ fun AuthScreen(
     onAuthSuccess: (User) -> Unit,
     onOpenSupport: () -> Unit = {},
     onOpenAdminPanel: () -> Unit = {},
+    isPopupOverlay: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -118,41 +119,77 @@ fun AuthScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .then(
+                if (isPopupOverlay) {
+                    Modifier
+                        .background(Color.Black.copy(alpha = 0.72f))
+                        .clickable(
+                            interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                            indication = null,
+                            onClick = {}
+                        )
+                        .imePadding()
+                } else {
+                    Modifier
+                        .background(MaterialTheme.colorScheme.background)
+                        .imePadding()
+                }
+            ),
+        contentAlignment = Alignment.Center
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(20.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
-        ) {
-            Spacer(modifier = Modifier.height(16.dp))
-
-            // Logo & Title
-            androidx.compose.foundation.Image(
-                painter = androidx.compose.ui.res.painterResource(
-                    id = if (isMiningOnly) com.example.R.drawable.app_logo else com.example.R.drawable.img_club51_logo_1795389438837
-                ),
-                contentDescription = if (isMiningOnly) "ANGPT MINING Logo" else "51CLUB Logo",
-                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+        val formContent: @Composable () -> Unit = {
+            Column(
                 modifier = Modifier
-                    .size(94.dp)
-                    .clip(CircleShape)
-                    .border(2.5.dp, LuxuryBrushes.goldBezelHorizontal, CircleShape)
-            )
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(if (isPopupOverlay) 16.dp else 20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                if (isPopupOverlay) {
+                    Surface(
+                        color = GoldPrimary.copy(alpha = 0.16f),
+                        shape = RoundedCornerShape(99.dp),
+                        border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.65f)),
+                        modifier = Modifier.padding(bottom = 10.dp)
+                    ) {
+                        Text(
+                            text = if (isMiningOnly) "🔐 VAULT LOGIN / SIGN UP" else "🔐 LOGIN / NEW NUMBER SIGN UP",
+                            color = GoldLight,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Black,
+                            letterSpacing = 0.8.sp,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                        )
+                    }
+                } else {
+                    Spacer(modifier = Modifier.height(16.dp))
+                }
 
-            Spacer(modifier = Modifier.height(12.dp))
-
-            Text(
-                text = if (isMiningOnly) "ANGPT MINING" else "51CLUB",
-                style = MaterialTheme.typography.headlineMedium.copy(
-                    fontWeight = FontWeight.Black,
-                    color = GoldPrimary,
-                    letterSpacing = 1.4.sp
+                // Logo & Title
+                androidx.compose.foundation.Image(
+                    painter = androidx.compose.ui.res.painterResource(
+                        id = if (isMiningOnly) com.example.R.drawable.app_logo else com.example.R.drawable.img_club51_logo_1795389438837
+                    ),
+                    contentDescription = if (isMiningOnly) "ANGPT MINING Logo" else "51CLUB Logo",
+                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                    modifier = Modifier
+                        .size(if (isPopupOverlay) 72.dp else 94.dp)
+                        .clip(CircleShape)
+                        .border(2.5.dp, LuxuryBrushes.goldBezelHorizontal, CircleShape)
                 )
-            )
+
+                Spacer(modifier = Modifier.height(if (isPopupOverlay) 8.dp else 12.dp))
+
+                Text(
+                    text = if (isMiningOnly) "ANGPT MINING" else "51CLUB",
+                    style = MaterialTheme.typography.headlineMedium.copy(
+                        fontWeight = FontWeight.Black,
+                        color = GoldPrimary,
+                        letterSpacing = 1.4.sp,
+                        fontSize = if (isPopupOverlay) 22.sp else 28.sp
+                    )
+                )
 
             Text(
                 text = if (isMiningOnly) {
@@ -1485,7 +1522,26 @@ fun AuthScreen(
                 )
             }
 
-            Spacer(modifier = Modifier.height(20.dp))
+            Spacer(modifier = Modifier.height(if (isPopupOverlay) 8.dp else 20.dp))
+        }
+        }
+
+        if (isPopupOverlay) {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = Color(0xF70D111A)),
+                shape = RoundedCornerShape(24.dp),
+                border = BorderStroke(1.6.dp, LuxuryBrushes.goldBezelHorizontal),
+                elevation = CardDefaults.cardElevation(defaultElevation = 18.dp),
+                modifier = Modifier
+                    .padding(horizontal = 14.dp, vertical = 18.dp)
+                    .widthIn(max = 460.dp)
+                    .fillMaxWidth()
+                    .testTag("auth_popup_modal")
+            ) {
+                formContent()
+            }
+        } else {
+            formContent()
         }
 
         if (showLoginCaptcha) {

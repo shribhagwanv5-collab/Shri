@@ -1631,7 +1631,6 @@ fun UserStatsScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Total Assets: ₹${String.format("%.2f", user?.wallet?.totalBalance ?: 0.0)}", fontWeight = FontWeight.Bold, color = TextPrimary)
                     Text("Main Wallet: ₹${String.format("%.2f", user?.wallet?.depositBalance ?: 0.0)}", color = TextSecondary)
-                    Text("Winning Wallet: ₹${String.format("%.2f", user?.wallet?.winningsBalance ?: 0.0)}", color = NeonGreen)
                     Text("Bonus Wallet: ₹${String.format("%.2f", user?.wallet?.bonusBalance ?: 0.0)}", color = GoldLight)
                     Text("Safe Vault: ₹${String.format("%.2f", safeBalance)}", color = Color(0xFFFF9800))
                 }

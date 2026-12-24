@@ -219,30 +219,6 @@ fun WalletGatewayScreen(
                                 Text(strings.refresh, color = GoldLight, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                             }
                         }
-
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            horizontalAlignment = Alignment.End
-                        ) {
-                            Text(
-                                text = strings.winnings.uppercase(),
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    color = TextSecondary,
-                                    fontSize = 9.sp
-                                ),
-                                maxLines = 1
-                            )
-                            Text(
-                                text = "₹${String.format("%.2f", currentUser?.wallet?.winningsBalance ?: 0.0)}",
-                                style = MaterialTheme.typography.titleSmall.copy(
-                                    fontWeight = FontWeight.Bold,
-                                    color = NeonGreen,
-                                    fontSize = 14.sp
-                                ),
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
                     }
                 }
 

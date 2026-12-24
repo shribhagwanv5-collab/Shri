@@ -3309,7 +3309,7 @@ fun DepositLimitsControlTab(
 
                         Column(horizontalAlignment = Alignment.End) {
                             Text("Total: ₹${String.format("%.2f", user.wallet.totalBalance)}", color = TextGold, fontWeight = FontWeight.Black, fontSize = 15.sp)
-                            Text("Dep: ₹${user.wallet.depositBalance.toInt()} | Profit: ₹${user.wallet.winningsBalance.toInt()}", color = NeonGreen, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Text("Dep: ₹${user.wallet.depositBalance.toInt()} | Winning: ₹${user.wallet.winningsBalance.toInt()}", color = NeonGreen, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                         }
                     }
 
@@ -3372,7 +3372,7 @@ fun DepositLimitsControlTab(
                             contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
                             modifier = Modifier.weight(1.1f).height(42.dp)
                         ) {
-                            Text("PROFIT CUT", color = DarkBackground, fontWeight = FontWeight.Black, fontSize = 10.sp, maxLines = 1, softWrap = false)
+                            Text("WINNING CUT", color = DarkBackground, fontWeight = FontWeight.Black, fontSize = 10.sp, maxLines = 1, softWrap = false)
                         }
                     }
 
@@ -3464,7 +3464,7 @@ fun DepositLimitsControlTab(
                             Text("+91 ${target.mobileNumber}", color = TextSecondary, fontSize = 11.sp)
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                "Total: ₹${String.format("%.2f", target.wallet.totalBalance)} | Dep: ₹${target.wallet.depositBalance.toInt()} | Win: ₹${target.wallet.winningsBalance.toInt()}",
+                                "Total: ₹${String.format("%.2f", target.wallet.totalBalance)} | Dep: ₹${target.wallet.depositBalance.toInt()} | Winning: ₹${target.wallet.winningsBalance.toInt()}",
                                 color = TextGold,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold
@@ -3511,7 +3511,7 @@ fun DepositLimitsControlTab(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        listOf("DEPOSIT" to "Deposit", "WINNINGS" to "Withdrawable", "BONUS" to "Bonus").forEach { (typeKey, typeLabel) ->
+                        listOf("DEPOSIT" to "Deposit", "WINNINGS" to "Winning", "BONUS" to "Bonus").forEach { (typeKey, typeLabel) ->
                             val isSel = adjustWalletType == typeKey
                             Surface(
                                 color = if (isSel) GoldPrimary else DarkSurfaceVariant,
@@ -5599,7 +5599,7 @@ fun UsersControlTab(
 
                         Column(horizontalAlignment = Alignment.End) {
                             Text("Total: ₹${String.format("%.2f", user.wallet.totalBalance)}", color = TextGold, fontWeight = FontWeight.Black, fontSize = 15.sp, maxLines = 1, softWrap = false)
-                            Text("Dep: ₹${user.wallet.depositBalance.toInt()} | Profit: ₹${user.wallet.winningsBalance.toInt()}", color = NeonGreen, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                            Text("Dep: ₹${user.wallet.depositBalance.toInt()} | Winning: ₹${user.wallet.winningsBalance.toInt()}", color = NeonGreen, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                             if (user.isFrozen) {
                                 Surface(color = NeonRed.copy(alpha = 0.2f), shape = RoundedCornerShape(4.dp)) {
                                     Text("SUSPENDED", color = NeonRed, fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp))
@@ -5809,7 +5809,7 @@ fun UsersControlTab(
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                                 modifier = Modifier.weight(1f).heightIn(min = 42.dp)
                             ) {
-                                Text("Profit काटें", color = DarkBackground, fontWeight = FontWeight.Black, fontSize = 12.sp, maxLines = 1, softWrap = false)
+                                Text("Winning काटें", color = DarkBackground, fontWeight = FontWeight.Black, fontSize = 12.sp, maxLines = 1, softWrap = false)
                             }
 
                             // FREEZE / UNFREEZE BUTTON
@@ -5923,7 +5923,7 @@ fun UsersControlTab(
                             Text("+91 ${target.mobileNumber}", color = TextSecondary, fontSize = 11.sp)
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                "Total: ₹${String.format("%.2f", target.wallet.totalBalance)} | Dep: ₹${target.wallet.depositBalance.toInt()} | Profit: ₹${target.wallet.winningsBalance.toInt()}",
+                                "Total: ₹${String.format("%.2f", target.wallet.totalBalance)} | Dep: ₹${target.wallet.depositBalance.toInt()} | Winning: ₹${target.wallet.winningsBalance.toInt()}",
                                 color = TextGold,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold
@@ -5969,7 +5969,7 @@ fun UsersControlTab(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        listOf("DEPOSIT" to "Deposit (डिपॉजिट)", "WINNINGS" to "Withdrawable (प्रॉफिट)").forEach { (type, label) ->
+                        listOf("DEPOSIT" to "Deposit (डिपॉजिट)", "WINNINGS" to "Winning Wallet (विनिंग)").forEach { (type, label) ->
                             FilterChip(
                                 selected = adjustWalletType == type,
                                 onClick = { adjustWalletType = type },

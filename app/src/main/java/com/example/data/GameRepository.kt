@@ -947,6 +947,9 @@ class GameRepository private constructor(private val context: Context) {
     private val _eNachMandates = MutableStateFlow<List<ENachMandateRecord>>(emptyList())
     val eNachMandates: StateFlow<List<ENachMandateRecord>> = _eNachMandates.asStateFlow()
 
+    private val _mobileRecharges = MutableStateFlow<List<MobileRechargeRecord>>(emptyList())
+    val mobileRecharges: StateFlow<List<MobileRechargeRecord>> = _mobileRecharges.asStateFlow()
+
     private val _selectedCryptoHubSection = MutableStateFlow(CryptoHubSection.NORMAL_VIP_PLANS)
     val selectedCryptoHubSection: StateFlow<CryptoHubSection> = _selectedCryptoHubSection.asStateFlow()
 
@@ -2190,6 +2193,7 @@ class GameRepository private constructor(private val context: Context) {
         _lastBiometricMobile.value = prefs.getString("last_biometric_mobile", null)
         _cryptoPositions.value = deserializeCryptoPositions(prefs.getString("crypto_positions_json", null))
         _eNachMandates.value = ENachMandateCodec.deserialize(prefs.getString("e_nach_mandates_json", null))
+        _mobileRecharges.value = MobileRechargeCodec.deserialize(prefs.getString("mobile_recharges_json", null))
         _pfClientSeed.value = prefs.getString("pf_client_seed", "CLUB51VIP-777") ?: "CLUB51VIP-777"
         _selectedAvatarId.value = prefs.getString("casino_3d_avatar_id", CasinoAvatarStyle.ROYAL_KING.id) ?: CasinoAvatarStyle.ROYAL_KING.id
         // Load stored Admin PIN hash securely (migrate any legacy plaintext master_pin)
@@ -2506,6 +2510,7 @@ class GameRepository private constructor(private val context: Context) {
 
     private var cryptoPositionsListener: ListenerRegistration? = null
     private var eNachMandatesListener: ListenerRegistration? = null
+    private var mobileRechargesListener: ListenerRegistration? = null
     private var aviatorHistoryListener: ListenerRegistration? = null
     private var emailAlertsListener: ListenerRegistration? = null
     private var whatsappOtpListener: ListenerRegistration? = null
@@ -2517,6 +2522,7 @@ class GameRepository private constructor(private val context: Context) {
         supportChatListener?.remove(); supportChatListener = null
         cryptoPositionsListener?.remove(); cryptoPositionsListener = null
         eNachMandatesListener?.remove(); eNachMandatesListener = null
+        mobileRechargesListener?.remove(); mobileRechargesListener = null
         aviatorBetsListener?.remove(); aviatorBetsListener = null
         aviatorHistoryListener?.remove(); aviatorHistoryListener = null
         aviatorStateListener?.remove(); aviatorStateListener = null
@@ -3854,6 +3860,9 @@ class GameRepository private constructor(private val context: Context) {
         if (_isMiningOnlyMode.value) {
             attachMiningCloudListeners(fs)
         }
+
+        // 4d. Listen to live Mobile Recharge requests across Player & Admin Panel
+        attachMobileRechargeCloudListener(fs)
 
         // 5. Listen to live player Aviator, Cricket Match & all games bets in Firestore (Strictly fresh real bets only)
         aviatorBetsListener = fs.collection("aviatorBets")
@@ -17393,6 +17402,354 @@ class GameRepository private constructor(private val context: Context) {
             "remarks" to m.remarks
         )
         firestore?.collection("e_nach_mandates")?.document(m.id)?.set(map, SetOptions.merge())
+    }
+
+    // =========================================================================
+    // MOBILE RECHARGE REQUESTS (Jio / Airtel / Vi / BSNL • 1.5% Cashback • 24h)
+    // =========================================================================
+
+    private fun attachMobileRechargeCloudListener(fs: FirebaseFirestore) {
+        if (mobileRechargesListener != null) return
+        mobileRechargesListener = fs.collection("mobile_recharges")
+            .orderBy("timestamp", com.google.firebase.firestore.Query.Direction.DESCENDING)
+            .limit(300)
+            .addSnapshotListener(cloudSyncExecutor) { snapshot, error ->
+                if (error != null || snapshot == null) return@addSnapshotListener
+                try {
+                    val prevById = _mobileRecharges.value.associateBy { it.id }
+                    val cloudList = snapshot.documents.mapNotNull { doc ->
+                        val id = doc.getString("id") ?: doc.id
+                        val userMobile = doc.getString("userMobile") ?: return@mapNotNull null
+                        val rechargeNum = doc.getString("rechargeNumber") ?: return@mapNotNull null
+                        val status = RechargeStatus.entries.find {
+                            it.name.equals(doc.getString("status"), ignoreCase = true)
+                        } ?: RechargeStatus.PENDING
+                        MobileRechargeRecord(
+                            id = id,
+                            userId = doc.getString("userId") ?: "",
+                            userName = doc.getString("userName") ?: "Player",
+                            userMobile = userMobile,
+                            rechargeNumber = rechargeNum,
+                            operator = doc.getString("operator") ?: "Jio",
+                            circle = doc.getString("circle") ?: "All India",
+                            amount = (doc.get("amount") as? Number)?.toDouble() ?: 0.0,
+                            planLabel = doc.getString("planLabel") ?: "Custom Recharge",
+                            status = status,
+                            operatorRefId = doc.getString("operatorRefId") ?: "",
+                            adminRemark = doc.getString("adminRemark") ?: "",
+                            timestamp = (doc.get("timestamp") as? Number)?.toLong() ?: System.currentTimeMillis(),
+                            processedAt = (doc.get("processedAt") as? Number)?.toLong() ?: 0L,
+                            deductedFromDeposit = (doc.get("deductedFromDeposit") as? Number)?.toDouble() ?: 0.0,
+                            deductedFromWinnings = (doc.get("deductedFromWinnings") as? Number)?.toDouble() ?: 0.0,
+                            deductedFromBonus = (doc.get("deductedFromBonus") as? Number)?.toDouble() ?: 0.0,
+                            cashbackAmount = (doc.get("cashbackAmount") as? Number)?.toDouble() ?: 0.0,
+                            cashbackCredited = doc.getBoolean("cashbackCredited") ?: false
+                        )
+                    }
+                    if (cloudList.isNotEmpty()) {
+                        val merged = (_mobileRecharges.value + cloudList)
+                            .associateBy { it.id }
+                            .values
+                            .sortedByDescending { it.timestamp }
+                        _mobileRecharges.value = merged
+                        prefs.edit().putString("mobile_recharges_json", MobileRechargeCodec.serialize(merged)).apply()
+
+                        // Notify logged-in player when Admin updates their recharge status
+                        val curMob = _currentUser.value?.mobileNumber
+                        if (!isAdminMonitorOnly && !curMob.isNullOrBlank()) {
+                            cloudList.forEach { rec ->
+                                val prev = prevById[rec.id]
+                                if (rec.userMobile == curMob && prev != null && prev.status == RechargeStatus.PENDING && rec.status != RechargeStatus.PENDING) {
+                                    if (rec.status == RechargeStatus.SUCCESS) {
+                                        val cb = if (rec.cashbackAmount > 0.0) rec.cashbackAmount else MobileRechargeCatalog.computeCashback(rec.amount)
+                                        pushInAppNotification(
+                                            title = "✅ Recharge Successful (${rec.operator})",
+                                            message = "+91 ${rec.rechargeNumber} ka ₹${rec.amount.toInt()} recharge success ho gaya! +₹${String.format(Locale.US, "%.2f", cb)} (1.5%) cashback wallet me add hua.",
+                                            category = InAppNotificationCategory.WALLET,
+                                            badgeText = "1.5% BACK",
+                                            dedupId = "RCH-OK-${rec.id}"
+                                        )
+                                    } else if (rec.status == RechargeStatus.REJECTED) {
+                                        pushInAppNotification(
+                                            title = "💸 Recharge Rejected & Refunded",
+                                            message = "+91 ${rec.rechargeNumber} ka ₹${rec.amount.toInt()} recharge reject hua aur pura paisa wallet me refund kar diya gaya.",
+                                            category = InAppNotificationCategory.WALLET,
+                                            badgeText = "REFUND",
+                                            dedupId = "RCH-REJ-${rec.id}"
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } catch (e: Exception) {
+                    Log.e("GameRepo", "Error parsing mobile_recharges: ${e.message}")
+                }
+            }
+    }
+
+    private fun persistMobileRecharge(record: MobileRechargeRecord) {
+        val updated = (listOf(record) + _mobileRecharges.value.filter { it.id != record.id })
+            .sortedByDescending { it.timestamp }
+        _mobileRecharges.value = updated
+        prefs.edit().putString("mobile_recharges_json", MobileRechargeCodec.serialize(updated)).apply()
+        val map = hashMapOf<String, Any>(
+            "id" to record.id,
+            "userId" to record.userId,
+            "userName" to record.userName,
+            "userMobile" to record.userMobile,
+            "rechargeNumber" to record.rechargeNumber,
+            "operator" to record.operator,
+            "circle" to record.circle,
+            "amount" to record.amount,
+            "planLabel" to record.planLabel,
+            "status" to record.status.name,
+            "operatorRefId" to record.operatorRefId,
+            "adminRemark" to record.adminRemark,
+            "timestamp" to record.timestamp,
+            "processedAt" to record.processedAt,
+            "deductedFromDeposit" to record.deductedFromDeposit,
+            "deductedFromWinnings" to record.deductedFromWinnings,
+            "deductedFromBonus" to record.deductedFromBonus,
+            "cashbackAmount" to record.cashbackAmount,
+            "cashbackCredited" to record.cashbackCredited
+        )
+        firestore?.collection("mobile_recharges")?.document(record.id)?.set(map, SetOptions.merge())
+    }
+
+    fun submitMobileRechargeRequest(
+        rechargeNumber: String,
+        operator: String,
+        circle: String = "All India",
+        amount: Double,
+        planLabel: String = "Custom Recharge"
+    ): Result<MobileRechargeRecord> {
+        val user = _currentUser.value ?: return Result.failure(Exception("Please login first"))
+        val cleanNum = rechargeNumber.filter { it.isDigit() }
+        if (cleanNum.length != 10) {
+            return Result.failure(Exception("Kripya sahi 10-digit mobile number daalein"))
+        }
+        val cleanOp = operator.trim().takeIf { it in MobileRechargeCatalog.operators }
+            ?: return Result.failure(Exception("Valid operator select karein (Jio / Airtel / Vi / BSNL)"))
+        if (!amount.isFinite() || amount < 10.0 || amount > 10_000.0) {
+            return Result.failure(Exception("Recharge amount ₹10 se ₹10,000 ke beech hona chahiye"))
+        }
+        if (user.wallet.totalBalance + 0.001 < amount) {
+            return Result.failure(Exception("Insufficient wallet balance. Pehle Add Money karein."))
+        }
+
+        // Exact split deduction so reject/refund returns funds to exact wallets
+        var remaining = amount
+        val fromDep = minOf(user.wallet.depositBalance, remaining)
+        remaining -= fromDep
+        val fromWin = minOf(user.wallet.winningsBalance, remaining)
+        remaining -= fromWin
+        val fromBon = minOf(user.wallet.bonusBalance, remaining)
+
+        val updatedUser = user.copy(
+            wallet = Wallet(
+                depositBalance = (user.wallet.depositBalance - fromDep).coerceAtLeast(0.0),
+                winningsBalance = (user.wallet.winningsBalance - fromWin).coerceAtLeast(0.0),
+                bonusBalance = (user.wallet.bonusBalance - fromBon).coerceAtLeast(0.0)
+            )
+        )
+        _currentUser.value = updatedUser
+        updateUserInList(updatedUser)
+        saveUserLocal(updatedUser)
+        syncUserToCloud(updatedUser)
+
+        val now = System.currentTimeMillis()
+        val id = "RCH-${now % 1000000}-${Random.nextInt(10, 99)}"
+        val cashback = MobileRechargeCatalog.computeCashback(amount)
+        val record = MobileRechargeRecord(
+            id = id,
+            userId = user.id,
+            userName = user.name,
+            userMobile = user.mobileNumber,
+            rechargeNumber = cleanNum,
+            operator = cleanOp,
+            circle = circle.ifBlank { "All India" },
+            amount = amount,
+            planLabel = planLabel.ifBlank { "Custom Recharge" },
+            status = RechargeStatus.PENDING,
+            timestamp = now,
+            deductedFromDeposit = fromDep,
+            deductedFromWinnings = fromWin,
+            deductedFromBonus = fromBon,
+            cashbackAmount = cashback,
+            cashbackCredited = false
+        )
+        persistMobileRecharge(record)
+
+        val txn = TransactionRecord(
+            id = id,
+            userName = user.name,
+            userMobile = user.mobileNumber,
+            type = TransactionType.MOBILE_RECHARGE,
+            amount = amount,
+            status = TransactionStatus.PENDING,
+            paymentMethod = "$cleanOp Prepaid ($cleanNum)",
+            remarks = "Mobile Recharge request (+91 $cleanNum • 24h SLA • 1.5% cashback on success)",
+            timestamp = now
+        )
+        addTransaction(txn)
+        logAudit("MOBILE_RECHARGE_REQ", user.mobileNumber, "$id: +91 $cleanNum ($cleanOp) ₹${amount.toInt()}")
+        return Result.success(record)
+    }
+
+    fun adminApproveMobileRecharge(
+        rechargeId: String,
+        operatorRefId: String = "",
+        adminRemark: String = ""
+    ): Result<MobileRechargeRecord> {
+        val existing = _mobileRecharges.value.find { it.id == rechargeId }
+            ?: return Result.failure(Exception("Recharge request nahi mili"))
+        if (existing.status != RechargeStatus.PENDING) {
+            return Result.failure(Exception("Yeh request pehle hi ${existing.status.label} ho chuki hai"))
+        }
+
+        val now = System.currentTimeMillis()
+        val cashback = if (existing.cashbackAmount > 0.0) existing.cashbackAmount else MobileRechargeCatalog.computeCashback(existing.amount)
+        val shouldCreditCashback = !existing.cashbackCredited && cashback > 0.0
+
+        val updatedRecord = existing.copy(
+            status = RechargeStatus.SUCCESS,
+            operatorRefId = operatorRefId.trim(),
+            adminRemark = adminRemark.trim().ifBlank { "Recharge successful • 1.5% cashback credited" },
+            processedAt = now,
+            cashbackAmount = cashback,
+            cashbackCredited = true
+        )
+        persistMobileRecharge(updatedRecord)
+
+        // Update linked ledger transaction status
+        _transactions.value.find { it.id == existing.id }?.let { linkedTxn ->
+            val updatedTxn = linkedTxn.copy(
+                status = TransactionStatus.APPROVED,
+                utrNumber = operatorRefId.trim().ifBlank { linkedTxn.utrNumber },
+                agentRemark = updatedRecord.adminRemark
+            )
+            updateTransactionStatusLocalAndCloud(updatedTxn)
+        }
+
+        // Automatically credit 1.5% cashback to player's wallet (exactly once)
+        if (shouldCreditCashback) {
+            val targetUser = _allUsers.value.find { it.mobileNumber == existing.userMobile }
+                ?: loadUserFromPrefs(existing.userMobile)
+            if (targetUser != null) {
+                val creditedUser = targetUser.copy(
+                    wallet = targetUser.wallet.copy(
+                        depositBalance = targetUser.wallet.depositBalance + cashback
+                    )
+                )
+                if (_currentUser.value?.mobileNumber == creditedUser.mobileNumber) {
+                    _currentUser.value = creditedUser
+                }
+                updateUserInList(creditedUser)
+                saveUserLocal(creditedUser)
+                syncUserToCloud(creditedUser, isAdminAction = true)
+            }
+            addTransaction(
+                TransactionRecord(
+                    id = "CB-${existing.id}",
+                    userName = existing.userName,
+                    userMobile = existing.userMobile,
+                    type = TransactionType.BONUS_CREDIT,
+                    amount = cashback,
+                    status = TransactionStatus.APPROVED,
+                    paymentMethod = "${existing.operator} Recharge Cashback (1.5%)",
+                    utrNumber = operatorRefId.trim(),
+                    remarks = "1.5% Cashback for Mobile Recharge ${existing.id} (+91 ${existing.rechargeNumber})",
+                    timestamp = now
+                )
+            )
+        }
+
+        if (!isAdminMonitorOnly && _currentUser.value?.mobileNumber == existing.userMobile) {
+            pushInAppNotification(
+                title = "✅ Recharge Successful (${existing.operator})",
+                message = "+91 ${existing.rechargeNumber} ka ₹${existing.amount.toInt()} recharge success ho gaya! +₹${String.format(Locale.US, "%.2f", cashback)} (1.5%) cashback add hua.",
+                category = InAppNotificationCategory.WALLET,
+                badgeText = "1.5% BACK",
+                dedupId = "RCH-OK-${existing.id}"
+            )
+        }
+
+        logAudit("MOBILE_RECHARGE_OK", existing.userMobile, "${existing.id}: SUCCESS +₹$cashback cashback")
+        return Result.success(updatedRecord)
+    }
+
+    fun adminRejectAndRefundMobileRecharge(
+        rechargeId: String,
+        reason: String
+    ): Result<MobileRechargeRecord> {
+        val existing = _mobileRecharges.value.find { it.id == rechargeId }
+            ?: return Result.failure(Exception("Recharge request nahi mili"))
+        if (existing.status != RechargeStatus.PENDING) {
+            return Result.failure(Exception("Yeh request pehle hi ${existing.status.label} ho chuki hai"))
+        }
+
+        val now = System.currentTimeMillis()
+        val finalReason = reason.trim().ifBlank { "Recharge rejected — refunded to wallet" }
+        val updatedRecord = existing.copy(
+            status = RechargeStatus.REJECTED,
+            adminRemark = finalReason,
+            processedAt = now
+        )
+        persistMobileRecharge(updatedRecord)
+
+        // Update linked ledger transaction status
+        _transactions.value.find { it.id == existing.id }?.let { linkedTxn ->
+            val updatedTxn = linkedTxn.copy(
+                status = TransactionStatus.REJECTED,
+                agentRemark = finalReason
+            )
+            updateTransactionStatusLocalAndCloud(updatedTxn)
+        }
+
+        // Refund exact wallet split back to player
+        val targetUser = _allUsers.value.find { it.mobileNumber == existing.userMobile }
+            ?: loadUserFromPrefs(existing.userMobile)
+        if (targetUser != null) {
+            val refundDep = if (existing.deductedFromDeposit + existing.deductedFromWinnings + existing.deductedFromBonus > 0.0) {
+                existing.deductedFromDeposit
+            } else {
+                existing.amount
+            }
+            val refundedUser = targetUser.copy(
+                wallet = Wallet(
+                    depositBalance = targetUser.wallet.depositBalance + refundDep,
+                    winningsBalance = targetUser.wallet.winningsBalance + existing.deductedFromWinnings,
+                    bonusBalance = targetUser.wallet.bonusBalance + existing.deductedFromBonus
+                )
+            )
+            if (_currentUser.value?.mobileNumber == refundedUser.mobileNumber) {
+                _currentUser.value = refundedUser
+            }
+            updateUserInList(refundedUser)
+            saveUserLocal(refundedUser)
+            syncUserToCloud(refundedUser, isAdminAction = true)
+        }
+
+        if (!isAdminMonitorOnly && _currentUser.value?.mobileNumber == existing.userMobile) {
+            pushInAppNotification(
+                title = "💸 Recharge Rejected & Refunded",
+                message = "+91 ${existing.rechargeNumber} ka ₹${existing.amount.toInt()} recharge reject hua aur pura paisa wallet me refund ho gaya.",
+                category = InAppNotificationCategory.WALLET,
+                badgeText = "REFUND",
+                dedupId = "RCH-REJ-${existing.id}"
+            )
+        }
+
+        logAudit("MOBILE_RECHARGE_REJ", existing.userMobile, "${existing.id}: REJECTED & REFUNDED ₹${existing.amount.toInt()}")
+        return Result.success(updatedRecord)
+    }
+
+    private fun updateTransactionStatusLocalAndCloud(updatedTxn: TransactionRecord) {
+        val list = _transactions.value.map { if (it.id == updatedTxn.id) updatedTxn else it }
+        _transactions.value = list
+        saveTransactionsLocal(list)
+        syncTransactionToCloud(updatedTxn)
     }
 
     private fun serializeCryptoPositions(list: List<CryptoInvestmentPosition>): String {

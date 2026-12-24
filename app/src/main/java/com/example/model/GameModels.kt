@@ -114,7 +114,8 @@ enum class TransactionType(val title: String) {
     BONUS_CREDIT("Bonus Cashback"),
     ADMIN_CREDIT("Admin Wallet Credit"),
     ADMIN_DEBIT("Admin Wallet Debit"),
-    ADMIN_BALANCE_ADJUST("Admin Balance Adjustment")
+    ADMIN_BALANCE_ADJUST("Admin Balance Adjustment"),
+    MOBILE_RECHARGE("Mobile Recharge")
 }
 
 enum class TransactionStatus(val label: String, val colorHex: Long) {

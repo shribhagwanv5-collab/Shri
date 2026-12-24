@@ -347,6 +347,7 @@ object StatementExporter {
                             TransactionType.ADMIN_CREDIT -> "Admin +"
                             TransactionType.ADMIN_DEBIT -> "Admin -"
                             TransactionType.ADMIN_BALANCE_ADJUST -> "Adjust"
+                            TransactionType.MOBILE_RECHARGE -> "Recharge"
                         }
                         val shortStatus = when (txn.status) {
                             TransactionStatus.APPROVED -> "SUCCESS"

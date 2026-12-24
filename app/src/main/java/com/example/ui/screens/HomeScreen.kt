@@ -560,6 +560,118 @@ fun HomeScreen(
             }
         }
 
+        // Compact Mobile Recharge Strip (Jio • Airtel • Vi • BSNL • 1.5% Cashback • 24h)
+        item(key = "home_mobile_recharge_strip") {
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = Color(0xFF141C2B),
+                border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.45f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 48.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable { onNavigate(AppScreen.MOBILE_RECHARGE) }
+                    .testTag("home_recharge_btn")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(Color(0xFF132238), Color(0xFF1A251D))
+                            )
+                        )
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(GoldPrimary.copy(alpha = 0.16f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.PhoneAndroid,
+                                contentDescription = "Mobile Recharge",
+                                tint = GoldPrimary,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "Mobile Recharge",
+                                    color = GoldLight,
+                                    fontWeight = FontWeight.Black,
+                                    fontSize = 12.5.sp,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                                Surface(
+                                    color = NeonGreen.copy(alpha = 0.18f),
+                                    shape = RoundedCornerShape(4.dp),
+                                    border = BorderStroke(0.6.dp, NeonGreen.copy(alpha = 0.7f))
+                                ) {
+                                    Text(
+                                        text = "1.5% CASHBACK",
+                                        color = NeonGreen,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 8.5.sp,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                    )
+                                }
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                SimOperatorEmblem(operator = "Jio", size = 18.dp)
+                                SimOperatorEmblem(operator = "Airtel", size = 18.dp)
+                                SimOperatorEmblem(operator = "Vi", size = 18.dp)
+                                SimOperatorEmblem(operator = "BSNL", size = 18.dp)
+                                Spacer(modifier = Modifier.width(2.dp))
+                                Text(
+                                    text = "• 24h",
+                                    color = TextSecondary,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    }
+
+                    Surface(
+                        color = GoldPrimary,
+                        shape = RoundedCornerShape(7.dp)
+                    ) {
+                        Text(
+                            text = "Recharge",
+                            color = Color.Black,
+                            fontWeight = FontWeight.Black,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+            }
+        }
+
         // Compact Wallet Balance & Category Header Strip ("SMART" + filters + search toggle)
         item(key = "smart_header_and_filters") {
             Column(

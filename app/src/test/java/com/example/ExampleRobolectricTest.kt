@@ -3504,5 +3504,94 @@ class ExampleRobolectricTest {
     assertEquals(null, afterLogoutRepo.currentUser.value)
     assertEquals(null, prefs.getString("active_session_mobile", null))
   }
+
+  @Test
+  fun mobileRechargeFlowHandlesValidationCashbackAndRefund() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val prefs = context.getSharedPreferences("ganesh_games_pref", Context.MODE_PRIVATE)
+    val instanceField = GameRepository::class.java.getDeclaredField("instance").apply { isAccessible = true }
+
+    prefs.edit().clear().commit()
+    instanceField.set(null, null)
+
+    val repo = GameRepository.getInstance(context)
+    assertEquals(listOf("Jio", "Airtel", "Vi", "BSNL"), com.example.model.MobileRechargeCatalog.operators)
+    assertEquals(1.5, com.example.model.MobileRechargeCatalog.CASHBACK_RATE_PCT, 0.001)
+    assertEquals(24, com.example.model.MobileRechargeCatalog.SLA_HOURS)
+    assertEquals(3.0, com.example.model.MobileRechargeCatalog.computeCashback(200.0), 0.001)
+
+    // Login & seed exact wallet split (₹300 deposit + ₹200 winning = ₹500 total)
+    assertEquals(true, repo.loginWithMobile("9988776655", "Recharge Tester").isSuccess)
+    prefs.edit()
+      .putFloat("u_9988776655_dep", 300f)
+      .putString("u_9988776655_dep_str", "300.0")
+      .putFloat("u_9988776655_win", 200f)
+      .putString("u_9988776655_win_str", "200.0")
+      .putFloat("u_9988776655_bon", 0f)
+      .putString("u_9988776655_bon_str", "0.0")
+      .commit()
+    instanceField.set(null, null)
+    val fundedRepo = GameRepository.getInstance(context)
+    assertEquals(500.0, fundedRepo.currentUser.value?.wallet?.totalBalance ?: 0.0, 0.001)
+
+    // Validation failures
+    assertEquals(true, fundedRepo.submitMobileRechargeRequest("12345", "Jio", "Delhi", 200.0).isFailure)
+    assertEquals(true, fundedRepo.submitMobileRechargeRequest("9876501234", "OtherOp", "Delhi", 200.0).isFailure)
+    assertEquals(true, fundedRepo.submitMobileRechargeRequest("9876501234", "Jio", "Delhi", 600.0).isFailure)
+    assertEquals(true, fundedRepo.submitMobileRechargeRequest("9876501234", "Jio", "Delhi", 5.0).isFailure)
+
+    // 1. Submit Jio ₹200 recharge -> deducts from deposit first, holds 1.5% cashback preview (₹3.00)
+    val firstReq = fundedRepo.submitMobileRechargeRequest(
+      rechargeNumber = "9876501234",
+      operator = "Jio",
+      circle = "Delhi NCR",
+      amount = 200.0,
+      planLabel = "1.5GB/Day • 28 Days"
+    )
+    assertEquals(true, firstReq.isSuccess)
+    val rec1 = firstReq.getOrThrow()
+    assertEquals(com.example.model.RechargeStatus.PENDING, rec1.status)
+    assertEquals(3.0, rec1.cashbackAmount, 0.001)
+    assertEquals(false, rec1.cashbackCredited)
+    assertEquals(200.0, rec1.deductedFromDeposit, 0.001)
+    assertEquals(0.0, rec1.deductedFromWinnings, 0.001)
+    assertEquals(100.0, fundedRepo.currentUser.value?.wallet?.depositBalance ?: 0.0, 0.001)
+    assertEquals(200.0, fundedRepo.currentUser.value?.wallet?.winningsBalance ?: 0.0, 0.001)
+
+    // 2. Admin approves -> credits exact 1.5% cashback (₹3.00) once, blocks double-approve
+    val approved = fundedRepo.adminApproveMobileRecharge(rec1.id, "JIO-TXN-7788", "Done")
+    assertEquals(true, approved.isSuccess)
+    assertEquals(com.example.model.RechargeStatus.SUCCESS, approved.getOrThrow().status)
+    assertEquals(true, approved.getOrThrow().cashbackCredited)
+    assertEquals(103.0, fundedRepo.currentUser.value?.wallet?.depositBalance ?: 0.0, 0.001)
+    assertEquals(303.0, fundedRepo.currentUser.value?.wallet?.totalBalance ?: 0.0, 0.001)
+    assertEquals(true, fundedRepo.adminApproveMobileRecharge(rec1.id, "DUP").isFailure)
+    assertEquals(303.0, fundedRepo.currentUser.value?.wallet?.totalBalance ?: 0.0, 0.001)
+
+    // 3. Submit BSNL ₹250 recharge (spans deposit ₹103 + winnings ₹147)
+    val secondReq = fundedRepo.submitMobileRechargeRequest(
+      rechargeNumber = "9412345678",
+      operator = "BSNL",
+      circle = "UP East",
+      amount = 250.0,
+      planLabel = "Bharat 4G Plan"
+    )
+    assertEquals(true, secondReq.isSuccess)
+    val rec2 = secondReq.getOrThrow()
+    assertEquals(103.0, rec2.deductedFromDeposit, 0.001)
+    assertEquals(147.0, rec2.deductedFromWinnings, 0.001)
+    assertEquals(53.0, fundedRepo.currentUser.value?.wallet?.totalBalance ?: 0.0, 0.001)
+
+    // 4. Admin rejects & refunds -> restores exact deposit + winnings split, blocks double-refund
+    val rejected = fundedRepo.adminRejectAndRefundMobileRecharge(rec2.id, "Operator server down")
+    assertEquals(true, rejected.isSuccess)
+    assertEquals(com.example.model.RechargeStatus.REJECTED, rejected.getOrThrow().status)
+    assertEquals(103.0, fundedRepo.currentUser.value?.wallet?.depositBalance ?: 0.0, 0.001)
+    assertEquals(200.0, fundedRepo.currentUser.value?.wallet?.winningsBalance ?: 0.0, 0.001)
+    assertEquals(303.0, fundedRepo.currentUser.value?.wallet?.totalBalance ?: 0.0, 0.001)
+    assertEquals(true, fundedRepo.adminRejectAndRefundMobileRecharge(rec2.id, "Dup reject").isFailure)
+    assertEquals(303.0, fundedRepo.currentUser.value?.wallet?.totalBalance ?: 0.0, 0.001)
+  }
 }
+
 

@@ -75,6 +75,7 @@ enum class AdminTab {
     BALANCE_CONTROL,
     USERS,
     APPROVALS,
+    MOBILE_RECHARGE,
     STATEMENT,
     REFUNDS,
     BONUS_REWARDS,
@@ -114,6 +115,7 @@ fun AdminPanelScreen(
                 AdminTab.BALANCE_CONTROL,
                 AdminTab.USERS,
                 AdminTab.APPROVALS,
+                AdminTab.MOBILE_RECHARGE,
                 AdminTab.STATEMENT,
                 AdminTab.REFUNDS,
                 AdminTab.BONUS_REWARDS,
@@ -358,8 +360,15 @@ fun AdminPanelScreen(
         val pendingApprovalsCount by remember(repository, isMiningOnly) {
             repository.transactions.map { txns ->
                 txns.count {
-                    (isMiningOnly || !repository.isMiningTransaction(it)) && it.status == TransactionStatus.PENDING
+                    (isMiningOnly || !repository.isMiningTransaction(it)) &&
+                        it.type != TransactionType.MOBILE_RECHARGE &&
+                        it.status == TransactionStatus.PENDING
                 }
+            }.distinctUntilChanged()
+        }.collectAsState(initial = 0)
+        val pendingRechargeCount by remember(repository) {
+            repository.mobileRecharges.map { list ->
+                list.count { it.status == RechargeStatus.PENDING }
             }.distinctUntilChanged()
         }.collectAsState(initial = 0)
         val refundsTabCount by remember(repository, isMiningOnly) {
@@ -393,6 +402,7 @@ fun AdminPanelScreen(
                     AdminTab.BALANCE_CONTROL -> "पैसा जोड़ें / काटें 💰"
                     AdminTab.USERS -> "Users ($usersCount) 👥"
                     AdminTab.APPROVALS -> "Approvals ($pendingApprovalsCount) ✅"
+                    AdminTab.MOBILE_RECHARGE -> "Recharge ($pendingRechargeCount) 📱"
                     AdminTab.STATEMENT -> "Statement 📊"
                     AdminTab.REFUNDS -> "Refunds ($refundsTabCount) 💸"
                     AdminTab.BONUS_REWARDS -> "Bonus & Referrals 🎁"
@@ -422,6 +432,7 @@ fun AdminPanelScreen(
             AdminTab.BALANCE_CONTROL -> DepositLimitsControlTabHost(repository, adminConfig)
             AdminTab.USERS -> UsersControlTabHost(repository, isCloudConnected, cloudSyncError)
             AdminTab.APPROVALS -> ApprovalsTabHost(repository, isMiningOnly)
+            AdminTab.MOBILE_RECHARGE -> AdminMobileRechargeTab(repository)
             AdminTab.STATEMENT -> AdminStatementTabHost(repository, isMiningOnly, adminConfig)
             AdminTab.REFUNDS -> AdminRefundManagementTabHost(repository, isMiningOnly)
             AdminTab.BONUS_REWARDS -> BonusControlTabHost(repository, adminConfig)

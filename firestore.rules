@@ -145,5 +145,14 @@ service cloud.firestore {
       allow list: if false;
       allow delete: if false;
     }
+
+    match /mobile_recharges/{rechargeId} {
+      allow get: if rechargeId.size() >= 3 && rechargeId.size() <= 100;
+      allow list: if isListWithinLimit(500);
+      allow create, update: if rechargeId.size() >= 3 && rechargeId.size() <= 100 &&
+        (!('amount' in request.resource.data) || isNonNegMoney(request.resource.data.amount)) &&
+        (!('status' in request.resource.data) || request.resource.data.status in ['PENDING', 'SUCCESS', 'REJECTED']);
+      allow delete: if false;
+    }
   }
 }

@@ -94,7 +94,6 @@ enum class AppScreen(val title: String) {
     LIVE_CASINO("Live Casino Suite (लाइव कसीनो)"),
     CRYPTO_MINING_INVEST("Crypto Mining & 16% Invest"),
     E_NACH_MANDATE("e-NACH Auto-Debit Mandate"),
-    MOBILE_RECHARGE("Mobile Recharge"),
     CCTV_CAMERA("CCTV Camera Folder"),
     ADMIN_PANEL("Admin Control Panel")
 }

@@ -424,7 +424,7 @@ fun MainAppRoot(
                     AppScreen.WALLET_WITHDRAW, AppScreen.WALLET_HISTORY,
                     AppScreen.WALLET_DEPOSIT_HISTORY, AppScreen.WALLET_WITHDRAW_HISTORY,
                     AppScreen.ALL_GAME_HISTORY,
-                    AppScreen.USER_STATS, AppScreen.CHANGE_AVATAR, AppScreen.TOP_UP_COUPONS, AppScreen.MOBILE_RECHARGE, AppScreen.SETTINGS, AppScreen.LANGUAGE, AppScreen.VIP_LEVEL, AppScreen.PROMOTION_AGENCY
+                    AppScreen.USER_STATS, AppScreen.CHANGE_AVATAR, AppScreen.TOP_UP_COUPONS, AppScreen.SETTINGS, AppScreen.LANGUAGE, AppScreen.VIP_LEVEL, AppScreen.PROMOTION_AGENCY
                 )
                 val isSpecificGameDisabled = when (currentScreen) {
                     AppScreen.AVIATOR,
@@ -776,13 +776,6 @@ fun MainAppRoot(
                             user = currentUser,
                             repository = repository,
                             onBack = { currentScreen = AppScreen.USER_STATS }
-                        )
-                    }
-                    AppScreen.MOBILE_RECHARGE -> {
-                        MobileRechargeScreen(
-                            repository = repository,
-                            onBack = { currentScreen = AppScreen.HOME },
-                            onNavigateToDeposit = { currentScreen = AppScreen.WALLET_DEPOSIT }
                         )
                     }
                     AppScreen.LIVE_CASINO -> {

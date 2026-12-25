@@ -127,6 +127,9 @@ class GameRepository private constructor(private val context: Context) {
     private var lastLocalAdminWriteAtMs: Long = 0L
     @Volatile
     private var isAdminMonitorOnly: Boolean = com.example.BuildConfig.APPLICATION_ID.contains("admin", ignoreCase = true)
+    private val pendingLocalAdminUserWrites = java.util.concurrent.ConcurrentHashMap<String, Pair<User, Long>>()
+    private val pendingLocalTxnOverrides = java.util.concurrent.ConcurrentHashMap<String, Pair<TransactionRecord, Long>>()
+    private val localSyncGuardWindowMs = 15_000L
     @Volatile
     private var isOnAviatorScreen: Boolean = false
     @Volatile
@@ -3543,14 +3546,31 @@ class GameRepository private constructor(private val context: Context) {
             if (cloudTxns.isNotEmpty()) {
                 val now = System.currentTimeMillis()
                 val filtered = filterTransactionsForMode(cloudTxns)
-                val cloudIds = filtered.mapTo(HashSet(filtered.size * 2)) { it.id }
-                val pendingLocal = _transactions.value.filter { local ->
-                    local.id !in cloudIds && (now - local.timestamp) <= 120_000L
+                val cloudTxnsMerged = filtered.map { cloudTxn ->
+                    val override = pendingLocalTxnOverrides[cloudTxn.id]
+                    if (override != null) {
+                        val (localOverride, savedAt) = override
+                        val cloudMatches = cloudTxn.status == localOverride.status &&
+                            cloudTxn.remarks == localOverride.remarks &&
+                            cloudTxn.agentRemark == localOverride.agentRemark
+                        if (cloudMatches || (now - savedAt) >= localSyncGuardWindowMs) {
+                            pendingLocalTxnOverrides.remove(cloudTxn.id)
+                            cloudTxn
+                        } else {
+                            localOverride
+                        }
+                    } else {
+                        cloudTxn
+                    }
                 }
-                val sorted = filterTransactionsForMode(pendingLocal + filtered)
+                val cloudIds = cloudTxnsMerged.mapTo(HashSet(cloudTxnsMerged.size * 2)) { it.id }
+                val pendingLocal = _transactions.value.filter { local ->
+                    local.id !in cloudIds && ((now - local.timestamp) <= 180_000L || local.timestamp > now)
+                }
+                val sorted = filterTransactionsForMode(pendingLocal + cloudTxnsMerged)
                     .distinctBy { it.id }
                     .sortedByDescending { it.timestamp }
-                    .take(250)
+                    .take(300)
                 val prevSnapshotMap = synchronized(txnRingtoneLock) {
                     knownTxnStatuses.toMap()
                 }
@@ -3630,7 +3650,7 @@ class GameRepository private constructor(private val context: Context) {
         // 2. Listen to recent Transactions in Firestore (bounded query prevents UI freeze on large ledgers)
         transactionsListener = fs.collection("transactions")
             .orderBy("timestamp", com.google.firebase.firestore.Query.Direction.DESCENDING)
-            .limit(150)
+            .limit(300)
             .addSnapshotListener(cloudSyncExecutor) { snapshot, error ->
                 if (error != null) {
                     Log.e("GameRepo", "transactionsListener error: ${error.message}")
@@ -3744,9 +3764,23 @@ class GameRepository private constructor(private val context: Context) {
                             }
                         }
                     } else {
-                        mergedMap[mobile] = resolvedCloudUser
-                        if (localUser != resolvedCloudUser) {
-                            saveUserLocal(resolvedCloudUser)
+                        val doc = docsByMobile[mobile]
+                        val cloudAdminAt = doc?.let { readFirestoreLong(it, "adminAdjustedAt") } ?: 0L
+                        val nowMs = System.currentTimeMillis()
+                        val pendingAdminWrite = pendingLocalAdminUserWrites[mobile]
+                        val keepOptimisticAdminUser = pendingAdminWrite != null &&
+                            (nowMs - pendingAdminWrite.second) < localSyncGuardWindowMs &&
+                            cloudAdminAt < pendingAdminWrite.second
+                        if (pendingAdminWrite != null && !keepOptimisticAdminUser) {
+                            pendingLocalAdminUserWrites.remove(mobile)
+                        }
+                        if (keepOptimisticAdminUser) {
+                            mergedMap[mobile] = pendingAdminWrite!!.first
+                        } else {
+                            mergedMap[mobile] = resolvedCloudUser
+                            if (localUser != resolvedCloudUser) {
+                                saveUserLocal(resolvedCloudUser)
+                            }
                         }
                     }
                 }
@@ -5672,9 +5706,17 @@ class GameRepository private constructor(private val context: Context) {
                 } else {
                     u
                 }
-                merged[finalUser.mobileNumber] = finalUser
-                if (finalUser != existingLocal) {
-                    saveUserLocal(finalUser)
+                val pendingAdminWrite = pendingLocalAdminUserWrites[u.mobileNumber]
+                val nowMs = System.currentTimeMillis()
+                val keepOptimisticAdmin = pendingAdminWrite != null &&
+                    (nowMs - pendingAdminWrite.second) < localSyncGuardWindowMs
+                if (pendingAdminWrite != null && !keepOptimisticAdmin) {
+                    pendingLocalAdminUserWrites.remove(u.mobileNumber)
+                }
+                val resolvedFinal = if (keepOptimisticAdmin) pendingAdminWrite!!.first else finalUser
+                merged[resolvedFinal.mobileNumber] = resolvedFinal
+                if (!keepOptimisticAdmin && resolvedFinal != existingLocal) {
+                    saveUserLocal(resolvedFinal)
                 }
             }
             // Keep active Player session visible if not yet uploaded
@@ -5904,6 +5946,7 @@ class GameRepository private constructor(private val context: Context) {
         val localEditor = prefs.edit().putLong("u_${user.mobileNumber}_updated_at", now)
         if (isAdminAction) {
             localEditor.putLong("u_${user.mobileNumber}_applied_admin_at", now)
+            pendingLocalAdminUserWrites[user.mobileNumber] = user to now
         }
         localEditor.apply()
         saveUserLocal(user)
@@ -8456,36 +8499,7 @@ class GameRepository private constructor(private val context: Context) {
         if (activeCoupon != null) {
             markTopUpCouponUsed(activeCoupon.code)
         }
-
-        // Upload to Firestore so Admin phone receives live notification with payment screenshot
-        firestore?.collection("transactions")?.document(txnId)?.set(
-            hashMapOf(
-                "id" to txnId,
-                "userName" to user.name,
-                "userMobile" to user.mobileNumber,
-                "type" to TransactionType.DEPOSIT.name,
-                "amount" to amount,
-                "status" to TransactionStatus.PENDING.name,
-                "paymentMethod" to paymentMethod,
-                "utrNumber" to utrNumber,
-                "remarks" to txn.remarks,
-                "timestamp" to txn.timestamp,
-                "receiptImageBase64" to receiptImageBase64,
-                "agentRemark" to txn.agentRemark
-            )
-        )?.addOnFailureListener { e ->
-            val errMsg = e.localizedMessage ?: "Cloud sync failed"
-            _cloudSyncError.value = errMsg
-            dispatchTransactionFailureGmailAlert(
-                user = user,
-                type = TransactionType.DEPOSIT,
-                amount = amount,
-                paymentMethod = paymentMethod,
-                failureReason = "Deposit cloud sync failed: $errMsg",
-                txnId = txnId,
-                utrNumber = cleanUtr
-            )
-        }
+        // Note: addTransaction(txn) above already uploads the complete document (including receiptImageBase64) via syncTransactionToCloud(txn).
         dispatchTransactionGmailAlert(txn, user, "REQUESTED")
         pushInAppNotification(
             title = "💰 Deposit Submitted (₹${amount.toInt()})",
@@ -8634,36 +8648,7 @@ class GameRepository private constructor(private val context: Context) {
         if (activeCoupon != null) {
             markTopUpCouponUsed(activeCoupon.code)
         }
-
-        firestore?.collection("transactions")?.document(txnId)?.set(
-            hashMapOf(
-                "id" to txnId,
-                "userName" to user.name,
-                "userMobile" to user.mobileNumber,
-                "type" to TransactionType.DEPOSIT.name,
-                "amount" to amount,
-                "status" to TransactionStatus.APPROVED.name,
-                "paymentMethod" to txn.paymentMethod,
-                "utrNumber" to cleanUtr,
-                "remarks" to txn.remarks,
-                "timestamp" to txn.timestamp,
-                "receiptImageBase64" to receiptImageBase64,
-                "agentRemark" to agentRemarkText
-            )
-        )?.addOnFailureListener { e ->
-            val errMsg = e.localizedMessage ?: "AI deposit sync failed"
-            _cloudSyncError.value = errMsg
-            dispatchTransactionFailureGmailAlert(
-                user = updatedUser,
-                type = TransactionType.DEPOSIT,
-                amount = amount,
-                paymentMethod = txn.paymentMethod,
-                failureReason = "AI deposit cloud sync failed: $errMsg",
-                txnId = txnId,
-                utrNumber = cleanUtr
-            )
-        }
-
+        // Note: addTransaction(txn) above already uploads the complete document (including receiptImageBase64) via syncTransactionToCloud(txn).
         logAudit("AI_AUTO_APPROVE_DEPOSIT", user.mobileNumber, "AI auto-approved ₹$amount (UTR: $cleanUtr, $aiAppName $aiConfidence%)")
         dispatchTransactionGmailAlert(txn, updatedUser, "SUCCESS")
         return Result.success(txn)
@@ -8987,6 +8972,7 @@ class GameRepository private constructor(private val context: Context) {
             agentRemark = finalAgentRemark
         )
         val updatedList = _transactions.value.map { if (it.id == txnId) updatedTxn else it }
+        pendingLocalTxnOverrides[txnId] = updatedTxn to System.currentTimeMillis()
         _transactions.value = updatedList
         saveTransactionsLocal(updatedList)
         if (isAdminMonitorOnly && _latestPaymentAlert.value?.txnId == txnId) {
@@ -9080,6 +9066,7 @@ class GameRepository private constructor(private val context: Context) {
             agentRemark = finalReason
         )
         val updatedList = _transactions.value.map { if (it.id == txnId) updatedTxn else it }
+        pendingLocalTxnOverrides[txnId] = updatedTxn to System.currentTimeMillis()
         _transactions.value = updatedList
         saveTransactionsLocal(updatedList)
         if (isAdminMonitorOnly && _latestPaymentAlert.value?.txnId == txnId) {
@@ -9248,6 +9235,7 @@ class GameRepository private constructor(private val context: Context) {
         )
 
         val updatedList = _transactions.value.map { if (it.id == txnId) updatedOrigTxn else it }
+        pendingLocalTxnOverrides[txnId] = updatedOrigTxn to System.currentTimeMillis()
         _transactions.value = updatedList
         saveTransactionsLocal(updatedList)
         if (isAdminMonitorOnly && _latestPaymentAlert.value?.txnId == txnId) {
@@ -14998,7 +14986,7 @@ class GameRepository private constructor(private val context: Context) {
     fun addTransaction(txn: TransactionRecord) {
         val updated = (listOf(txn) + _transactions.value.filter { it.id != txn.id })
             .sortedByDescending { it.timestamp }
-            .take(250)
+            .take(300)
         _transactions.value = updated
         saveTransactionsLocal(updated)
         syncTransactionToCloud(txn)
@@ -15009,7 +14997,7 @@ class GameRepository private constructor(private val context: Context) {
         val newIds = newTxns.map { it.id }.toSet()
         val updated = (newTxns + _transactions.value.filter { it.id !in newIds })
             .sortedByDescending { it.timestamp }
-            .take(250)
+            .take(300)
         _transactions.value = updated
         saveTransactionsLocal(updated)
         newTxns.forEach { syncTransactionToCloud(it) }
@@ -17747,6 +17735,7 @@ class GameRepository private constructor(private val context: Context) {
 
     private fun updateTransactionStatusLocalAndCloud(updatedTxn: TransactionRecord) {
         val list = _transactions.value.map { if (it.id == updatedTxn.id) updatedTxn else it }
+        pendingLocalTxnOverrides[updatedTxn.id] = updatedTxn to System.currentTimeMillis()
         _transactions.value = list
         saveTransactionsLocal(list)
         syncTransactionToCloud(updatedTxn)

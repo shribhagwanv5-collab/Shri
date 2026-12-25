@@ -427,7 +427,8 @@ object StatementExporter {
         playerName: String = txn.userName,
         playerId: String = "",
         merchantUpiId: String = "",
-        currentWalletBalance: Double? = null
+        currentWalletBalance: Double? = null,
+        maskUpiForPlayer: Boolean = false
     ): String {
         val dateStr = SimpleDateFormat("dd MMM yyyy, hh:mm:ss a", Locale.US).format(Date(txn.timestamp))
         val verifyCode = buildTransactionProofHash(txn)
@@ -448,13 +449,17 @@ object StatementExporter {
             appendLine("Status: $statusLabel")
             appendLine("Method: ${txn.paymentMethod.ifBlank { "UPI" }}")
             if (txn.utrNumber.isNotBlank()) appendLine("UTR / Ref No: ${txn.utrNumber}")
-            val dest = txn.upiId.ifBlank { merchantUpiId }
+            val rawDest = txn.upiId.ifBlank { merchantUpiId }
+            val dest = if (maskUpiForPlayer) UpiPaymentHelper.maskUpiIdLast4(rawDest) else rawDest
             if (dest.isNotBlank()) appendLine("UPI / Account: $dest")
             appendLine("Date & Time: $dateStr")
             if (currentWalletBalance != null) {
                 appendLine("Current Wallet Balance: ₹${String.format(Locale.US, "%.2f", currentWalletBalance)}")
             }
-            if (txn.agentRemark.isNotBlank()) appendLine("Admin Note: ${txn.agentRemark}")
+            if (txn.agentRemark.isNotBlank()) {
+                val safeRemark = if (maskUpiForPlayer) UpiPaymentHelper.maskUpiIdsInText(txn.agentRemark) else txn.agentRemark
+                appendLine("Admin Note: $safeRemark")
+            }
         }.trim()
     }
 
@@ -465,7 +470,8 @@ object StatementExporter {
         playerId: String = "",
         merchantUpiId: String = "",
         currentDepositBalance: Double? = null,
-        currentTotalWalletBalance: Double? = null
+        currentTotalWalletBalance: Double? = null,
+        maskUpiForPlayer: Boolean = false
     ): StatementExportResult {
         val safeTxnId = txn.id.replace(Regex("[^A-Za-z0-9_-]"), "_").take(24).ifBlank { "TXN" }
         val dateTag = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
@@ -693,9 +699,9 @@ object StatementExporter {
             drawDetailRow("Payment Method / Channel", txn.paymentMethod.ifBlank { "51CLUB UPI" })
             drawDetailRow("UTR / Bank Ref Number", txn.utrNumber.ifBlank { "—" }, highlight = true)
             val upiOrBank = when {
-                txn.upiId.isNotBlank() -> txn.upiId
+                txn.upiId.isNotBlank() -> if (maskUpiForPlayer) UpiPaymentHelper.maskUpiIdLast4(txn.upiId) else txn.upiId
                 txn.bankAccountNumber.isNotBlank() -> "${txn.bankAccountNumber} (IFSC: ${txn.bankIfsc})"
-                txn.type == TransactionType.DEPOSIT && merchantUpiId.isNotBlank() -> merchantUpiId
+                txn.type == TransactionType.DEPOSIT && merchantUpiId.isNotBlank() -> if (maskUpiForPlayer) UpiPaymentHelper.maskUpiIdLast4(merchantUpiId) else merchantUpiId
                 else -> "—"
             }
             drawDetailRow("UPI ID / Bank Account", upiOrBank)
@@ -708,10 +714,12 @@ object StatementExporter {
             }
             drawDetailRow("Verification Proof Code", verifyCode, highlight = true)
             if (txn.remarks.isNotBlank()) {
-                drawDetailRow("Transaction Remark", txn.remarks)
+                val safeTxnRemark = if (maskUpiForPlayer) UpiPaymentHelper.maskUpiIdsInText(txn.remarks) else txn.remarks
+                drawDetailRow("Transaction Remark", safeTxnRemark)
             }
             if (txn.agentRemark.isNotBlank()) {
-                drawDetailRow("Admin / Agent Note", txn.agentRemark, highlight = true)
+                val safeAgentRemark = if (maskUpiForPlayer) UpiPaymentHelper.maskUpiIdsInText(txn.agentRemark) else txn.agentRemark
+                drawDetailRow("Admin / Agent Note", safeAgentRemark, highlight = true)
             }
 
             y += 14f

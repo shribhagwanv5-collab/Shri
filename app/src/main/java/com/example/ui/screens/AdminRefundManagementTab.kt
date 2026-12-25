@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -60,6 +61,7 @@ fun AdminRefundManagementTab(
     users: List<User>
 ) {
     val context = LocalContext.current
+    val listState = rememberLazyListState()
     var searchQuery by remember { mutableStateOf("") }
     var activeFilter by remember { mutableStateOf("ELIGIBLE") } // ELIGIBLE, REFUNDED, DEPOSITS, WITHDRAWALS, BETS
     var selectedRefundTxn by remember { mutableStateOf<TransactionRecord?>(null) }
@@ -116,6 +118,7 @@ fun AdminRefundManagementTab(
     val timeFmt = remember { SimpleDateFormat("dd MMM, hh:mm a", Locale.US) }
 
     LazyColumn(
+        state = listState,
         modifier = Modifier
             .fillMaxSize()
             .background(DarkBackground)
@@ -366,7 +369,6 @@ fun AdminRefundManagementTab(
                                     manualAmount = ""
                                     manualUtr = ""
                                     showManualRefundCard = false
-                                    activeFilter = "REFUNDED"
                                 }
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = NeonGreen),

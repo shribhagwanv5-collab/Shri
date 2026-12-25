@@ -862,17 +862,6 @@ fun UserStatsScreen(
                     )
                     HorizontalDivider(color = DarkBorder, thickness = 0.5.dp)
 
-                    ProfileMenuRow(
-                        icon = Icons.Default.PhoneAndroid,
-                        iconTint = EmeraldAccent,
-                        title = "Mobile Recharge",
-                        badge = "1.5% CASHBACK",
-                        rightText = "Jio • Airtel • Vi • BSNL",
-                        onClick = { onNavigate(AppScreen.MOBILE_RECHARGE) },
-                        modifier = Modifier.testTag("account_mobile_recharge_row")
-                    )
-                    HorizontalDivider(color = DarkBorder, thickness = 0.5.dp)
-
                     if (isMiningOnly) {
                         ProfileMenuRow(
                             icon = Icons.Default.CurrencyBitcoin,

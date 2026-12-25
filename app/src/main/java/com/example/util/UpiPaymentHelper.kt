@@ -73,6 +73,39 @@ object UpiPaymentHelper {
         return if (handle.length == 10 && handle.firstOrNull() in '6'..'9') handle else null
     }
 
+    private val upiVpaRegex = Regex("(?<![A-Za-z0-9._\\-+])([A-Za-z0-9._\\-+]{2,}@[A-Za-z]{2,})(?![A-Za-z0-9.])")
+
+    /**
+     * Masks a UPI ID for player-facing screens so only the last 4 digits (or last 4 handle chars
+     * when no digits are present) are visible, e.g. `9876543210@ybl` -> `••••3210`.
+     */
+    fun maskUpiIdLast4(upiId: String): String {
+        val clean = upiId.trim()
+        if (clean.isEmpty()) return ""
+        val prefix = clean.substringBefore("@")
+        val digitsOnly = prefix.filter { it.isDigit() }
+        val last4 = when {
+            digitsOnly.length >= 4 -> digitsOnly.takeLast(4)
+            prefix.length >= 4 -> prefix.takeLast(4)
+            digitsOnly.isNotEmpty() -> digitsOnly
+            else -> prefix
+        }
+        return "••••$last4"
+    }
+
+    /**
+     * Masks any UPI VPAs embedded inside free-form text (like passbook remarks) while leaving
+     * regular email addresses (with a dot in the domain) intact.
+     */
+    fun maskUpiIdsInText(text: String): String {
+        if (!text.contains("@")) return text
+        return upiVpaRegex.replace(text) { match ->
+            val vpa = match.value
+            val handle = vpa.substringAfter("@").lowercase(Locale.US)
+            if (handle.contains(".")) vpa else maskUpiIdLast4(vpa)
+        }
+    }
+
     fun launchUpiIntent(context: Context, uriString: String, packageName: String?) {
         try {
             val intent = Intent(Intent.ACTION_VIEW).apply {
@@ -144,7 +177,7 @@ object UpiPaymentHelper {
                 savedToGallery = false,
                 galleryUri = null,
                 shareFileUri = null,
-                message = "QR image download nahi ho payi. Internet check karein ya UPI ID ($upiId) copy karke pay karein."
+                message = "QR image download nahi ho payi. Internet check karein ya UPI ID (${maskUpiIdLast4(upiId)}) copy karke pay karein."
             )
         }
 
@@ -197,7 +230,7 @@ object UpiPaymentHelper {
             } else if (shareUri != null) {
                 "✅ QR Share ready hai! PhonePe / UPI app select karke scan/pay karein."
             } else {
-                "UPI ID ($upiId) copy karke PhonePe me pay karein."
+                "UPI ID (${maskUpiIdLast4(upiId)}) copy karke PhonePe me pay karein."
             }
         )
     }

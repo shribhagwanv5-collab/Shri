@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -28,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -74,8 +76,8 @@ enum class AdminTab {
     BANNERS_BROADCAST,
     BALANCE_CONTROL,
     USERS,
+    GAME_HISTORY,
     APPROVALS,
-    MOBILE_RECHARGE,
     STATEMENT,
     REFUNDS,
     BONUS_REWARDS,
@@ -96,7 +98,8 @@ fun AdminPanelScreen(
 ) {
     val context = LocalContext.current
     val isMiningOnly by repository.isMiningOnlyMode.collectAsState()
-    var selectedTab by remember { mutableStateOf(AdminTab.AVIATOR) }
+    var selectedTab by rememberSaveable { mutableStateOf(AdminTab.AVIATOR) }
+    var gameHistoryTargetPlayer by remember { mutableStateOf("") }
     val adminConfig by repository.adminConfig.collectAsState()
     val isCloudConnected by repository.isCloudConnected.collectAsState()
     val cloudSyncError by repository.cloudSyncError.collectAsState()
@@ -114,8 +117,8 @@ fun AdminPanelScreen(
                 AdminTab.BANNERS_BROADCAST,
                 AdminTab.BALANCE_CONTROL,
                 AdminTab.USERS,
+                AdminTab.GAME_HISTORY,
                 AdminTab.APPROVALS,
-                AdminTab.MOBILE_RECHARGE,
                 AdminTab.STATEMENT,
                 AdminTab.REFUNDS,
                 AdminTab.BONUS_REWARDS,
@@ -366,11 +369,6 @@ fun AdminPanelScreen(
                 }
             }.distinctUntilChanged()
         }.collectAsState(initial = 0)
-        val pendingRechargeCount by remember(repository) {
-            repository.mobileRecharges.map { list ->
-                list.count { it.status == RechargeStatus.PENDING }
-            }.distinctUntilChanged()
-        }.collectAsState(initial = 0)
         val refundsTabCount by remember(repository, isMiningOnly) {
             repository.transactions.map { txns ->
                 txns.count {
@@ -401,8 +399,8 @@ fun AdminPanelScreen(
                     AdminTab.BANNERS_BROADCAST -> "Banners & Notice 🖼️"
                     AdminTab.BALANCE_CONTROL -> "पैसा जोड़ें / काटें 💰"
                     AdminTab.USERS -> "Users ($usersCount) 👥"
+                    AdminTab.GAME_HISTORY -> "Game History 🎮"
                     AdminTab.APPROVALS -> "Approvals ($pendingApprovalsCount) ✅"
-                    AdminTab.MOBILE_RECHARGE -> "Recharge ($pendingRechargeCount) 📱"
                     AdminTab.STATEMENT -> "Statement 📊"
                     AdminTab.REFUNDS -> "Refunds ($refundsTabCount) 💸"
                     AdminTab.BONUS_REWARDS -> "Bonus & Referrals 🎁"
@@ -416,7 +414,12 @@ fun AdminPanelScreen(
                 }
                 Tab(
                     selected = activeTab == tab,
-                    onClick = { selectedTab = tab },
+                    onClick = {
+                        if (tab != AdminTab.GAME_HISTORY) {
+                            gameHistoryTargetPlayer = ""
+                        }
+                        selectedTab = tab
+                    },
                     text = { Text(tabLabel) }
                 )
             }
@@ -430,9 +433,20 @@ fun AdminPanelScreen(
             AdminTab.LUDO -> LudoDedicatedControlTab(repository, adminConfig)
             AdminTab.BANNERS_BROADCAST -> BannersAndBroadcastTab(repository, adminConfig)
             AdminTab.BALANCE_CONTROL -> DepositLimitsControlTabHost(repository, adminConfig)
-            AdminTab.USERS -> UsersControlTabHost(repository, isCloudConnected, cloudSyncError)
+            AdminTab.USERS -> UsersControlTabHost(
+                repository = repository,
+                isCloudConnected = isCloudConnected,
+                cloudSyncError = cloudSyncError,
+                onViewPlayerGameHistory = { mobile ->
+                    gameHistoryTargetPlayer = mobile
+                    selectedTab = AdminTab.GAME_HISTORY
+                }
+            )
+            AdminTab.GAME_HISTORY -> AdminAllGameHistoryTab(
+                repository = repository,
+                initialSearchQuery = gameHistoryTargetPlayer
+            )
             AdminTab.APPROVALS -> ApprovalsTabHost(repository, isMiningOnly)
-            AdminTab.MOBILE_RECHARGE -> AdminMobileRechargeTab(repository)
             AdminTab.STATEMENT -> AdminStatementTabHost(repository, isMiningOnly, adminConfig)
             AdminTab.REFUNDS -> AdminRefundManagementTabHost(repository, isMiningOnly)
             AdminTab.BONUS_REWARDS -> BonusControlTabHost(repository, adminConfig)
@@ -485,10 +499,11 @@ private fun DepositLimitsControlTabHost(
 private fun UsersControlTabHost(
     repository: GameRepository,
     isCloudConnected: Boolean,
-    cloudSyncError: String?
+    cloudSyncError: String?,
+    onViewPlayerGameHistory: (String) -> Unit = {}
 ) {
     val users by repository.allUsers.collectAsState()
-    UsersControlTab(repository, users, isCloudConnected, cloudSyncError)
+    UsersControlTab(repository, users, isCloudConnected, cloudSyncError, onViewPlayerGameHistory)
 }
 
 @Composable
@@ -3042,6 +3057,7 @@ fun DepositLimitsControlTab(
     var adjustRemarkText by remember { mutableStateOf("") }
     var balanceSearchQuery by remember { mutableStateOf("") }
     var isRefreshingBalanceUsers by remember { mutableStateOf(false) }
+    val balanceListState = rememberLazyListState()
 
     val sortedBalanceUsers = remember(users, balanceSearchQuery) {
         val dummyMobiles = setOf("9876543210", "9823001122", "9711883344")
@@ -3050,15 +3066,16 @@ fun DepositLimitsControlTab(
                 it.mobileNumber.contains(balanceSearchQuery) ||
                 it.id.contains(balanceSearchQuery, ignoreCase = true)
         }
+        // Stable sort order so adding/deducting money never jumps a player's card to another row
         filtered.sortedWith(
-            compareByDescending<User> { it.wallet.totalBalance > 0.0 }
-                .thenByDescending { it.wallet.totalBalance }
-                .thenBy { it.mobileNumber in dummyMobiles }
+            compareBy<User> { it.mobileNumber in dummyMobiles }
                 .thenBy { it.name.lowercase() }
+                .thenBy { it.mobileNumber }
         )
     }
 
     LazyColumn(
+        state = balanceListState,
         modifier = Modifier
             .fillMaxSize()
             .padding(16.dp),
@@ -4799,6 +4816,7 @@ fun ApprovalsTab(
     // 0: Pending Deposits | 1: Pending Withdrawals | 2: Approved Deposits | 3: Approved Withdrawals | 4: Rejected | 5: All
     var statusFilter by remember { mutableIntStateOf(0) }
     var previewReceiptBase64 by remember { mutableStateOf<String?>(null) }
+    val approvalsListState = rememberLazyListState()
     val clipboardManager = LocalClipboardManager.current
     val context = LocalContext.current
 
@@ -4853,6 +4871,7 @@ fun ApprovalsTab(
     val userByMobile = remember(users) { users.associateBy { it.mobileNumber } }
 
     LazyColumn(
+        state = approvalsListState,
         modifier = Modifier
             .fillMaxSize()
             .padding(16.dp),
@@ -5378,10 +5397,12 @@ fun UsersControlTab(
     repository: GameRepository,
     users: List<User>,
     isCloudConnected: Boolean = false,
-    cloudSyncError: String? = null
+    cloudSyncError: String? = null,
+    onViewPlayerGameHistory: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val clipboardManager = LocalClipboardManager.current
+    val usersListState = rememberLazyListState()
     var searchQuery by remember { mutableStateOf("") }
     var isRefreshingUsers by remember { mutableStateOf(false) }
     var adjustTargetUser by remember { mutableStateOf<User?>(null) }
@@ -5399,11 +5420,11 @@ fun UsersControlTab(
                 it.mobileNumber.contains(searchQuery) ||
                 it.id.contains(searchQuery, ignoreCase = true)
         }
+        // Stable sort order so balance changes never reorder/jump cards while tapping Add/Deduct/Refund
         matching.sortedWith(
-            compareByDescending<User> { it.wallet.totalBalance > 0.0 }
-                .thenByDescending { it.wallet.totalBalance }
-                .thenBy { it.mobileNumber in dummyMobiles }
+            compareBy<User> { it.mobileNumber in dummyMobiles }
                 .thenBy { it.name.lowercase() }
+                .thenBy { it.mobileNumber }
         )
     }
     val realUserCount = remember(users) { users.count { it.mobileNumber !in dummyMobiles } }
@@ -5415,6 +5436,7 @@ fun UsersControlTab(
     }
 
     LazyColumn(
+        state = usersListState,
         modifier = Modifier
             .fillMaxSize()
             .padding(16.dp),
@@ -5843,6 +5865,28 @@ fun UsersControlTab(
                                     Text("Freeze", color = NeonRed, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                                 }
                             }
+                        }
+
+                        OutlinedButton(
+                            onClick = { onViewPlayerGameHistory(user.mobileNumber) },
+                            border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.65f)),
+                            shape = RoundedCornerShape(8.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("user_game_history_btn_${user.mobileNumber}")
+                        ) {
+                            Icon(Icons.Default.History, contentDescription = "Game History", tint = GoldPrimary, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Game History (${user.totalGamesPlayed} played) 🎮",
+                                color = GoldLight,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                softWrap = false
+                            )
                         }
                     }
 

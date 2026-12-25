@@ -43,6 +43,7 @@ import com.example.data.GameRepository
 import com.example.model.ChatAttachmentType
 import com.example.model.SupportChatMessage
 import com.example.ui.theme.*
+import com.example.util.UpiPaymentHelper
 import com.example.util.ImageUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -191,7 +192,7 @@ fun CustomerServiceBotDialog(
 
                 // Deposit / Recharge / UTR / Paisa
                 lower.contains("deposit") || lower.contains("recharge") || lower.contains("jama") || lower.contains("utr") || lower.contains("bharatpe") || lower.contains("qr") || lower.contains("paisa") || lower.contains("add") ->
-                    "💰 Deposit & Recharge Help (जमा सहायता):\n\n• Official Merchant UPI: ${repo.adminConfig.value.merchantUpiId}\n• Min Deposit: ₹${repo.adminConfig.value.minDepositAmount.toInt()} | Max: ₹${repo.adminConfig.value.maxDepositAmount.toInt()}\n• QR Code: Wallet > Deposit tab me live UPI QR code show ho raha hai, kisi bhi UPI app (PhonePe/GPay/Paytm) se scan karein.\n• Payment ke baad 12-digit UTR No. enter karke Confirm karein. 2 se 5 minute me balance approve ho jayega!"
+                    "💰 Deposit & Recharge Help (जमा सहायता):\n\n• Official Merchant UPI: ${UpiPaymentHelper.maskUpiIdLast4(repo.adminConfig.value.merchantUpiId)}\n• Min Deposit: ₹${repo.adminConfig.value.minDepositAmount.toInt()} | Max: ₹${repo.adminConfig.value.maxDepositAmount.toInt()}\n• QR Code: Wallet > Deposit tab me live UPI QR code show ho raha hai, kisi bhi UPI app (PhonePe/GPay/Paytm) se scan karein.\n• Payment ke baad 12-digit UTR No. enter karke Confirm karein. 2 se 5 minute me balance approve ho jayega!"
 
                 // Withdrawal / Withrol / Nikasi
                 lower.contains("withdraw") || lower.contains("withrol") || lower.contains("nikasi") || lower.contains("payout") || lower.contains("bank") || lower.contains("kab aayega") || lower.contains("kitna time") ->

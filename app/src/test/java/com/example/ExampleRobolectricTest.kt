@@ -3592,6 +3592,114 @@ class ExampleRobolectricTest {
     assertEquals(true, fundedRepo.adminRejectAndRefundMobileRecharge(rec2.id, "Dup reject").isFailure)
     assertEquals(303.0, fundedRepo.currentUser.value?.wallet?.totalBalance ?: 0.0, 0.001)
   }
+
+  @Test
+  fun adminRefundAndAddMoneyKeepLocalGuardsAndGameHistoryVisible() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val prefs = context.getSharedPreferences("ganesh_games_pref", Context.MODE_PRIVATE)
+    val instanceField = GameRepository::class.java.getDeclaredField("instance").apply { isAccessible = true }
+    prefs.edit().clear().commit()
+    instanceField.set(null, null)
+
+    val repo = GameRepository.getInstance(context)
+    repo.setAdminMonitorMode(true)
+    assertEquals(true, repo.loginWithMobile("9811223344", "History Player").isSuccess)
+
+    // 1. Add money -> optimistic admin user write guard recorded immediately
+    val adjustRes = repo.adminAdjustBalance("9811223344", 500.0, isAdd = true, walletType = "DEPOSIT", remark = "Add check")
+    assertEquals(true, adjustRes.isSuccess)
+    assertEquals(500.0, adjustRes.getOrThrow().wallet.depositBalance, 0.001)
+
+    val userGuardField = GameRepository::class.java.getDeclaredField("pendingLocalAdminUserWrites").apply { isAccessible = true }
+    @Suppress("UNCHECKED_CAST")
+    val userGuards = userGuardField.get(repo) as java.util.concurrent.ConcurrentHashMap<String, Pair<com.example.model.User, Long>>
+    assertEquals(true, userGuards.containsKey("9811223344"))
+    assertEquals(500.0, userGuards["9811223344"]?.first?.wallet?.depositBalance ?: 0.0, 0.001)
+
+    // 2. Seed a pending deposit & refund it -> optimistic transaction override guard prevents revert
+    val depTxn = com.example.model.TransactionRecord(
+      id = "DEP-GUARD-1",
+      userName = "History Player",
+      userMobile = "9811223344",
+      type = com.example.model.TransactionType.DEPOSIT,
+      amount = 200.0,
+      status = com.example.model.TransactionStatus.PENDING,
+      paymentMethod = "UPI"
+    )
+    repo.addTransaction(depTxn)
+    val refRes = repo.processRefundTransaction(depTxn.id, reason = "UPI failed", targetWallet = "DEPOSIT", creditToWallet = true)
+    assertEquals(true, refRes.success)
+    assertEquals(700.0, repo.allUsers.value.find { it.mobileNumber == "9811223344" }?.wallet?.depositBalance ?: 0.0, 0.001)
+
+    val txnGuardField = GameRepository::class.java.getDeclaredField("pendingLocalTxnOverrides").apply { isAccessible = true }
+    @Suppress("UNCHECKED_CAST")
+    val txnGuards = txnGuardField.get(repo) as java.util.concurrent.ConcurrentHashMap<String, Pair<com.example.model.TransactionRecord, Long>>
+    assertEquals(true, txnGuards.containsKey("DEP-GUARD-1"))
+    assertEquals(true, txnGuards["DEP-GUARD-1"]?.first?.remarks?.contains("[REFUNDED]") == true)
+
+    // 3. Record multiple game bets/wins and verify Admin game history sees all of them
+    repo.addTransaction(
+      com.example.model.TransactionRecord(
+        id = "BET-AV-1", userName = "History Player", userMobile = "9811223344",
+        type = com.example.model.TransactionType.GAME_BET, amount = 50.0,
+        status = com.example.model.TransactionStatus.APPROVED, paymentMethod = "Aviator Crash"
+      )
+    )
+    repo.addTransaction(
+      com.example.model.TransactionRecord(
+        id = "WIN-AV-1", userName = "History Player", userMobile = "9811223344",
+        type = com.example.model.TransactionType.GAME_WIN, amount = 125.0,
+        status = com.example.model.TransactionStatus.APPROVED, paymentMethod = "Aviator Crash"
+      )
+    )
+    repo.addTransaction(
+      com.example.model.TransactionRecord(
+        id = "BET-DT-1", userName = "History Player", userMobile = "9811223344",
+        type = com.example.model.TransactionType.GAME_BET, amount = 100.0,
+        status = com.example.model.TransactionStatus.APPROVED, paymentMethod = "Dragon Tiger"
+      )
+    )
+    val gameTxns = repo.transactions.value.filter {
+      it.userMobile == "9811223344" && (it.type == com.example.model.TransactionType.GAME_BET || it.type == com.example.model.TransactionType.GAME_WIN)
+    }
+    assertEquals(3, gameTxns.size)
+    assertEquals(true, gameTxns.any { it.paymentMethod.contains("Aviator") })
+    assertEquals(true, gameTxns.any { it.paymentMethod.contains("Dragon Tiger") })
+  }
+
+  @Test
+  fun upiIdMaskingShowsOnlyLast4Digits() {
+    assertEquals("••••3210", com.example.util.UpiPaymentHelper.maskUpiIdLast4("9876543210@ybl"))
+    assertEquals("••••2015", com.example.util.UpiPaymentHelper.maskUpiIdLast4("abhi12015@fam"))
+    assertEquals("••••name", com.example.util.UpiPaymentHelper.maskUpiIdLast4("rohitname@okaxis"))
+    assertEquals("", com.example.util.UpiPaymentHelper.maskUpiIdLast4(""))
+    assertEquals("••••12", com.example.util.UpiPaymentHelper.maskUpiIdLast4("12"))
+    assertEquals(
+      "Withdrawal Request to UPI: ••••3210",
+      com.example.util.UpiPaymentHelper.maskUpiIdsInText("Withdrawal Request to UPI: 9876543210@ybl")
+    )
+    assertEquals(
+      "Contact help@gmail.com or pay ••••2015",
+      com.example.util.UpiPaymentHelper.maskUpiIdsInText("Contact help@gmail.com or pay abhi12015@fam")
+    )
+    // Player-facing proof text must mask UPI ID while admin default keeps full UPI ID
+    val txn = com.example.model.TransactionRecord(
+      id = "WD-MASK-1",
+      userName = "Mask Player",
+      userMobile = "9876543210",
+      type = com.example.model.TransactionType.WITHDRAWAL,
+      amount = 500.0,
+      status = com.example.model.TransactionStatus.APPROVED,
+      upiId = "9876543210@ybl",
+      paymentMethod = "UPI"
+    )
+    val playerProof = com.example.util.StatementExporter.buildTransactionProofText(txn, maskUpiForPlayer = true)
+    assertEquals(true, playerProof.contains("••••3210"))
+    assertEquals(false, playerProof.contains("9876543210@ybl"))
+    val adminProof = com.example.util.StatementExporter.buildTransactionProofText(txn, maskUpiForPlayer = false)
+    assertEquals(true, adminProof.contains("9876543210@ybl"))
+  }
 }
+
 
 

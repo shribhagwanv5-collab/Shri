@@ -485,6 +485,7 @@ fun DepositTab(
     }
 
     val activeUpiId = activeUpiPair.first.ifBlank { merchantUpiId.ifBlank { "abhi12015@fam" } }
+    val maskedActiveUpiId = remember(activeUpiId) { UpiPaymentHelper.maskUpiIdLast4(activeUpiId) }
     val activeUpiSlot = activeUpiPair.second
     val merchantPayeeName = if (isMiningOnly) "ANGPT MINING" else "51CLUB"
     val upiTxnRef = remember(activeUpiId, depositAmount, activeUpiSlot) {
@@ -505,6 +506,9 @@ fun DepositTab(
     }
     val activeUpiMobile = remember(activeUpiId) {
         UpiPaymentHelper.extractUpiMobileIfPresent(activeUpiId)
+    }
+    val maskedActiveUpiMobile = remember(activeUpiMobile) {
+        activeUpiMobile?.let { "••••${it.takeLast(4)}" }
     }
 
     var pendingUpiAppChoice by remember { mutableStateOf<Triple<String, String?, Color>?>(null) }
@@ -710,7 +714,7 @@ fun DepositTab(
 
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(
-                                text = "ℹ️ PhonePe par 'Security Declined' aaye to Save QR karke Scan (Gallery) se ya UPI ID ($activeUpiId) copy karke pay karein.",
+                                text = "ℹ️ PhonePe par 'Security Declined' aaye to Save QR karke Scan (Gallery) se ya UPI ID ($maskedActiveUpiId) copy karke pay karein.",
                                 color = GoldLight,
                                 fontSize = 10.sp,
                                 lineHeight = 13.sp
@@ -978,14 +982,14 @@ fun DepositTab(
                                                     }
                                                 }
                                             }
-                                            Text(activeUpiId, color = TextPrimary, fontWeight = FontWeight.Black, fontSize = 12.sp)
+                                            Text(maskedActiveUpiId, color = TextPrimary, fontWeight = FontWeight.Black, fontSize = 12.sp)
                                         }
 
                                         Button(
                                             onClick = {
                                                 clipboardManager.setText(AnnotatedString(activeUpiId))
                                                 Toast.makeText(context, "UPI ID Copied!", Toast.LENGTH_SHORT).show()
-                                                statusMessage = "Copied UPI ID: $activeUpiId"
+                                                statusMessage = "Copied UPI ID: $maskedActiveUpiId"
                                             },
                                             colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary),
                                             shape = RoundedCornerShape(6.dp),
@@ -1933,7 +1937,7 @@ fun DepositTab(
                     }
 
                     Spacer(modifier = Modifier.height(10.dp))
-                    Text(activeUpiId, color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Text(maskedActiveUpiId, color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     Spacer(modifier = Modifier.height(4.dp))
                     Text("Accepts PhonePe, GPay, Paytm & BHIM", color = TextMuted, fontSize = 10.sp)
                 }
@@ -1968,7 +1972,7 @@ fun DepositTab(
                         fontSize = 17.sp
                     )
                     Text(
-                        text = "UPI ID Copied ✅: $activeUpiId",
+                        text = "UPI ID Copied ✅: $maskedActiveUpiId",
                         color = NeonGreen,
                         fontWeight = FontWeight.Bold,
                         fontSize = 11.sp
@@ -2029,7 +2033,7 @@ fun DepositTab(
                         Button(
                             onClick = {
                                 clipboardManager.setText(AnnotatedString(activeUpiId))
-                                Toast.makeText(context, "UPI ID ($activeUpiId) copied! $appLabel me paste karke pay karein.", Toast.LENGTH_LONG).show()
+                                Toast.makeText(context, "UPI ID ($maskedActiveUpiId) copied! $appLabel me paste karke pay karein.", Toast.LENGTH_LONG).show()
                                 pendingUpiAppChoice = null
                                 UpiPaymentHelper.openUpiAppHome(context, pkgName, appLabel)
                             },
@@ -2052,17 +2056,17 @@ fun DepositTab(
                         OutlinedButton(
                             onClick = {
                                 clipboardManager.setText(AnnotatedString(activeUpiMobile))
-                                Toast.makeText(context, "Mobile ($activeUpiMobile) copied! 'To Mobile Number' me paste karein.", Toast.LENGTH_LONG).show()
+                                Toast.makeText(context, "Mobile (${maskedActiveUpiMobile ?: maskedActiveUpiId}) copied! 'To Mobile Number' me paste karein.", Toast.LENGTH_LONG).show()
                                 pendingUpiAppChoice = null
                                 UpiPaymentHelper.openUpiAppHome(context, pkgName, appLabel)
                             },
                             border = BorderStroke(1.dp, RoyalBlue),
                             shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp)
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                         ) {
                             Icon(Icons.Default.PhoneAndroid, contentDescription = null, tint = Color(0xFF64B5F6), modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("3. COPY MOBILE ($activeUpiMobile) & OPEN", color = Color(0xFF64B5F6), fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                            Text("3. COPY MOBILE (${maskedActiveUpiMobile ?: maskedActiveUpiId}) & OPEN", color = Color(0xFF64B5F6), fontWeight = FontWeight.Bold, fontSize = 11.sp)
                         }
                     }
 
@@ -2076,11 +2080,11 @@ fun DepositTab(
                             },
                             border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.65f)),
                             shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp)
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                         ) {
                             Icon(Icons.Default.Refresh, contentDescription = null, tint = GoldLight, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("SWITCH UPI ID ($activeUpiId)", color = GoldLight, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                            Text("SWITCH UPI ID ($maskedActiveUpiId)", color = GoldLight, fontWeight = FontWeight.Bold, fontSize = 11.sp)
                         }
                     }
 
@@ -2179,6 +2183,7 @@ fun WithdrawTab(repository: GameRepository, winningsBalance: Double, minWithdraw
 
     var withdrawAmount by remember(minWithdrawal) { mutableStateOf(minWithdrawal.toInt().toString()) }
     var upiId by remember(savedBank) { mutableStateOf(savedBank?.upiId ?: "") }
+    var isEditingReceivingUpi by remember(savedBank) { mutableStateOf(savedBank?.upiId.isNullOrBlank()) }
     var bankAccount by remember(savedBank) { mutableStateOf(savedBank?.accountNumber ?: "") }
     var ifscCode by remember(savedBank) { mutableStateOf(savedBank?.ifscCode ?: "") }
     var holderName by remember(savedBank) { mutableStateOf(savedBank?.holderName ?: (currentUser?.name ?: "")) }
@@ -2401,7 +2406,7 @@ fun WithdrawTab(repository: GameRepository, winningsBalance: Double, minWithdraw
 
                         if (savedBank.upiId.isNotBlank()) {
                             Spacer(modifier = Modifier.height(2.dp))
-                            Text("📱 UPI ID: ${savedBank.upiId}", color = TextGold, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            Text("📱 UPI ID: ${UpiPaymentHelper.maskUpiIdLast4(savedBank.upiId)}", color = TextGold, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                         }
                     }
                 }
@@ -2602,21 +2607,66 @@ fun WithdrawTab(repository: GameRepository, winningsBalance: Double, minWithdraw
                     Text("UPI PAYOUT (UPI आईडी)", color = TextGold, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     Spacer(modifier = Modifier.height(8.dp))
 
-                    // UPI ID
-                    OutlinedTextField(
-                        value = upiId,
-                        onValueChange = { upiId = it },
-                        label = { Text("Receiving UPI ID (e.g. 9876543210@upi, mobile@paytm)") },
-                        leadingIcon = { Icon(Icons.Default.AccountBalanceWallet, contentDescription = null, tint = GoldPrimary) },
-                        singleLine = true,
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = GoldPrimary,
-                            focusedLabelColor = GoldPrimary
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("receiving_upi_input")
-                    )
+                    // UPI ID (mask saved UPI ID to last 4 digits until player chooses Change)
+                    if (!isEditingReceivingUpi && upiId.isNotBlank()) {
+                        Surface(
+                            color = DarkSurfaceVariant,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.55f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(Icons.Default.AccountBalanceWallet, contentDescription = null, tint = GoldPrimary)
+                                    Column {
+                                        Text("Saved Receiving UPI ID", color = TextSecondary, fontSize = 10.sp)
+                                        Text(
+                                            text = UpiPaymentHelper.maskUpiIdLast4(upiId),
+                                            color = TextGold,
+                                            fontWeight = FontWeight.Black,
+                                            fontSize = 14.sp
+                                        )
+                                    }
+                                }
+                                TextButton(
+                                    onClick = {
+                                        upiId = ""
+                                        isEditingReceivingUpi = true
+                                    },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("change_receiving_upi_btn")
+                                ) {
+                                    Text("Change", color = GoldLight, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                }
+                            }
+                        }
+                    } else {
+                        OutlinedTextField(
+                            value = upiId,
+                            onValueChange = { upiId = it },
+                            label = { Text("Receiving UPI ID (e.g. 9876543210@upi, mobile@paytm)") },
+                            leadingIcon = { Icon(Icons.Default.AccountBalanceWallet, contentDescription = null, tint = GoldPrimary) },
+                            singleLine = true,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = GoldPrimary,
+                                focusedLabelColor = GoldPrimary
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("receiving_upi_input")
+                        )
+                    }
 
                     Spacer(modifier = Modifier.height(12.dp))
 
@@ -2639,6 +2689,7 @@ fun WithdrawTab(repository: GameRepository, winningsBalance: Double, minWithdraw
                                     upiId = upiId
                                 )
                                 if (res.isSuccess) {
+                                    if (upiId.isNotBlank()) isEditingReceivingUpi = false
                                     saveSuccessNotice = "✅ Bank Account & UPI ID safaltapoorvak save ho gaya!"
                                     Toast.makeText(context, "✅ Account Details Saved Successfully!", Toast.LENGTH_SHORT).show()
                                 }
@@ -3653,11 +3704,13 @@ fun PassbookCard(
                 valueBold = true
             )
 
-            // Remark Row (UTR + User Remark)
-            val remarkDisplay = listOfNotNull(
-                txn.remarks.takeIf { it.isNotBlank() },
-                txn.utrNumber.takeIf { it.isNotBlank() }?.let { "UTR: $it" }
-            ).joinToString(" • ").ifBlank { txn.paymentMethod }
+            // Remark Row (UTR + User Remark, with any embedded UPI IDs masked)
+            val remarkDisplay = UpiPaymentHelper.maskUpiIdsInText(
+                listOfNotNull(
+                    txn.remarks.takeIf { it.isNotBlank() },
+                    txn.utrNumber.takeIf { it.isNotBlank() }?.let { "UTR: $it" }
+                ).joinToString(" • ").ifBlank { txn.paymentMethod }
+            )
             StatementFieldRow(
                 label = strings.remarkLabel,
                 value = remarkDisplay,
@@ -3667,7 +3720,7 @@ fun PassbookCard(
             // Agent Remark Row
             StatementFieldRow(
                 label = strings.agentRemarkLabel,
-                value = effectiveAgentRemark,
+                value = UpiPaymentHelper.maskUpiIdsInText(effectiveAgentRemark),
                 valueColor = if (txn.status == TransactionStatus.REJECTED) NeonRed else TextPrimary
             )
 
@@ -3686,7 +3739,8 @@ fun PassbookCard(
                                 playerName = playerName,
                                 playerId = playerId,
                                 currentDepositBalance = currentDepositBalance,
-                                currentTotalWalletBalance = currentTotalWalletBalance
+                                currentTotalWalletBalance = currentTotalWalletBalance,
+                                maskUpiForPlayer = true
                             )
                             if (res.success) {
                                 Toast.makeText(cardContext, "✅ Receipt PDF Saved: ${res.savedLocationLabel}", Toast.LENGTH_SHORT).show()
@@ -3721,7 +3775,8 @@ fun PassbookCard(
                                 playerName = playerName,
                                 playerId = playerId,
                                 currentDepositBalance = currentDepositBalance,
-                                currentTotalWalletBalance = currentTotalWalletBalance
+                                currentTotalWalletBalance = currentTotalWalletBalance,
+                                maskUpiForPlayer = true
                             )
                             if (res.success) {
                                 StatementExporter.shareExportedFile(cardContext, res, "Payment Proof Receipt - ${txn.id}")

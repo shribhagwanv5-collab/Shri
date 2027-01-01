@@ -35,6 +35,7 @@ import com.example.ui.components.InAppNotificationBanner
 import com.example.ui.components.InAppNotificationCenterDialog
 import com.example.ui.components.InGameBetHistorySection
 import com.example.ui.components.LocalOpenAllGameHistory
+import com.example.ui.components.PlayerIncomingCallOverlay
 import com.example.ui.components.TopHeaderBar
 import com.example.ui.screens.*
 import com.example.ui.theme.*
@@ -1177,18 +1178,30 @@ fun MainAppRoot(
                 }
             }
 
-            // Floating In-App Notification Banner inside Scaffold content BoxScope
-            if (currentUser != null) {
-                InAppNotificationBanner(
-                    banner = activeInAppBanner,
-                    onClick = { item ->
-                        repository.markNotificationRead(item.id)
-                        repository.dismissActiveInAppBanner()
-                        showNotificationsDialog = true
-                    },
-                    onDismiss = { repository.dismissActiveInAppBanner() },
-                    modifier = Modifier.align(Alignment.TopCenter)
-                )
+            // Floating In-App Notification Banner & Live Incoming Support Call Banner inside Scaffold content BoxScope
+            val activeUserForCall = currentUser
+            if (activeUserForCall != null) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.TopCenter)
+                ) {
+                    PlayerIncomingCallOverlay(
+                        repository = repository,
+                        userMobile = activeUserForCall.mobileNumber,
+                        playerName = activeUserForCall.name,
+                        isChatDialogOpen = showSupportDialog
+                    )
+                    InAppNotificationBanner(
+                        banner = activeInAppBanner,
+                        onClick = { item ->
+                            repository.markNotificationRead(item.id)
+                            repository.dismissActiveInAppBanner()
+                            showNotificationsDialog = true
+                        },
+                        onDismiss = { repository.dismissActiveInAppBanner() }
+                    )
+                }
             }
         }
 

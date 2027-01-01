@@ -3947,7 +3947,11 @@ class GameRepository private constructor(private val context: Context) {
         supportCallSettingsListener = fs.collection("support_call_settings")
             .document("global")
             .addSnapshotListener(cloudSyncExecutor) { doc, error ->
-                if (error != null || doc == null || !doc.exists()) return@addSnapshotListener
+                if (error != null) {
+                    Log.e("GameRepo", "support_call_settings listener failed: ${error.message}")
+                    return@addSnapshotListener
+                }
+                if (doc == null || !doc.exists()) return@addSnapshotListener
                 try {
                     val dnd = doc.getBoolean("doNotDisturb") ?: false
                     val msg = doc.getString("dndMessage")?.takeIf { it.isNotBlank() }
@@ -3973,7 +3977,11 @@ class GameRepository private constructor(private val context: Context) {
             .orderBy("updatedAt", com.google.firebase.firestore.Query.Direction.DESCENDING)
             .limit(40)
             .addSnapshotListener(cloudSyncExecutor) { snapshot, error ->
-                if (error != null || snapshot == null) return@addSnapshotListener
+                if (error != null) {
+                    Log.e("GameRepo", "support_calls listener failed: ${error.message}")
+                    return@addSnapshotListener
+                }
+                if (snapshot == null) return@addSnapshotListener
                 try {
                     val calls = snapshot.documents.mapNotNull { doc ->
                         val statusStr = doc.getString("status") ?: SupportCallStatus.ENDED.name
@@ -4759,7 +4767,9 @@ class GameRepository private constructor(private val context: Context) {
                     "note" to session.note
                 ),
                 SetOptions.merge()
-            )
+            ).addOnFailureListener { e ->
+                Log.e("GameRepo", "startSupportCall Firestore write failed: ${e.message}")
+            }
         }
         if (!isBlockedByDnd) {
             observeVoiceClipsForCall(session.id)
@@ -4840,7 +4850,11 @@ class GameRepository private constructor(private val context: Context) {
             .orderBy("timestamp", com.google.firebase.firestore.Query.Direction.ASCENDING)
             .limit(80)
             .addSnapshotListener(cloudSyncExecutor) { snapshot, error ->
-                if (error != null || snapshot == null) return@addSnapshotListener
+                if (error != null) {
+                    Log.e("GameRepo", "voice_clips listener failed: ${error.message}")
+                    return@addSnapshotListener
+                }
+                if (snapshot == null) return@addSnapshotListener
                 try {
                     val clips = snapshot.documents.mapNotNull { doc ->
                         SupportVoiceClip(
@@ -4898,7 +4912,9 @@ class GameRepository private constructor(private val context: Context) {
                     "timestamp" to clip.timestamp
                 ),
                 SetOptions.merge()
-            )
+            )?.addOnFailureListener { e ->
+                Log.e("GameRepo", "sendCallVoiceClip Firestore write failed: ${e.message}")
+            }
     }
 
     // =========================================================================

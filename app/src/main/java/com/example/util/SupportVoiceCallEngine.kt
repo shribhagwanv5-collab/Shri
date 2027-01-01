@@ -69,6 +69,11 @@ class SupportVoiceCallEngine(private val context: Context) {
 
     private var player: MediaPlayer? = null
     private var activeRingtone: Ringtone? = null
+    private var ringToneGenerator: ToneGenerator? = null
+    private var ringLoopRunnable: Runnable? = null
+    private var ringbackGenerator: ToneGenerator? = null
+    private var ringbackRunnable: Runnable? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     val isRecording: Boolean
         get() = recorder != null
@@ -84,29 +89,143 @@ class SupportVoiceCallEngine(private val context: Context) {
         }
     }
 
+    private fun startRingVibration() {
+        try {
+            val pattern = longArrayOf(0L, 650L, 550L)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val vm = appContext.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? android.os.VibratorManager
+                vm?.defaultVibrator?.vibrate(android.os.VibrationEffect.createWaveform(pattern, 0))
+            } else {
+                @Suppress("DEPRECATION")
+                val v = appContext.getSystemService(Context.VIBRATOR_SERVICE) as? android.os.Vibrator
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    v?.vibrate(android.os.VibrationEffect.createWaveform(pattern, 0))
+                } else {
+                    @Suppress("DEPRECATION")
+                    v?.vibrate(pattern, 0)
+                }
+            }
+        } catch (e: Exception) {
+            Log.w("SupportCallEngine", "Vibration start error: ${e.message}")
+        }
+    }
+
+    private fun stopRingVibration() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val vm = appContext.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? android.os.VibratorManager
+                vm?.defaultVibrator?.cancel()
+            } else {
+                @Suppress("DEPRECATION")
+                val v = appContext.getSystemService(Context.VIBRATOR_SERVICE) as? android.os.Vibrator
+                v?.cancel()
+            }
+        } catch (_: Exception) {
+        }
+    }
+
     fun startRingtone() {
         stopRingtone()
+        stopRingbackTone()
+        startRingVibration()
+        var startedSystemRingtone = false
         try {
             val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
                 ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-                ?: return
-            val ringtone = RingtoneManager.getRingtone(appContext, uri)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                ringtone?.isLooping = true
+            if (uri != null) {
+                val ringtone = RingtoneManager.getRingtone(appContext, uri)
+                if (ringtone != null) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                        ringtone.audioAttributes = AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build()
+                    }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                        ringtone.isLooping = true
+                    }
+                    ringtone.play()
+                    activeRingtone = ringtone
+                    startedSystemRingtone = true
+                }
             }
-            ringtone?.play()
-            activeRingtone = ringtone
         } catch (e: Exception) {
             Log.w("SupportCallEngine", "Ringtone start error: ${e.message}")
+        }
+        if (!startedSystemRingtone) {
+            try {
+                val gen = ToneGenerator(AudioManager.STREAM_RING, 95)
+                ringToneGenerator = gen
+                val loop = object : Runnable {
+                    override fun run() {
+                        if (ringToneGenerator !== gen) return
+                        try {
+                            gen.startTone(ToneGenerator.TONE_SUP_RINGTONE, 1400)
+                        } catch (_: Exception) {
+                        }
+                        mainHandler.postDelayed(this, 2600L)
+                    }
+                }
+                ringLoopRunnable = loop
+                mainHandler.post(loop)
+            } catch (e: Exception) {
+                Log.w("SupportCallEngine", "Fallback ringtone error: ${e.message}")
+            }
         }
     }
 
     fun stopRingtone() {
+        stopRingVibration()
         try {
             activeRingtone?.stop()
         } catch (_: Exception) {
         } finally {
             activeRingtone = null
+        }
+        ringLoopRunnable?.let { mainHandler.removeCallbacks(it) }
+        ringLoopRunnable = null
+        try {
+            ringToneGenerator?.stopTone()
+            ringToneGenerator?.release()
+        } catch (_: Exception) {
+        } finally {
+            ringToneGenerator = null
+        }
+    }
+
+    fun startRingbackTone() {
+        stopRingbackTone()
+        stopRingtone()
+        try {
+            val gen = ToneGenerator(AudioManager.STREAM_MUSIC, 65)
+            ringbackGenerator = gen
+            val loop = object : Runnable {
+                override fun run() {
+                    if (ringbackGenerator !== gen) return
+                    try {
+                        gen.startTone(ToneGenerator.TONE_SUP_RINGTONE, 1000)
+                    } catch (_: Exception) {
+                    }
+                    mainHandler.postDelayed(this, 3000L)
+                }
+            }
+            ringbackRunnable = loop
+            mainHandler.post(loop)
+        } catch (e: Exception) {
+            Log.w("SupportCallEngine", "Ringback tone error: ${e.message}")
+        }
+    }
+
+    fun stopRingbackTone() {
+        ringbackRunnable?.let { mainHandler.removeCallbacks(it) }
+        ringbackRunnable = null
+        try {
+            ringbackGenerator?.stopTone()
+            ringbackGenerator?.release()
+        } catch (_: Exception) {
+        } finally {
+            ringbackGenerator = null
         }
     }
 
@@ -232,6 +351,7 @@ class SupportVoiceCallEngine(private val context: Context) {
 
     fun releaseAll() {
         stopRingtone()
+        stopRingbackTone()
         stopRecordingAndDiscard()
         stopPlayback()
     }

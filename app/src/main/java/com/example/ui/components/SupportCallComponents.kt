@@ -90,15 +90,32 @@ fun DirectSupportCallDialog(
         }
     }
 
-    // Manage outgoing ringtone vs stop on status change
-    LaunchedEffect(call?.status) {
+    val isIncomingForMe = call != null && call.initiatedBy != localRole
+
+    // Manage incoming ringtone / outgoing ringback tone cleanly on status change
+    LaunchedEffect(call?.status, isIncomingForMe) {
         engine.setSpeakerphoneOn(isSpeaker)
-        if (call?.status == SupportCallStatus.ACCEPTED) {
-            engine.stopRingtone()
-        } else if (call?.status == SupportCallStatus.DECLINED || call?.status == SupportCallStatus.ENDED || call?.status == SupportCallStatus.BUSY_DND) {
-            engine.stopRingtone()
-            engine.stopRecordingAndDiscard()
-            isRecording = false
+        when (call?.status) {
+            SupportCallStatus.RINGING -> {
+                if (isIncomingForMe) {
+                    engine.stopRingbackTone()
+                    engine.startRingtone()
+                } else {
+                    engine.stopRingtone()
+                    engine.startRingbackTone()
+                }
+            }
+            SupportCallStatus.ACCEPTED -> {
+                engine.stopRingtone()
+                engine.stopRingbackTone()
+            }
+            SupportCallStatus.DECLINED, SupportCallStatus.ENDED, SupportCallStatus.BUSY_DND, SupportCallStatus.MISSED -> {
+                engine.stopRingtone()
+                engine.stopRingbackTone()
+                engine.stopRecordingAndDiscard()
+                isRecording = false
+            }
+            null -> Unit
         }
     }
 
@@ -131,19 +148,19 @@ fun DirectSupportCallDialog(
         }
     }
 
-    // Auto-play incoming voice clips from the other party in real time!
-    LaunchedEffect(voiceClips.size, isMuted, isSpeaker) {
-        val latest = voiceClips.lastOrNull() ?: return@LaunchedEffect
-        if (latest.sender != localRole && latest.id !in playedClipIds && !isMuted && !isRecording) {
-            playedClipIds.add(latest.id)
-            playingClipId = latest.id
-            engine.playBase64Clip(
-                audioBase64 = latest.audioBase64,
-                clipId = latest.id,
-                speakerOn = isSpeaker,
-                onComplete = { playingClipId = null }
-            )
-        }
+    // Auto-play incoming voice clips from the other party in real time (also resumes right after recording ends)
+    LaunchedEffect(voiceClips.size, isMuted, isSpeaker, isRecording) {
+        if (isMuted || isRecording) return@LaunchedEffect
+        val nextUnplayed = voiceClips.firstOrNull { it.sender != localRole && it.id !in playedClipIds }
+            ?: return@LaunchedEffect
+        playedClipIds.add(nextUnplayed.id)
+        playingClipId = nextUnplayed.id
+        engine.playBase64Clip(
+            audioBase64 = nextUnplayed.audioBase64,
+            clipId = nextUnplayed.id,
+            speakerOn = isSpeaker,
+            onComplete = { playingClipId = null }
+        )
     }
 
     val startVoiceCapture: () -> Unit = {
@@ -167,7 +184,7 @@ fun DirectSupportCallDialog(
         }
     }
 
-    val status = call?.status ?: SupportCallStatus.ENDED
+    val status = call?.status ?: SupportCallStatus.RINGING
     val peerTitle = if (localRole == "player") {
         SupportChatCatalog.formatAgentHandle(call?.agentName)
     } else {
@@ -211,7 +228,11 @@ fun DirectSupportCallDialog(
                 ) {
                     Text(
                         text = when (status) {
-                            SupportCallStatus.RINGING -> if (localRole == "player") "CALLING ADMIN PANEL..." else "INCOMING CALL..."
+                            SupportCallStatus.RINGING -> when {
+                                isIncomingForMe -> "INCOMING CALL..."
+                                localRole == "player" -> "CALLING ADMIN PANEL..."
+                                else -> "CALLING PLAYER..."
+                            }
                             SupportCallStatus.ACCEPTED -> "CONNECTED • $durationText"
                             SupportCallStatus.BUSY_DND -> "DO NOT DISTURB (DND)"
                             SupportCallStatus.DECLINED -> "CALL DECLINED"
@@ -303,10 +324,16 @@ fun DirectSupportCallDialog(
 
                     SupportCallStatus.RINGING -> {
                         Text(
-                            text = if (localRole == "player")
-                                "Admin Panel par live ring ja rahi hai... Kripya wait karein."
-                            else
-                                "Player aapse direct voice call par baat karna chahta hai.",
+                            text = when {
+                                isIncomingForMe && localRole == "player" ->
+                                    "Customer Care aapse direct voice call par baat karna chahta hai."
+                                isIncomingForMe ->
+                                    "Player aapse direct voice call par baat karna chahta hai."
+                                localRole == "player" ->
+                                    "Admin Panel par live ring ja rahi hai... Kripya wait karein."
+                                else ->
+                                    "Player ke phone par live ring ja rahi hai... Kripya wait karein."
+                            },
                             color = TextSecondary,
                             fontSize = 12.sp,
                             textAlign = TextAlign.Center
@@ -316,10 +343,13 @@ fun DirectSupportCallDialog(
                             horizontalArrangement = Arrangement.spacedBy(20.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            if (localRole == "admin") {
+                            if (isIncomingForMe) {
                                 Button(
                                     onClick = {
-                                        repository.acceptSupportCall(callId, localDisplayName)
+                                        engine.stopRingtone()
+                                        engine.stopRingbackTone()
+                                        val answerName = if (localRole == "admin") localDisplayName else (call?.agentName ?: localDisplayName)
+                                        repository.acceptSupportCall(callId, answerName)
                                     },
                                     colors = ButtonDefaults.buttonColors(containerColor = NeonGreen),
                                     shape = CircleShape,
@@ -331,7 +361,9 @@ fun DirectSupportCallDialog(
                             }
                             Button(
                                 onClick = {
-                                    if (localRole == "admin") {
+                                    engine.stopRingtone()
+                                    engine.stopRingbackTone()
+                                    if (isIncomingForMe) {
                                         repository.declineSupportCall(callId)
                                     } else {
                                         repository.endSupportCall(callId)
@@ -572,7 +604,8 @@ fun DirectSupportCallDialog(
  */
 @Composable
 fun AdminIncomingCallOverlay(
-    repository: GameRepository
+    repository: GameRepository,
+    playRingtone: Boolean = true
 ) {
     val context = LocalContext.current
     val calls by repository.supportCalls.collectAsState()
@@ -583,19 +616,20 @@ fun AdminIncomingCallOverlay(
         if (settings.doNotDisturb) {
             null
         } else {
+            val now = System.currentTimeMillis()
             calls.firstOrNull {
                 it.status == SupportCallStatus.RINGING &&
                     it.initiatedBy == "player" &&
                     it.id != activeAdminCallId &&
-                    (System.currentTimeMillis() - it.createdAt) < 120_000L
+                    kotlin.math.abs(now - it.createdAt) < 15 * 60_000L
             }
         }
     }
 
     val ringEngine = remember(context) { SupportVoiceCallEngine(context) }
 
-    LaunchedEffect(incomingCall?.id, settings.doNotDisturb) {
-        if (incomingCall != null && !settings.doNotDisturb) {
+    LaunchedEffect(incomingCall?.id, settings.doNotDisturb, playRingtone) {
+        if (playRingtone && incomingCall != null && !settings.doNotDisturb) {
             ringEngine.startRingtone()
         } else {
             ringEngine.stopRingtone()
@@ -712,6 +746,140 @@ fun AdminIncomingCallOverlay(
 }
 
 /**
+ * Global Incoming Call banner for Players so when Admin calls a Player from Admin Panel,
+ * the Player's phone rings live with Accept/Decline on ANY screen (even when chat is closed).
+ */
+@Composable
+fun PlayerIncomingCallOverlay(
+    repository: GameRepository,
+    userMobile: String,
+    playerName: String,
+    isChatDialogOpen: Boolean
+) {
+    val context = LocalContext.current
+    val calls by repository.supportCalls.collectAsState()
+    var activePlayerCallId by remember { mutableStateOf<String?>(null) }
+    val cleanMobile = userMobile.takeLast(10)
+
+    val incomingCall = remember(calls, cleanMobile, activePlayerCallId, isChatDialogOpen) {
+        if (isChatDialogOpen || cleanMobile.isBlank()) {
+            null
+        } else {
+            val now = System.currentTimeMillis()
+            calls.firstOrNull {
+                it.status == SupportCallStatus.RINGING &&
+                    it.initiatedBy == "admin" &&
+                    it.userMobile.takeLast(10) == cleanMobile &&
+                    it.id != activePlayerCallId &&
+                    kotlin.math.abs(now - it.createdAt) < 15 * 60_000L
+            }
+        }
+    }
+
+    val ringEngine = remember(context) { SupportVoiceCallEngine(context) }
+
+    LaunchedEffect(incomingCall?.id, isChatDialogOpen) {
+        if (incomingCall != null && !isChatDialogOpen) {
+            ringEngine.startRingtone()
+        } else {
+            ringEngine.stopRingtone()
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose { ringEngine.releaseAll() }
+    }
+
+    if (incomingCall != null) {
+        Surface(
+            color = Color(0xFF201012),
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.5.dp, SupportCrimson),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp)
+                .testTag("player_incoming_call_banner")
+        ) {
+            Column(modifier = Modifier.padding(12.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(SupportCrimson),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Default.RingVolume, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
+                    }
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "INCOMING CALL • ${SupportChatCatalog.formatAgentHandle(incomingCall.agentName)}",
+                            color = Color.White,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Black,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "51 Club Customer Care • ${SupportChatCatalog.categoryFromKey(incomingCall.category).label}",
+                            color = GoldLight,
+                            fontSize = 10.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = {
+                            ringEngine.stopRingtone()
+                            repository.acceptSupportCall(incomingCall.id, incomingCall.agentName)
+                            activePlayerCallId = incomingCall.id
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = NeonGreen),
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("player_accept_call_button")
+                    ) {
+                        Icon(Icons.Default.Call, contentDescription = null, tint = DarkBackground, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Accept", color = DarkBackground, fontWeight = FontWeight.Black, fontSize = 12.sp)
+                    }
+                    Button(
+                        onClick = {
+                            ringEngine.stopRingtone()
+                            repository.declineSupportCall(incomingCall.id)
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = SupportCrimson),
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("player_decline_call_button")
+                    ) {
+                        Icon(Icons.Default.CallEnd, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Decline", color = Color.White, fontWeight = FontWeight.Black, fontSize = 12.sp)
+                    }
+                }
+            }
+        }
+    }
+
+    val openCallId = activePlayerCallId
+    if (openCallId != null) {
+        DirectSupportCallDialog(
+            repository = repository,
+            callId = openCallId,
+            localRole = "player",
+            localDisplayName = playerName.ifBlank { "Player" },
+            onDismiss = { activePlayerCallId = null }
+        )
+    }
+}
+
+/**
  * Admin Do Not Call / Do Not Disturb toggle card + Recent Calls log with Call Back buttons.
  */
 @Composable
@@ -723,16 +891,17 @@ fun AdminDndControlCard(
     val settings by repository.supportCallSettings.collectAsState()
     val calls by repository.supportCalls.collectAsState()
     val isDnd = settings.doNotDisturb
+    var showRecentCalls by remember { mutableStateOf(false) }
 
     Surface(
         color = if (isDnd) Color(0xFF2B181A) else Color(0xFF13241A),
         shape = RoundedCornerShape(10.dp),
-        border = BorderStroke(1.dp, if (isDnd) SupportCrimson else NeonGreen.copy(alpha = 0.6f)),
+        border = BorderStroke(1.dp, if (isDnd) SupportCrimson else NeonGreen.copy(alpha = 0.55f)),
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 8.dp, vertical = 6.dp)
+            .padding(horizontal = 8.dp, vertical = 4.dp)
     ) {
-        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -743,21 +912,35 @@ fun AdminDndControlCard(
                         imageVector = if (isDnd) Icons.Default.DoNotDisturbOn else Icons.Default.Call,
                         contentDescription = null,
                         tint = if (isDnd) Color(0xFFFF8A80) else NeonGreen,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(18.dp)
                     )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Column {
-                        Text(
-                            text = if (isDnd) "Do Not Disturb (ON) — Calls Blocked" else "Direct Calls (ON) — Players Can Call",
-                            color = if (isDnd) Color(0xFFFFB3B3) else NeonGreen,
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Black
-                        )
-                        Text(
-                            text = if (isDnd) "Players ko call karne par DND message dikhega" else "Player chat se call sidha yahan ring karegi",
-                            color = TextSecondary,
-                            fontSize = 9.5.sp
-                        )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = if (isDnd) "DND ON (Calls Muted)" else "Calls ON",
+                        color = if (isDnd) Color(0xFFFFB3B3) else NeonGreen,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Black,
+                        maxLines = 1
+                    )
+                    if (calls.isNotEmpty()) {
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Surface(
+                            color = DarkSurface,
+                            shape = RoundedCornerShape(99.dp),
+                            border = BorderStroke(1.dp, DarkBorder),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(99.dp))
+                                .clickable { showRecentCalls = !showRecentCalls }
+                        ) {
+                            Text(
+                                text = if (showRecentCalls) "Calls (${calls.size}) ▲" else "Calls (${calls.size}) ▼",
+                                color = GoldLight,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
                     }
                 }
                 Switch(
@@ -780,11 +963,11 @@ fun AdminDndControlCard(
                 )
             }
 
-            if (calls.isNotEmpty()) {
+            if (showRecentCalls && calls.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(6.dp))
                 val fmt = remember { SimpleDateFormat("hh:mm a", Locale.US) }
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(calls.take(6)) { c ->
+                    items(calls.take(8)) { c ->
                         val chipColor = when (c.status) {
                             SupportCallStatus.RINGING -> SupportCrimson
                             SupportCallStatus.ACCEPTED -> NeonGreen

@@ -177,12 +177,13 @@ fun CustomerServiceBotDialog(
 
     // Auto-surface incoming callback from Admin while chat is open
     val incomingAdminCall = remember(allSupportCalls, userMobile, activeCallId) {
+        val now = System.currentTimeMillis()
         allSupportCalls.firstOrNull {
             it.userMobile.takeLast(10) == userMobile &&
                 it.initiatedBy == "admin" &&
                 it.status == SupportCallStatus.RINGING &&
                 it.id != activeCallId &&
-                (System.currentTimeMillis() - it.createdAt) < 120_000L
+                kotlin.math.abs(now - it.createdAt) < 15 * 60_000L
         }
     }
     LaunchedEffect(incomingAdminCall?.id) {

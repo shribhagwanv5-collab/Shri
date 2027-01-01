@@ -88,6 +88,32 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    match /support_call_settings/{docId} {
+      allow get: if docId == 'global';
+      allow list: if false;
+      allow create, update: if docId == 'global' &&
+        (!('doNotDisturb' in request.resource.data) || request.resource.data.doNotDisturb is bool) &&
+        (!('dndMessage' in request.resource.data) || (request.resource.data.dndMessage is string && request.resource.data.dndMessage.size() <= 1000));
+      allow delete: if false;
+    }
+
+    match /support_calls/{callId} {
+      allow get: if callId.size() >= 3 && callId.size() <= 120;
+      allow list: if isListWithinLimit(100);
+      allow create, update: if callId.size() >= 3 && callId.size() <= 120 &&
+        (!('status' in request.resource.data) || request.resource.data.status in ['RINGING', 'ACCEPTED', 'DECLINED', 'ENDED', 'BUSY_DND', 'MISSED']) &&
+        (!('initiatedBy' in request.resource.data) || request.resource.data.initiatedBy in ['player', 'admin']);
+      allow delete: if false;
+
+      match /voice_clips/{clipId} {
+        allow get: if clipId.size() >= 3 && clipId.size() <= 120;
+        allow list: if isListWithinLimit(200);
+        allow create, update: if clipId.size() >= 3 && clipId.size() <= 120 &&
+          (!('audioBase64' in request.resource.data) || (request.resource.data.audioBase64 is string && request.resource.data.audioBase64.size() <= 800000));
+        allow delete: if false;
+      }
+    }
+
     match /games/{docId} {
       allow get: if docId == 'aviator_state';
       allow list: if false;

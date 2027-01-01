@@ -51,10 +51,16 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.data.GameRepository
 import com.example.model.*
+import com.example.ui.components.AdminDndControlCard
+import com.example.ui.components.AdminIncomingCallOverlay
+import com.example.ui.components.DirectSupportCallDialog
 import com.example.ui.components.GameLogoBadge
 import com.example.ui.components.GameLogoType
 import com.example.ui.components.PaymentRingtoneAlertCard
 import com.example.ui.theme.*
+import com.example.util.ChatAttachmentHelper
+import com.example.util.ChatAttachmentPayload
+import com.example.util.ChatDocumentAttachmentCard
 import com.example.util.EmailApiServiceOption
 import com.example.util.GmailAlertSender
 import com.example.util.GmailOtpProviderOption
@@ -64,6 +70,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
 
@@ -383,6 +390,9 @@ fun AdminPanelScreen(
         val activeTab = if (selectedTab in visibleTabs) selectedTab else visibleTabs.first()
         val selectedIndex = visibleTabs.indexOf(activeTab).coerceAtLeast(0)
 
+        // Live Incoming Support Call banner visible on ANY Admin tab when DND is OFF
+        AdminIncomingCallOverlay(repository = repository)
+
         ScrollableTabRow(
             selectedTabIndex = selectedIndex,
             containerColor = DarkSurface,
@@ -404,7 +414,7 @@ fun AdminPanelScreen(
                     AdminTab.STATEMENT -> "Statement 📊"
                     AdminTab.REFUNDS -> "Refunds ($refundsTabCount) 💸"
                     AdminTab.BONUS_REWARDS -> "Bonus & Referrals 🎁"
-                    AdminTab.LIVE_CHATS -> "User Bot Chats ($supportMessagesCount) 💬"
+                    AdminTab.LIVE_CHATS -> "Live Support ($supportMessagesCount) 💬"
                     AdminTab.BITCOIN_MINING -> "Bitcoin Mining ₿⚡"
                     AdminTab.PLAN_PROGRAM -> "Plan Program 📋"
                     AdminTab.MINING_RIGS -> "Active Rigs & APY 📊"
@@ -3653,7 +3663,7 @@ fun DepositLimitsControlTab(
 }
 
 // =============================================================================
-// TAB: LIVE AI BOT & USER CHATS (View photos, PDFs & send Admin Reply)
+// TAB: LIVE SUPPORT CHATS (Categories, Rotating Agents, Photo/PDF/File Send & Open)
 // =============================================================================
 @Composable
 fun LiveSupportChatsTab(
@@ -3661,243 +3671,696 @@ fun LiveSupportChatsTab(
     messages: List<SupportChatMessage>
 ) {
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
     var selectedUserMobile by remember { mutableStateOf<String?>(null) }
+    var selectedCategoryFilter by remember { mutableStateOf<String>("ALL") }
     var adminReplyText by remember { mutableStateOf("") }
+    var selectedReplyAgent by remember { mutableStateOf(SupportChatCatalog.agentNames.first()) }
+    var attachedPayload by remember { mutableStateOf<ChatAttachmentPayload?>(null) }
+    var isEncodingAttachment by remember { mutableStateOf(false) }
     var zoomChatImageUri by remember { mutableStateOf<String?>(null) }
+    var activeOutgoingCallId by remember { mutableStateOf<String?>(null) }
 
-    val userList = remember(messages) {
-        messages.map { it.userMobile }.distinct().filter { it.isNotBlank() }
-    }
-
-    if (userList.isEmpty()) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(24.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = DarkSurface),
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, DarkBorder),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(20.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text("💬", fontSize = 36.sp)
-                    Text(
-                        text = "LIVE BOT & CUSTOMER CHATS",
-                        style = MaterialTheme.typography.titleMedium.copy(color = TextPrimary, fontWeight = FontWeight.Bold)
-                    )
-                    Text(
-                        text = "जैसे ही कोई यूजर AI बॉट या कस्टमर सपोर्ट में मैसेज करेगा, उसका मैसेज और स्क्रीनशॉट यहाँ तुरंत रियल-टाइम दिखेगा। आप यहाँ से डायरेक्ट रिप्लाई भी कर सकते हैं!",
-                        color = TextSecondary,
-                        fontSize = 12.sp,
-                        textAlign = TextAlign.Center
-                    )
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            isEncodingAttachment = true
+            coroutineScope.launch {
+                val payload = ChatAttachmentHelper.readPhotoAttachment(context, uri)
+                isEncodingAttachment = false
+                if (payload != null) {
+                    attachedPayload = payload
+                    Toast.makeText(context, "📸 फोटो अटैच हो गई: ${payload.fileName}", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(context, "फोटो लोड नहीं हो सकी।", Toast.LENGTH_SHORT).show()
                 }
             }
+        }
+    }
+
+    val documentPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            isEncodingAttachment = true
+            coroutineScope.launch {
+                val result = ChatAttachmentHelper.readDocumentAttachment(context, uri)
+                isEncodingAttachment = false
+                result.onSuccess { payload ->
+                    attachedPayload = payload
+                    Toast.makeText(context, "📎 फाइल अटैच हो गई: ${payload.fileName}", Toast.LENGTH_SHORT).show()
+                }.onFailure { err ->
+                    Toast.makeText(
+                        context,
+                        err.message ?: "File max 650 KB allowed for cloud chat.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+        }
+    }
+
+    // Group players by mobile with their latest message info
+    val threadSummaries = remember(messages) {
+        messages
+            .filter { it.userMobile.isNotBlank() }
+            .groupBy { it.userMobile }
+            .map { (mobile, list) ->
+                val sorted = list.sortedBy { it.timestamp }
+                val latest = sorted.last()
+                val latestUserMsg = sorted.lastOrNull { it.sender == "user" } ?: latest
+                val latestCategory = SupportChatCatalog.categoryFromKey(latestUserMsg.category)
+                val latestAgent = sorted.lastOrNull { it.agentName.isNotBlank() }?.agentName
+                    ?: SupportChatCatalog.agentNames.first()
+                Triple(mobile, latestCategory, latestAgent) to sorted.last().timestamp
+            }
+            .sortedByDescending { it.second }
+            .map { it.first }
+    }
+
+    val filteredThreads = remember(threadSummaries, selectedCategoryFilter) {
+        if (selectedCategoryFilter == "ALL") {
+            threadSummaries
+        } else {
+            threadSummaries.filter { it.second.key == selectedCategoryFilter }
+        }
+    }
+
+    val activeThread = remember(filteredThreads, selectedUserMobile) {
+        filteredThreads.firstOrNull { it.first == selectedUserMobile } ?: filteredThreads.firstOrNull()
+    }
+    val currentMobile = activeThread?.first.orEmpty()
+    val currentThreadCategory = activeThread?.second ?: SupportChatCategory.OTHER
+    val currentThreadAgent = activeThread?.third ?: SupportChatCatalog.agentNames.first()
+
+    // Keep Reply-As agent synced with thread's joined agent whenever admin switches thread
+    LaunchedEffect(currentMobile, currentThreadAgent) {
+        if (currentThreadAgent in SupportChatCatalog.agentNames) {
+            selectedReplyAgent = currentThreadAgent
+        }
+    }
+
+    if (threadSummaries.isEmpty()) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            AdminDndControlCard(
+                repository = repository,
+                onCallBackPlayer = { c ->
+                    val s = repository.startSupportCall(c.userMobile, c.userName, c.agentName, c.category, initiatedBy = "admin")
+                    activeOutgoingCallId = s.id
+                }
+            )
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(24.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = DarkSurface),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, DarkBorder),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text("💬", fontSize = 36.sp)
+                        Text(
+                            text = "LIVE CUSTOMER SUPPORT CHATS",
+                            style = MaterialTheme.typography.titleMedium.copy(color = TextPrimary, fontWeight = FontWeight.Bold)
+                        )
+                        Text(
+                            text = "जैसे ही कोई प्लेयर Deposit, Withdrawal या Other ऑप्शन चुनकर मैसेज, फोटो, PDF या फाइल भेजेगा, वह यहाँ रियल-टाइम दिखेगा। आप यहाँ से कॉल भी रिसीव कर सकते हैं और ऊपर Do Not Disturb कंट्रोल कर सकते हैं!",
+                            color = TextSecondary,
+                            fontSize = 12.sp,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+            }
+        }
+        val outgoingId = activeOutgoingCallId
+        if (outgoingId != null) {
+            DirectSupportCallDialog(
+                repository = repository,
+                callId = outgoingId,
+                localRole = "admin",
+                localDisplayName = SupportChatCatalog.formatAgentHandle(selectedReplyAgent),
+                onDismiss = { activeOutgoingCallId = null }
+            )
         }
         return
     }
 
-    Row(modifier = Modifier.fillMaxSize()) {
-        // Left column: Users list who chatted
-        Column(
+    Column(modifier = Modifier.fillMaxSize()) {
+        // Do Not Call / Do Not Disturb toggle + Recent Calls strip
+        AdminDndControlCard(
+            repository = repository,
+            onCallBackPlayer = { c ->
+                val s = repository.startSupportCall(c.userMobile, c.userName, selectedReplyAgent, c.category, initiatedBy = "admin")
+                activeOutgoingCallId = s.id
+            }
+        )
+
+        // Top Category Filter Bar: All | Deposit | Withdrawal | Other
+        LazyRow(
             modifier = Modifier
-                .width(130.dp)
-                .fillMaxHeight()
-                .background(DarkSurfaceVariant)
-                .padding(8.dp)
+                .fillMaxWidth()
+                .background(DarkSurface)
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Text("PLAYERS (${userList.size})", color = GoldLight, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-            Spacer(modifier = Modifier.height(8.dp))
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                items(userList) { mobile ->
-                    val isSelected = selectedUserMobile == mobile
-                    Surface(
-                        color = if (isSelected) GoldPrimary else DarkSurface,
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { selectedUserMobile = mobile }
+            val filterOptions = listOf(
+                "ALL" to "All (${threadSummaries.size})",
+                SupportChatCategory.DEPOSIT.key to "Deposit (${threadSummaries.count { it.second == SupportChatCategory.DEPOSIT }})",
+                SupportChatCategory.WITHDRAWAL.key to "Withdrawal (${threadSummaries.count { it.second == SupportChatCategory.WITHDRAWAL }})",
+                SupportChatCategory.OTHER.key to "Other (${threadSummaries.count { it.second == SupportChatCategory.OTHER }})"
+            )
+            items(filterOptions) { (key, label) ->
+                val isSelected = selectedCategoryFilter == key
+                Surface(
+                    color = if (isSelected) GoldPrimary else DarkSurfaceVariant,
+                    shape = RoundedCornerShape(99.dp),
+                    border = BorderStroke(1.dp, if (isSelected) GoldLight else DarkBorder),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(99.dp))
+                        .clickable { selectedCategoryFilter = key }
+                        .testTag("admin_chat_filter_$key")
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                     ) {
                         Text(
-                            text = "+91 $mobile",
+                            text = label,
                             color = if (isSelected) DarkBackground else TextPrimary,
                             fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(6.dp)
+                            fontWeight = FontWeight.Black
                         )
                     }
                 }
             }
         }
 
-        // Right column: Chat conversation and Admin reply box
-        val currentMobile = selectedUserMobile ?: userList.firstOrNull() ?: ""
-        val chatForUser = messages.filter { it.userMobile == currentMobile }
+        HorizontalDivider(color = DarkBorder)
 
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxHeight()
-                .padding(10.dp)
-        ) {
-            Text(
-                text = if (currentMobile.isNotBlank()) "Chat with: +91 $currentMobile" else "Select a player from left",
-                fontWeight = FontWeight.Bold,
-                color = TextGold,
-                fontSize = 13.sp
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-
-            // Conversation feed
-            LazyColumn(
+        Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            // Left column: Filtered players list with category badge & joined agent name
+            Column(
                 modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                    .width(142.dp)
+                    .fillMaxHeight()
+                    .background(DarkSurfaceVariant)
+                    .padding(8.dp)
             ) {
-                items(chatForUser) { msg ->
-                    val isPlayer = msg.sender == "user"
-                    Card(
-                        colors = CardDefaults.cardColors(
-                            containerColor = if (isPlayer) DarkSurface else Color(0xFF1B2E1E)
-                        ),
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.padding(8.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
+                Text("PLAYERS (${filteredThreads.size})", color = GoldLight, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Spacer(modifier = Modifier.height(6.dp))
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(filteredThreads) { (mobile, cat, agent) ->
+                        val isSelected = currentMobile == mobile
+                        val catColor = when (cat) {
+                            SupportChatCategory.DEPOSIT -> NeonGreen
+                            SupportChatCategory.WITHDRAWAL -> GoldPrimary
+                            SupportChatCategory.OTHER -> Color(0xFF56B4FF)
+                        }
+                        Surface(
+                            color = if (isSelected) GoldPrimary else DarkSurface,
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, if (isSelected) GoldLight else DarkBorder),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { selectedUserMobile = mobile }
+                        ) {
+                            Column(modifier = Modifier.padding(8.dp)) {
                                 Text(
-                                    text = if (isPlayer) "👤 Player (${msg.userName})" else "🤖 ${msg.userName}",
-                                    color = if (isPlayer) GoldPrimary else NeonGreen,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold
+                                    text = "+91 $mobile",
+                                    color = if (isSelected) DarkBackground else TextPrimary,
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Black,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
-                                Text(
-                                    text = java.text.SimpleDateFormat("HH:mm", java.util.Locale.US).format(java.util.Date(msg.timestamp)),
-                                    color = TextSecondary,
-                                    fontSize = 10.sp
-                                )
-                            }
-
-                            // Show attached photo
-                            if (msg.attachmentType == ChatAttachmentType.PHOTO && msg.attachmentUri.isNotBlank()) {
-                                Spacer(modifier = Modifier.height(6.dp))
-                                val bmp by produceState<Bitmap?>(
-                                    initialValue = ImageUtils.peekSampledBitmap(msg.attachmentUri, 640),
-                                    key1 = msg.attachmentUri
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
-                                    if (value == null && (msg.attachmentUri.startsWith("data:image") || msg.attachmentUri.length > 200)) {
-                                        value = withContext(Dispatchers.Default) {
-                                            ImageUtils.base64ToSampledBitmap(msg.attachmentUri, 640)
-                                        }
-                                    }
-                                }
-                                Surface(
-                                    color = Color.Black,
-                                    shape = RoundedCornerShape(8.dp),
-                                    border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.5f)),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable { zoomChatImageUri = msg.attachmentUri }
-                                ) {
-                                    Column(modifier = Modifier.padding(6.dp)) {
-                                        val loadedBmp = bmp
-                                        if (loadedBmp != null) {
-                                            Image(
-                                                bitmap = loadedBmp.asImageBitmap(),
-                                                contentDescription = "User Attachment",
-                                                contentScale = ContentScale.Fit,
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .height(160.dp)
-                                                    .clip(RoundedCornerShape(6.dp))
-                                            )
-                                        } else {
-                                            AsyncImage(
-                                                model = msg.attachmentUri,
-                                                contentDescription = "User Attachment",
-                                                contentScale = ContentScale.Fit,
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .height(160.dp)
-                                                    .clip(RoundedCornerShape(6.dp))
-                                            )
-                                        }
-                                        Spacer(modifier = Modifier.height(4.dp))
+                                    Surface(
+                                        color = if (isSelected) DarkBackground.copy(alpha = 0.25f) else catColor.copy(alpha = 0.2f),
+                                        shape = RoundedCornerShape(4.dp)
+                                    ) {
                                         Text(
-                                            text = "🔍 बड़ा देखने के लिए टैप करें (Tap to Zoom)",
-                                            color = GoldLight,
-                                            fontSize = 10.sp,
-                                            textAlign = TextAlign.Center,
-                                            modifier = Modifier.fillMaxWidth()
+                                            text = cat.label.uppercase(),
+                                            color = if (isSelected) DarkBackground else catColor,
+                                            fontSize = 8.sp,
+                                            fontWeight = FontWeight.Black,
+                                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
                                         )
                                     }
+                                    Text(
+                                        text = agent,
+                                        color = if (isSelected) DarkBackground else TextSecondary,
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
-                            }
-
-                            // Show attached PDF
-                            if (msg.attachmentType == ChatAttachmentType.PDF) {
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Default.PictureAsPdf, contentDescription = null, tint = NeonRed, modifier = Modifier.size(20.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(msg.attachmentFileName.ifBlank { "Document.pdf" }, color = TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                                }
-                            }
-
-                            if (msg.text.isNotBlank()) {
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(msg.text, color = TextPrimary, fontSize = 12.sp)
                             }
                         }
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
+            // Right column: Chat conversation, agent selector, and reply bar with attachments
+            val chatForUser = remember(messages, currentMobile) {
+                messages.filter { it.userMobile == currentMobile }.sortedBy { it.timestamp }
+            }
 
-            // Admin Reply Field
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .padding(10.dp)
             ) {
-                OutlinedTextField(
-                    value = adminReplyText,
-                    onValueChange = { adminReplyText = it },
-                    placeholder = { Text("Reply directly to player...", fontSize = 11.sp) },
-                    singleLine = true,
-                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = NeonGreen),
+                // Header: Active player & thread category
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (currentMobile.isNotBlank()) "+91 $currentMobile" else "Select a player",
+                        fontWeight = FontWeight.Black,
+                        color = TextGold,
+                        fontSize = 13.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (currentMobile.isNotBlank()) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Surface(
+                                color = when (currentThreadCategory) {
+                                    SupportChatCategory.DEPOSIT -> NeonGreen.copy(alpha = 0.2f)
+                                    SupportChatCategory.WITHDRAWAL -> GoldPrimary.copy(alpha = 0.2f)
+                                    SupportChatCategory.OTHER -> Color(0xFF56B4FF).copy(alpha = 0.2f)
+                                },
+                                shape = RoundedCornerShape(6.dp)
+                            ) {
+                                Text(
+                                    text = currentThreadCategory.label.uppercase(),
+                                    color = when (currentThreadCategory) {
+                                        SupportChatCategory.DEPOSIT -> NeonGreen
+                                        SupportChatCategory.WITHDRAWAL -> GoldLight
+                                        SupportChatCategory.OTHER -> Color(0xFF8DD0FF)
+                                    },
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.Black,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    val playerName = chatForUser.lastOrNull { it.sender == "user" }?.userName ?: "Player"
+                                    val s = repository.startSupportCall(
+                                        userMobile = currentMobile,
+                                        userName = playerName,
+                                        agentName = selectedReplyAgent,
+                                        category = currentThreadCategory.key,
+                                        initiatedBy = "admin"
+                                    )
+                                    activeOutgoingCallId = s.id
+                                },
+                                modifier = Modifier.testTag("admin_call_player_button")
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(NeonGreen),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Default.Call, contentDescription = "Call Player", tint = DarkBackground, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Exact 10 Rotating Customer Care Agent Names selector for Admin replies
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "Reply As Agent:",
+                    color = TextSecondary,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    items(SupportChatCatalog.agentNames) { agent ->
+                        val isChosen = selectedReplyAgent == agent
+                        Surface(
+                            color = if (isChosen) NeonGreen else DarkSurface,
+                            shape = RoundedCornerShape(99.dp),
+                            border = BorderStroke(1.dp, if (isChosen) NeonGreen else DarkBorder),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(99.dp))
+                                .clickable { selectedReplyAgent = agent }
+                                .testTag("admin_agent_$agent")
+                        ) {
+                            Text(
+                                text = agent,
+                                color = if (isChosen) DarkBackground else TextPrimary,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
+
+                // Conversation feed
+                LazyColumn(
                     modifier = Modifier
                         .weight(1f)
-                        .height(48.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Button(
-                    onClick = {
-                        if (currentMobile.isNotBlank() && adminReplyText.isNotBlank()) {
-                            repository.sendAdminReply(currentMobile, adminReplyText)
-                            Toast.makeText(context, "Reply sent to +91 $currentMobile", Toast.LENGTH_SHORT).show()
-                            adminReplyText = ""
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = NeonGreen),
-                    shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.height(48.dp)
+                        .fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Text("Reply", color = DarkBackground, fontWeight = FontWeight.Black)
+                    items(chatForUser) { msg ->
+                        val isPlayer = msg.sender == "user"
+                        val msgCategory = SupportChatCatalog.categoryFromKey(msg.category)
+                        val senderLabel = if (isPlayer) {
+                            "👤 Player (${msg.userName})"
+                        } else {
+                            "🎧 ${msg.agentName.ifBlank { msg.userName }} • Care"
+                        }
+                        Card(
+                            colors = CardDefaults.cardColors(
+                                containerColor = if (isPlayer) DarkSurface else Color(0xFF1B2E1E)
+                            ),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(8.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text(
+                                            text = senderLabel,
+                                            color = if (isPlayer) GoldPrimary else NeonGreen,
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Surface(
+                                            color = when (msgCategory) {
+                                                SupportChatCategory.DEPOSIT -> NeonGreen.copy(alpha = 0.2f)
+                                                SupportChatCategory.WITHDRAWAL -> GoldPrimary.copy(alpha = 0.2f)
+                                                SupportChatCategory.OTHER -> Color(0xFF56B4FF).copy(alpha = 0.2f)
+                                            },
+                                            shape = RoundedCornerShape(4.dp)
+                                        ) {
+                                            Text(
+                                                text = msgCategory.label.uppercase(),
+                                                color = when (msgCategory) {
+                                                    SupportChatCategory.DEPOSIT -> NeonGreen
+                                                    SupportChatCategory.WITHDRAWAL -> GoldLight
+                                                    SupportChatCategory.OTHER -> Color(0xFF8DD0FF)
+                                                },
+                                                fontSize = 8.sp,
+                                                fontWeight = FontWeight.Black,
+                                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = java.text.SimpleDateFormat("HH:mm", java.util.Locale.US).format(java.util.Date(msg.timestamp)),
+                                        color = TextSecondary,
+                                        fontSize = 9.5.sp
+                                    )
+                                }
+
+                                // Show attached photo (tap to zoom)
+                                if (msg.attachmentType == ChatAttachmentType.PHOTO && msg.attachmentUri.isNotBlank()) {
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    val bmp by produceState<Bitmap?>(
+                                        initialValue = ImageUtils.peekSampledBitmap(msg.attachmentUri, 640),
+                                        key1 = msg.attachmentUri
+                                    ) {
+                                        if (value == null && (msg.attachmentUri.startsWith("data:image") || msg.attachmentUri.length > 200)) {
+                                            value = withContext(Dispatchers.Default) {
+                                                ImageUtils.base64ToSampledBitmap(msg.attachmentUri, 640)
+                                            }
+                                        }
+                                    }
+                                    Surface(
+                                        color = Color.Black,
+                                        shape = RoundedCornerShape(8.dp),
+                                        border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.5f)),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { zoomChatImageUri = msg.attachmentUri }
+                                    ) {
+                                        Column(modifier = Modifier.padding(6.dp)) {
+                                            val loadedBmp = bmp
+                                            if (loadedBmp != null) {
+                                                Image(
+                                                    bitmap = loadedBmp.asImageBitmap(),
+                                                    contentDescription = "Chat Photo Attachment",
+                                                    contentScale = ContentScale.Fit,
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .height(150.dp)
+                                                        .clip(RoundedCornerShape(6.dp))
+                                                )
+                                            } else {
+                                                AsyncImage(
+                                                    model = msg.attachmentUri,
+                                                    contentDescription = "Chat Photo Attachment",
+                                                    contentScale = ContentScale.Fit,
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .height(150.dp)
+                                                        .clip(RoundedCornerShape(6.dp))
+                                                )
+                                            }
+                                            Spacer(modifier = Modifier.height(4.dp))
+                                            Text(
+                                                text = "🔍 बड़ा देखने के लिए टैप करें",
+                                                color = GoldLight,
+                                                fontSize = 9.5.sp,
+                                                textAlign = TextAlign.Center,
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                        }
+                                    }
+                                }
+
+                                // Show attached PDF / Document / File (tap to open)
+                                if (msg.attachmentType == ChatAttachmentType.PDF || msg.attachmentType == ChatAttachmentType.DOCUMENT) {
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    ChatDocumentAttachmentCard(
+                                        msg = msg,
+                                        onOpen = { ChatAttachmentHelper.openChatAttachment(context, msg) }
+                                    )
+                                }
+
+                                if (msg.text.isNotBlank()) {
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(msg.text, color = TextPrimary, fontSize = 12.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
+
+                // Encoding indicator / pending attachment preview
+                if (isEncodingAttachment) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), color = NeonGreen, strokeWidth = 2.dp)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Preparing attachment...", color = GoldLight, fontSize = 10.5.sp)
+                    }
+                }
+                val pendingAttachment = attachedPayload
+                if (pendingAttachment != null) {
+                    Surface(
+                        color = DarkSurfaceVariant,
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.6f)),
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(start = 10.dp, end = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = when (pendingAttachment.type) {
+                                        ChatAttachmentType.PHOTO -> Icons.Default.Image
+                                        ChatAttachmentType.PDF -> Icons.Default.PictureAsPdf
+                                        else -> Icons.Default.Description
+                                    },
+                                    contentDescription = null,
+                                    tint = when (pendingAttachment.type) {
+                                        ChatAttachmentType.PHOTO -> NeonGreen
+                                        ChatAttachmentType.PDF -> NeonRed
+                                        else -> GoldLight
+                                    },
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = pendingAttachment.fileName,
+                                    color = TextPrimary,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            IconButton(
+                                onClick = { attachedPayload = null },
+                                modifier = Modifier.testTag("admin_remove_attachment")
+                            ) {
+                                Icon(Icons.Default.Close, contentDescription = "Remove Attachment", tint = TextSecondary, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+                }
+
+                // Admin Reply Bar: Photo + PDF/Document/File + Text + Reply button
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(
+                        onClick = {
+                            photoPickerLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        },
+                        modifier = Modifier.testTag("admin_attach_photo")
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(DarkSurfaceVariant),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Default.AddPhotoAlternate, contentDescription = "Attach Photo", tint = NeonGreen, modifier = Modifier.size(20.dp))
+                        }
+                    }
+
+                    IconButton(
+                        onClick = {
+                            documentPickerLauncher.launch(ChatAttachmentHelper.DOCUMENT_MIME_TYPES)
+                        },
+                        modifier = Modifier.testTag("admin_attach_file")
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(DarkSurfaceVariant),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Default.AttachFile, contentDescription = "Attach File or PDF", tint = GoldLight, modifier = Modifier.size(20.dp))
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = adminReplyText,
+                        onValueChange = { adminReplyText = it },
+                        placeholder = { Text("Reply as $selectedReplyAgent...", fontSize = 11.sp) },
+                        singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = NeonGreen),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("admin_reply_input")
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Button(
+                        onClick = {
+                            val payload = attachedPayload
+                            if (isEncodingAttachment) {
+                                Toast.makeText(context, "Attachment prepare ho rahi hai...", Toast.LENGTH_SHORT).show()
+                                return@Button
+                            }
+                            if (currentMobile.isNotBlank() && (adminReplyText.isNotBlank() || payload != null)) {
+                                repository.sendAdminReply(
+                                    targetMobile = currentMobile,
+                                    replyText = adminReplyText,
+                                    adminName = selectedReplyAgent,
+                                    category = currentThreadCategory.key,
+                                    agentName = selectedReplyAgent,
+                                    attachmentType = payload?.type ?: ChatAttachmentType.NONE,
+                                    attachmentUri = payload?.encodedUri.orEmpty(),
+                                    attachmentFileName = payload?.fileName.orEmpty(),
+                                    attachmentMimeType = payload?.mimeType.orEmpty()
+                                )
+                                Toast.makeText(context, "Reply sent as $selectedReplyAgent to +91 $currentMobile", Toast.LENGTH_SHORT).show()
+                                adminReplyText = ""
+                                attachedPayload = null
+                            }
+                        },
+                        enabled = !isEncodingAttachment && currentMobile.isNotBlank(),
+                        colors = ButtonDefaults.buttonColors(containerColor = NeonGreen),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("admin_send_reply")
+                    ) {
+                        Text("Reply", color = DarkBackground, fontWeight = FontWeight.Black)
+                    }
                 }
             }
         }
+    }
+
+    // Active Outgoing / Callback Voice Call from Admin Panel
+    val outgoingId = activeOutgoingCallId
+    if (outgoingId != null) {
+        DirectSupportCallDialog(
+            repository = repository,
+            callId = outgoingId,
+            localRole = "admin",
+            localDisplayName = SupportChatCatalog.formatAgentHandle(selectedReplyAgent),
+            onDismiss = { activeOutgoingCallId = null }
+        )
     }
 
     // Full-Screen Zoom Dialog for Chat Photos

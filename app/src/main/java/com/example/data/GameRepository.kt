@@ -117,6 +117,9 @@ class GameRepository private constructor(private val context: Context) {
     private var transactionsListener: ListenerRegistration? = null
     private var adminConfigListener: ListenerRegistration? = null
     private var supportChatListener: ListenerRegistration? = null
+    private var supportCallsListener: ListenerRegistration? = null
+    private var supportCallSettingsListener: ListenerRegistration? = null
+    private var activeVoiceClipsListener: ListenerRegistration? = null
     private var aviatorBetsListener: ListenerRegistration? = null
     private var aviatorStateListener: ListenerRegistration? = null
     private var localLastObservedForceCrashTime: Long = 0L
@@ -899,6 +902,21 @@ class GameRepository private constructor(private val context: Context) {
     // Support Chat Messages (User to Bot & Admin, and Admin replies)
     private val _supportMessages = MutableStateFlow<List<SupportChatMessage>>(emptyList())
     val supportMessages: StateFlow<List<SupportChatMessage>> = _supportMessages.asStateFlow()
+
+    // Direct Support Calling (Player <-> Admin) + Do Not Disturb (DND) control
+    private val _supportCalls = MutableStateFlow<List<SupportCallSession>>(emptyList())
+    val supportCalls: StateFlow<List<SupportCallSession>> = _supportCalls.asStateFlow()
+
+    private val _supportCallSettings = MutableStateFlow(
+        SupportCallSettings(
+            doNotDisturb = prefs.getBoolean("support_calls_dnd_enabled", false),
+            updatedAt = prefs.getLong("support_calls_dnd_updated_at", 0L)
+        )
+    )
+    val supportCallSettings: StateFlow<SupportCallSettings> = _supportCallSettings.asStateFlow()
+
+    private val _activeCallVoiceClips = MutableStateFlow<List<SupportVoiceClip>>(emptyList())
+    val activeCallVoiceClips: StateFlow<List<SupportVoiceClip>> = _activeCallVoiceClips.asStateFlow()
 
     // Current logged-in user
     private val _currentUser = MutableStateFlow<User?>(null)
@@ -2523,6 +2541,9 @@ class GameRepository private constructor(private val context: Context) {
         transactionsListener?.remove(); transactionsListener = null
         allUsersListener?.remove(); allUsersListener = null
         supportChatListener?.remove(); supportChatListener = null
+        supportCallsListener?.remove(); supportCallsListener = null
+        supportCallSettingsListener?.remove(); supportCallSettingsListener = null
+        activeVoiceClipsListener?.remove(); activeVoiceClipsListener = null
         cryptoPositionsListener?.remove(); cryptoPositionsListener = null
         eNachMandatesListener?.remove(); eNachMandatesListener = null
         mobileRechargesListener?.remove(); mobileRechargesListener = null
@@ -3867,6 +3888,9 @@ class GameRepository private constructor(private val context: Context) {
                         val attachType = try { ChatAttachmentType.valueOf(attachTypeStr) } catch (_: Exception) { ChatAttachmentType.NONE }
                         val attachUri = doc.getString("attachmentUri") ?: ""
                         val attachFileName = doc.getString("attachmentFileName") ?: ""
+                        val attachMimeType = doc.getString("attachmentMimeType") ?: ""
+                        val category = doc.getString("category") ?: SupportChatCategory.OTHER.key
+                        val agentName = doc.getString("agentName") ?: ""
                         val ts = doc.getLong("timestamp") ?: System.currentTimeMillis()
 
                         SupportChatMessage(
@@ -3876,9 +3900,12 @@ class GameRepository private constructor(private val context: Context) {
                             userMobile = userMobile,
                             sender = sender,
                             text = text,
+                            category = category,
+                            agentName = agentName,
                             attachmentType = attachType,
                             attachmentUri = attachUri,
                             attachmentFileName = attachFileName,
+                            attachmentMimeType = attachMimeType,
                             timestamp = ts
                         )
                     }
@@ -3887,6 +3914,66 @@ class GameRepository private constructor(private val context: Context) {
                     }
                 } catch (e: Exception) {
                     Log.e("GameRepo", "Error parsing support chats: ${e.message}")
+                }
+            }
+
+        // 4a. Listen to live support call sessions & Do Not Disturb (DND) settings
+        supportCallSettingsListener = fs.collection("support_call_settings")
+            .document("global")
+            .addSnapshotListener(cloudSyncExecutor) { doc, error ->
+                if (error != null || doc == null || !doc.exists()) return@addSnapshotListener
+                try {
+                    val dnd = doc.getBoolean("doNotDisturb") ?: false
+                    val msg = doc.getString("dndMessage")?.takeIf { it.isNotBlank() }
+                        ?: SupportCallSettings().dndMessage
+                    val updatedAt = doc.getLong("updatedAt") ?: 0L
+                    val updatedBy = doc.getString("updatedBy") ?: "Admin"
+                    _supportCallSettings.value = SupportCallSettings(
+                        doNotDisturb = dnd,
+                        dndMessage = msg,
+                        updatedAt = updatedAt,
+                        updatedBy = updatedBy
+                    )
+                    prefs.edit()
+                        .putBoolean("support_calls_dnd_enabled", dnd)
+                        .putLong("support_calls_dnd_updated_at", updatedAt)
+                        .apply()
+                } catch (e: Exception) {
+                    Log.e("GameRepo", "Error parsing support call settings: ${e.message}")
+                }
+            }
+
+        supportCallsListener = fs.collection("support_calls")
+            .orderBy("updatedAt", com.google.firebase.firestore.Query.Direction.DESCENDING)
+            .limit(40)
+            .addSnapshotListener(cloudSyncExecutor) { snapshot, error ->
+                if (error != null || snapshot == null) return@addSnapshotListener
+                try {
+                    val calls = snapshot.documents.mapNotNull { doc ->
+                        val statusStr = doc.getString("status") ?: SupportCallStatus.ENDED.name
+                        val status = try {
+                            SupportCallStatus.valueOf(statusStr)
+                        } catch (_: Exception) {
+                            SupportCallStatus.ENDED
+                        }
+                        SupportCallSession(
+                            id = doc.id,
+                            userMobile = doc.getString("userMobile") ?: "",
+                            userName = doc.getString("userName") ?: "Player",
+                            agentName = doc.getString("agentName") ?: SupportChatCatalog.agentNames.first(),
+                            category = doc.getString("category") ?: SupportChatCategory.OTHER.key,
+                            status = status,
+                            initiatedBy = doc.getString("initiatedBy") ?: "player",
+                            createdAt = doc.getLong("createdAt") ?: System.currentTimeMillis(),
+                            updatedAt = doc.getLong("updatedAt") ?: System.currentTimeMillis(),
+                            answeredAt = doc.getLong("answeredAt") ?: 0L,
+                            endedAt = doc.getLong("endedAt") ?: 0L,
+                            note = doc.getString("note") ?: ""
+                        )
+                    }
+                    _supportCalls.value = calls
+                } catch (e: Exception) {
+                    Log.e("GameRepo", "Error parsing support calls: ${e.message}")
                 }
             }
 
@@ -4533,26 +4620,259 @@ class GameRepository private constructor(private val context: Context) {
             "userMobile" to msg.userMobile,
             "sender" to msg.sender,
             "text" to msg.text,
+            "category" to msg.category,
+            "agentName" to msg.agentName,
             "attachmentType" to msg.attachmentType.name,
             "attachmentUri" to msg.attachmentUri,
             "attachmentFileName" to msg.attachmentFileName,
+            "attachmentMimeType" to msg.attachmentMimeType,
             "timestamp" to msg.timestamp
         )
         fs.collection("support_chats").document(msg.id).set(docData, SetOptions.merge())
     }
 
-    fun sendAdminReply(targetMobile: String, replyText: String, adminName: String = "VIP Admin") {
+    fun sendAdminReply(
+        targetMobile: String,
+        replyText: String,
+        adminName: String = "Customer Care",
+        category: String = SupportChatCategory.OTHER.key,
+        agentName: String = "",
+        attachmentType: ChatAttachmentType = ChatAttachmentType.NONE,
+        attachmentUri: String = "",
+        attachmentFileName: String = "",
+        attachmentMimeType: String = ""
+    ) {
+        val resolvedAgent = agentName.ifBlank { adminName }.ifBlank { "Customer Care" }
         val reply = SupportChatMessage(
             id = "ADM_MSG-${System.currentTimeMillis()}",
             userId = targetMobile,
-            userName = adminName,
+            userName = resolvedAgent,
             userMobile = targetMobile,
             sender = "admin",
             text = replyText,
+            category = category,
+            agentName = resolvedAgent,
+            attachmentType = attachmentType,
+            attachmentUri = attachmentUri,
+            attachmentFileName = attachmentFileName,
+            attachmentMimeType = attachmentMimeType,
             timestamp = System.currentTimeMillis()
         )
         sendChatMessage(reply)
-        logAudit("SUPPORT_REPLY", targetMobile, "Admin replied: $replyText")
+        val attachSummary = if (attachmentFileName.isNotBlank()) " [$attachmentFileName]" else ""
+        logAudit("SUPPORT_REPLY", targetMobile, "$resolvedAgent replied ($category)$attachSummary: $replyText")
+    }
+
+    // =========================================================================
+    // DIRECT SUPPORT CALLING (PLAYER <-> ADMIN) & DO NOT DISTURB (DND)
+    // =========================================================================
+
+    fun setSupportCallsDoNotDisturb(enabled: Boolean, updatedBy: String = "Admin") {
+        val now = System.currentTimeMillis()
+        val updated = _supportCallSettings.value.copy(
+            doNotDisturb = enabled,
+            updatedAt = now,
+            updatedBy = updatedBy
+        )
+        _supportCallSettings.value = updated
+        prefs.edit()
+            .putBoolean("support_calls_dnd_enabled", enabled)
+            .putLong("support_calls_dnd_updated_at", now)
+            .apply()
+        val fs = firestore ?: return
+        fs.collection("support_call_settings").document("global").set(
+            hashMapOf(
+                "doNotDisturb" to enabled,
+                "dndMessage" to updated.dndMessage,
+                "updatedAt" to now,
+                "updatedBy" to updatedBy
+            ),
+            SetOptions.merge()
+        )
+        logAudit("SUPPORT_CALL_DND", "GLOBAL", "Admin set Do Not Disturb = $enabled")
+    }
+
+    fun startSupportCall(
+        userMobile: String,
+        userName: String,
+        agentName: String,
+        category: String,
+        initiatedBy: String = "player"
+    ): SupportCallSession {
+        val now = System.currentTimeMillis()
+        val cleanMobile = userMobile.takeLast(10).ifBlank { "Guest" }
+        val isBlockedByDnd = initiatedBy == "player" && _supportCallSettings.value.doNotDisturb
+        val session = SupportCallSession(
+            id = "CALL-${now}-${(100..999).random()}",
+            userMobile = cleanMobile,
+            userName = userName.ifBlank { "Player" },
+            agentName = agentName.ifBlank { SupportChatCatalog.agentNames.first() },
+            category = category.ifBlank { SupportChatCategory.OTHER.key },
+            status = if (isBlockedByDnd) SupportCallStatus.BUSY_DND else SupportCallStatus.RINGING,
+            initiatedBy = initiatedBy,
+            createdAt = now,
+            updatedAt = now,
+            endedAt = if (isBlockedByDnd) now else 0L,
+            note = if (isBlockedByDnd) "Blocked by Admin Do Not Disturb (DND)" else ""
+        )
+        _supportCalls.value = listOf(session) + _supportCalls.value.filter { it.id != session.id }
+        val fs = firestore
+        if (fs != null) {
+            fs.collection("support_calls").document(session.id).set(
+                hashMapOf(
+                    "userMobile" to session.userMobile,
+                    "userName" to session.userName,
+                    "agentName" to session.agentName,
+                    "category" to session.category,
+                    "status" to session.status.name,
+                    "initiatedBy" to session.initiatedBy,
+                    "createdAt" to session.createdAt,
+                    "updatedAt" to session.updatedAt,
+                    "answeredAt" to session.answeredAt,
+                    "endedAt" to session.endedAt,
+                    "note" to session.note
+                ),
+                SetOptions.merge()
+            )
+        }
+        if (!isBlockedByDnd) {
+            observeVoiceClipsForCall(session.id)
+        }
+        return session
+    }
+
+    fun acceptSupportCall(callId: String, agentName: String) {
+        val now = System.currentTimeMillis()
+        _supportCalls.value = _supportCalls.value.map {
+            if (it.id == callId) it.copy(
+                status = SupportCallStatus.ACCEPTED,
+                agentName = agentName.ifBlank { it.agentName },
+                updatedAt = now,
+                answeredAt = now
+            ) else it
+        }
+        firestore?.collection("support_calls")?.document(callId)?.set(
+            hashMapOf(
+                "status" to SupportCallStatus.ACCEPTED.name,
+                "agentName" to agentName,
+                "updatedAt" to now,
+                "answeredAt" to now
+            ),
+            SetOptions.merge()
+        )
+        observeVoiceClipsForCall(callId)
+    }
+
+    fun declineSupportCall(callId: String, reasonStatus: SupportCallStatus = SupportCallStatus.DECLINED) {
+        val now = System.currentTimeMillis()
+        _supportCalls.value = _supportCalls.value.map {
+            if (it.id == callId) it.copy(
+                status = reasonStatus,
+                updatedAt = now,
+                endedAt = now
+            ) else it
+        }
+        firestore?.collection("support_calls")?.document(callId)?.set(
+            hashMapOf(
+                "status" to reasonStatus.name,
+                "updatedAt" to now,
+                "endedAt" to now
+            ),
+            SetOptions.merge()
+        )
+        stopObservingVoiceClips()
+    }
+
+    fun endSupportCall(callId: String) {
+        val now = System.currentTimeMillis()
+        _supportCalls.value = _supportCalls.value.map {
+            if (it.id == callId) it.copy(
+                status = SupportCallStatus.ENDED,
+                updatedAt = now,
+                endedAt = now
+            ) else it
+        }
+        firestore?.collection("support_calls")?.document(callId)?.set(
+            hashMapOf(
+                "status" to SupportCallStatus.ENDED.name,
+                "updatedAt" to now,
+                "endedAt" to now
+            ),
+            SetOptions.merge()
+        )
+        stopObservingVoiceClips()
+    }
+
+    fun observeVoiceClipsForCall(callId: String) {
+        activeVoiceClipsListener?.remove()
+        activeVoiceClipsListener = null
+        _activeCallVoiceClips.value = emptyList()
+        val fs = firestore ?: return
+        activeVoiceClipsListener = fs.collection("support_calls")
+            .document(callId)
+            .collection("voice_clips")
+            .orderBy("timestamp", com.google.firebase.firestore.Query.Direction.ASCENDING)
+            .limit(80)
+            .addSnapshotListener(cloudSyncExecutor) { snapshot, error ->
+                if (error != null || snapshot == null) return@addSnapshotListener
+                try {
+                    val clips = snapshot.documents.mapNotNull { doc ->
+                        SupportVoiceClip(
+                            id = doc.id,
+                            callId = callId,
+                            sender = doc.getString("sender") ?: "player",
+                            senderName = doc.getString("senderName") ?: "",
+                            audioBase64 = doc.getString("audioBase64") ?: "",
+                            durationMs = doc.getLong("durationMs") ?: 0L,
+                            timestamp = doc.getLong("timestamp") ?: System.currentTimeMillis()
+                        )
+                    }
+                    _activeCallVoiceClips.value = clips
+                } catch (e: Exception) {
+                    Log.e("GameRepo", "Error parsing voice clips: ${e.message}")
+                }
+            }
+    }
+
+    fun stopObservingVoiceClips() {
+        activeVoiceClipsListener?.remove()
+        activeVoiceClipsListener = null
+        _activeCallVoiceClips.value = emptyList()
+    }
+
+    fun sendCallVoiceClip(
+        callId: String,
+        sender: String,
+        senderName: String,
+        audioBase64: String,
+        durationMs: Long
+    ) {
+        val now = System.currentTimeMillis()
+        val clip = SupportVoiceClip(
+            id = "CLIP-${now}-${(100..999).random()}",
+            callId = callId,
+            sender = sender,
+            senderName = senderName,
+            audioBase64 = audioBase64,
+            durationMs = durationMs,
+            timestamp = now
+        )
+        _activeCallVoiceClips.value = (_activeCallVoiceClips.value + clip).distinctBy { it.id }.sortedBy { it.timestamp }
+        firestore?.collection("support_calls")
+            ?.document(callId)
+            ?.collection("voice_clips")
+            ?.document(clip.id)
+            ?.set(
+                hashMapOf(
+                    "callId" to clip.callId,
+                    "sender" to clip.sender,
+                    "senderName" to clip.senderName,
+                    "audioBase64" to clip.audioBase64,
+                    "durationMs" to clip.durationMs,
+                    "timestamp" to clip.timestamp
+                ),
+                SetOptions.merge()
+            )
     }
 
     // =========================================================================

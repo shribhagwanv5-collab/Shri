@@ -473,6 +473,14 @@ fun HomeScreen(
             }
         }
 
+        // Game App Banners right at the top of the Home screen
+        item {
+            AutoRotating6BannersCarousel(
+                adminConfig = adminConfig,
+                onNavigate = onNavigate
+            )
+        }
+
         // Top Crimson Ticker + Deposit & Withdraw Strip (Matches Screenshot Header)
         item(key = "top_ticker_deposit_withdraw_bar") {
             val tickerMessage = if (adminConfig.broadcast.isEnabled && adminConfig.broadcast.message.isNotBlank()) {
@@ -1077,13 +1085,6 @@ fun HomeScreen(
                     }
                 }
             }
-        }
-
-        item {
-            AutoRotating6BannersCarousel(
-                adminConfig = adminConfig,
-                onNavigate = onNavigate
-            )
         }
 
         item {

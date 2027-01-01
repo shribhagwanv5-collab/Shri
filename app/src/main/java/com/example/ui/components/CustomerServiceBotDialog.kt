@@ -8,52 +8,72 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Reply
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
+import com.example.R
 import com.example.data.GameRepository
 import com.example.model.ChatAttachmentType
+import com.example.model.SupportCallStatus
+import com.example.model.SupportChatCatalog
+import com.example.model.SupportChatCategory
 import com.example.model.SupportChatMessage
 import com.example.ui.theme.*
-import com.example.util.UpiPaymentHelper
+import com.example.util.ChatAttachmentHelper
+import com.example.util.ChatAttachmentPayload
+import com.example.util.ChatDocumentAttachmentCard
 import com.example.util.ImageUtils
+import com.example.util.UpiPaymentHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.ui.res.stringResource
-import com.example.R
+private val ChatHeaderRed = Color(0xFFD32F2F)
+private val ChatBgLight = Color(0xFFFAFAFA)
+private val ChatBubbleGray = Color(0xFFF1F2F4)
+private val ChatCardWhite = Color(0xFFFFFFFF)
+private val ChatTextDark = Color(0xFF1F2329)
+private val ChatTextMuted = Color(0xFF6B7280)
+private val ChatDividerLight = Color(0xFFE5E7EB)
 
 @Composable
 fun CustomerServiceBotDialog(
@@ -66,206 +86,218 @@ fun CustomerServiceBotDialog(
     val isMiningOnly by repo.isMiningOnlyMode.collectAsState()
     val currentUser by repo.currentUser.collectAsState()
     val allSupportMessages by repo.supportMessages.collectAsState()
+    val allSupportCalls by repo.supportCalls.collectAsState()
+    val callSettings by repo.supportCallSettings.collectAsState()
     val adminConfig by repo.adminConfig.collectAsState()
     val coroutineScope = rememberCoroutineScope()
     val listState = rememberLazyListState()
 
     var activeTab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 1)) }
+    var showAttachMenu by remember { mutableStateOf(false) }
     var faqSearchQuery by remember { mutableStateOf("") }
     var selectedFaqCategory by remember { mutableStateOf(FaqCategory.ALL) }
     var expandedFaqId by remember { mutableStateOf<String?>(null) }
 
     var inputText by remember { mutableStateOf("") }
-    var attachedUri by remember { mutableStateOf<Uri?>(null) }
-    var attachedBase64 by remember { mutableStateOf("") }
-    var attachedType by remember { mutableStateOf(ChatAttachmentType.NONE) }
-    var attachedFileName by remember { mutableStateOf("") }
+    var attachedPayload by remember { mutableStateOf<ChatAttachmentPayload?>(null) }
+    var isEncodingAttachment by remember { mutableStateOf(false) }
+    var zoomPhotoUri by remember { mutableStateOf<String?>(null) }
+    var activeCallId by remember { mutableStateOf<String?>(null) }
+
+    // Rotate to a different Customer Care executive on every join
+    val assignedAgent = remember { SupportChatCatalog.assignNextAgent(context) }
+    val agentHandle = remember(assignedAgent) { SupportChatCatalog.formatAgentHandle(assignedAgent) }
+    val brandLabel = if (isMiningOnly) "ANGPT Mining" else "51 Club"
+    var selectedCategory by remember { mutableStateOf(SupportChatCategory.DEPOSIT) }
 
     var showInAppCallDialog by remember { mutableStateOf(false) }
     var localSessionMessages by remember { mutableStateOf<List<SupportChatMessage>>(emptyList()) }
 
-    // Normalize phone number for robust matching (with or without +91)
     val userMobile = currentUser?.mobileNumber?.takeLast(10) ?: "Guest"
-    val defaultWelcome = remember(userMobile) {
+    val playerLabel = remember(currentUser, userMobile) {
+        val base = currentUser?.name?.trim().orEmpty()
+        if (base.isNotBlank()) base else "Player${userMobile.takeLast(4)}"
+    }
+    val joinTimestamp = remember { System.currentTimeMillis() - 1000 }
+
+    val defaultWelcome = remember(userMobile, assignedAgent, brandLabel) {
         listOf(
             SupportChatMessage(
-                id = "welcome",
+                id = "welcome_${assignedAgent}_$joinTimestamp",
                 userId = userMobile,
-                userName = currentUser?.name ?: "Player",
+                userName = agentHandle,
                 userMobile = userMobile,
                 sender = "bot",
-                text = "🙏 नमस्ते! श्री गणेश 24x7 लाइव कस्टमर केयर और चैट सपोर्ट में आपका स्वागत है।\n\nडिपॉजिट (UTR), विथड्रॉल, गेम रूल्स या अकाउंट संबंधी किसी भी सहायता के लिए यहाँ मैसेज लिखें या पेमेंट रसीद/स्क्रीनशॉट भेजें!",
-                timestamp = System.currentTimeMillis() - 1000
+                category = SupportChatCategory.OTHER.key,
+                agentName = assignedAgent,
+                text = SupportChatCatalog.buildWelcomeGreeting(assignedAgent, brandLabel),
+                timestamp = joinTimestamp
             )
         )
     }
 
-    val conversation = remember(allSupportMessages, userMobile, localSessionMessages) {
+    val conversation = remember(allSupportMessages, userMobile, localSessionMessages, defaultWelcome) {
         val cloudSpecific = allSupportMessages.filter {
             it.userMobile.takeLast(10) == userMobile ||
-            it.userId == userMobile ||
-            it.userMobile == userMobile ||
-            userMobile == "Guest"
+                it.userId == userMobile ||
+                it.userMobile == userMobile ||
+                userMobile == "Guest"
         }
         (defaultWelcome + cloudSpecific + localSessionMessages).distinctBy { it.id }.sortedBy { it.timestamp }
     }
 
-    // Photo Picker with automatic Base64 compression for Cross-Phone Admin Sync
+    // Auto-surface incoming callback from Admin while chat is open
+    val incomingAdminCall = remember(allSupportCalls, userMobile, activeCallId) {
+        allSupportCalls.firstOrNull {
+            it.userMobile.takeLast(10) == userMobile &&
+                it.initiatedBy == "admin" &&
+                it.status == SupportCallStatus.RINGING &&
+                it.id != activeCallId &&
+                (System.currentTimeMillis() - it.createdAt) < 120_000L
+        }
+    }
+    LaunchedEffect(incomingAdminCall?.id) {
+        if (incomingAdminCall != null && activeCallId == null) {
+            activeCallId = incomingAdminCall.id
+        }
+    }
+
+    // Photo Picker (zero-permission)
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri: Uri? ->
         if (uri != null) {
-            attachedUri = uri
-            attachedType = ChatAttachmentType.PHOTO
-            attachedFileName = "Screenshot_${System.currentTimeMillis() % 10000}.jpg"
+            isEncodingAttachment = true
             coroutineScope.launch {
-                val b64 = ImageUtils.uriToBase64(context, uri)
-                if (b64 != null) {
-                    attachedBase64 = b64
+                val payload = ChatAttachmentHelper.readPhotoAttachment(context, uri)
+                isEncodingAttachment = false
+                if (payload != null) {
+                    attachedPayload = payload
+                    Toast.makeText(context, "Photo attached: ${payload.fileName}", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(context, "Photo load nahi ho saki.", Toast.LENGTH_SHORT).show()
                 }
             }
-            Toast.makeText(context, "📸 फोटो अटैच हो गई!", Toast.LENGTH_SHORT).show()
         }
     }
 
-    // PDF Document Picker
+    // General File / Document / PDF Picker (zero-permission)
     val documentPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
         if (uri != null) {
-            attachedUri = uri
-            attachedType = ChatAttachmentType.PDF
-            attachedFileName = "Bank_Statement_${System.currentTimeMillis() % 10000}.pdf"
-            Toast.makeText(context, "PDF attached: $attachedFileName", Toast.LENGTH_SHORT).show()
+            isEncodingAttachment = true
+            coroutineScope.launch {
+                val result = ChatAttachmentHelper.readDocumentAttachment(context, uri)
+                isEncodingAttachment = false
+                result.onSuccess { payload ->
+                    attachedPayload = payload
+                    Toast.makeText(context, "File attached: ${payload.fileName}", Toast.LENGTH_SHORT).show()
+                }.onFailure { err ->
+                    Toast.makeText(context, err.message ?: "File max 650 KB allowed.", Toast.LENGTH_LONG).show()
+                }
+            }
         }
     }
 
-    // Scroll to bottom on new message
     LaunchedEffect(conversation.size) {
-        if (conversation.isNotEmpty()) {
+        if (conversation.isNotEmpty() && activeTab == 0) {
             listState.animateScrollToItem(conversation.size - 1)
         }
     }
 
-    fun sendMessage(text: String, attachUri: Uri? = null, attachType: ChatAttachmentType = ChatAttachmentType.NONE, fileName: String = "") {
-        if (text.isBlank() && attachUri == null && attachedBase64.isBlank()) return
-
-        val finalAttachUri = if (attachType == ChatAttachmentType.PHOTO && attachedBase64.isNotBlank()) {
-            attachedBase64
-        } else {
-            attachUri?.toString() ?: ""
+    fun startDirectAdminCall() {
+        val session = repo.startSupportCall(
+            userMobile = userMobile,
+            userName = playerLabel,
+            agentName = assignedAgent,
+            category = selectedCategory.key,
+            initiatedBy = "player"
+        )
+        activeCallId = session.id
+        if (session.status == SupportCallStatus.BUSY_DND) {
+            Toast.makeText(context, "Customer Care abhi Do Not Disturb (DND) mode me hai.", Toast.LENGTH_LONG).show()
         }
+    }
+
+    fun sendMessage(
+        text: String,
+        payload: ChatAttachmentPayload? = null,
+        categoryOverride: SupportChatCategory = selectedCategory
+    ) {
+        if (isEncodingAttachment) {
+            Toast.makeText(context, "File prepare ho rahi hai, 1 second rukien...", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (text.isBlank() && payload == null) return
+
+        val attachType = payload?.type ?: ChatAttachmentType.NONE
+        val finalAttachUri = payload?.encodedUri.orEmpty()
+        val fileName = payload?.fileName.orEmpty()
+        val mimeType = payload?.mimeType.orEmpty()
 
         val userMsg = SupportChatMessage(
             id = "MSG-${System.currentTimeMillis()}",
             userId = userMobile,
-            userName = currentUser?.name ?: "Player ${userMobile.takeLast(4)}",
+            userName = playerLabel,
             userMobile = userMobile,
             sender = "user",
             text = text,
+            category = categoryOverride.key,
+            agentName = assignedAgent,
             attachmentType = attachType,
             attachmentUri = finalAttachUri,
             attachmentFileName = fileName,
+            attachmentMimeType = mimeType,
             timestamp = System.currentTimeMillis()
         )
-        // Add immediately to local state so user sees it right away!
         localSessionMessages = localSessionMessages + userMsg
         repo.sendChatMessage(userMsg)
 
         inputText = ""
-        attachedUri = null
-        attachedBase64 = ""
-        attachedType = ChatAttachmentType.NONE
-        attachedFileName = ""
+        attachedPayload = null
 
-        // Intelligent Automated Bot Response Engine (Hindi + English + Hinglish)
         coroutineScope.launch {
             delay(400)
             val lower = text.lowercase()
             val replyText = when {
-                attachType == ChatAttachmentType.PHOTO || attachType == ChatAttachmentType.PDF ->
-                    "✅ File Received ($fileName)!\n\nAapka screenshot hamari 24x7 verification team ko bhej diya gaya hai. UTR verification ke baad wallet balance 2-5 minute me update ho jayega!"
+                attachType == ChatAttachmentType.PHOTO || attachType == ChatAttachmentType.PDF || attachType == ChatAttachmentType.DOCUMENT ->
+                    "🔍 File Received ($fileName)!\nPlease give me 1 minute while I check your issue. 🙏"
 
-                // Statements / Passbook / Excel / PDF
                 lower.contains("statement") || lower.contains("stetment") || lower.contains("pdf") || lower.contains("excel") || lower.contains("xl") || lower.contains("passbook") || lower.contains("hisab") || lower.contains("report") ->
-                    "📊 Account Statement & Passbook (स्टेटमेंट रिपोर्ट):\n\n1. Wallet > Passbook tab me jayein.\n2. Wahan 'EXCEL (.CSV)' aur 'PDF STATEMENT' button par click karke poora deposit aur withdrawal hisab download/share kar sakte hain!\n3. Aap filter bhi kar sakte hain (All / Deposits / Withdrawals)."
+                    "📊 Account Statement & Passbook:\n\n1. Wallet > Passbook tab me jayein.\n2. 'EXCEL (.CSV)' aur 'PDF STATEMENT' se poora deposit aur withdrawal hisab download/share kar sakte hain!"
 
-                // Deposit / Recharge / UTR / Paisa
-                lower.contains("deposit") || lower.contains("recharge") || lower.contains("jama") || lower.contains("utr") || lower.contains("bharatpe") || lower.contains("qr") || lower.contains("paisa") || lower.contains("add") ->
-                    "💰 Deposit & Recharge Help (जमा सहायता):\n\n• Official Merchant UPI: ${UpiPaymentHelper.maskUpiIdLast4(repo.adminConfig.value.merchantUpiId)}\n• Min Deposit: ₹${repo.adminConfig.value.minDepositAmount.toInt()} | Max: ₹${repo.adminConfig.value.maxDepositAmount.toInt()}\n• QR Code: Wallet > Deposit tab me live UPI QR code show ho raha hai, kisi bhi UPI app (PhonePe/GPay/Paytm) se scan karein.\n• Payment ke baad 12-digit UTR No. enter karke Confirm karein. 2 se 5 minute me balance approve ho jayega!"
+                categoryOverride == SupportChatCategory.WITHDRAWAL || lower.contains("withdraw") || lower.contains("withrol") || lower.contains("nikasi") || lower.contains("payout") || lower.contains("kab aayega") || lower.contains("kitna time") ->
+                    "🔍 Please give me 1 minute while I check your issue. 🙏\n\n$playerLabel ji kripya apni withdrawal details confirm kare.\n• Min Withdrawal: ₹${repo.adminConfig.value.minWithdrawalAmount.toInt()}\n• Withdrawal time: 24 hours ke andar direct bank/UPI me aa jata hai!"
 
-                // Withdrawal / Withrol / Nikasi
-                lower.contains("withdraw") || lower.contains("withrol") || lower.contains("nikasi") || lower.contains("payout") || lower.contains("bank") || lower.contains("kab aayega") || lower.contains("kitna time") ->
-                    "🏦 Withdrawal Help (निकासी सहायता):\n\n• Min Withdrawal Limit: ₹${repo.adminConfig.value.minWithdrawalAmount.toInt()}\n• Wallet > Withdraw tab me jakar apna UPI ID ya Bank Account number enter karein.\n• Payouts 5 se 15 minute ke andar direct bank account me transfer ho jate hain!"
+                categoryOverride == SupportChatCategory.DEPOSIT || lower.contains("deposit") || lower.contains("recharge") || lower.contains("jama") || lower.contains("utr") || lower.contains("bharatpe") || lower.contains("qr") || lower.contains("paisa") || lower.contains("add") ->
+                    "🔍 Please give me 1 minute while I check your issue. 🙏\n\n• Official Merchant UPI: ${UpiPaymentHelper.maskUpiIdLast4(repo.adminConfig.value.merchantUpiId)}\n• Min Deposit: ₹${repo.adminConfig.value.minDepositAmount.toInt()} | Max: ₹${repo.adminConfig.value.maxDepositAmount.toInt()}\n• Payment screenshot aur 12-digit UTR number yahan bhejein, $agentHandle turant verify karega!"
 
-                // Mining Plans & Daily Withdrawal (Mining mode only)
-                isMiningOnly && (lower.contains("plan") || lower.contains("mining") || lower.contains("roi") || lower.contains("daily") || lower.contains("60") || lower.contains("90") || lower.contains("180")) ->
-                    "⛏️ ANGPT Mining & Daily Withdrawal:\n\n• Daily Plans: ₹2,900, ₹3,500, ₹4,500, ₹6,500, ₹8,500 aur ₹9,500 available hain.\n• 60-Day Plans: ₹2,100 se ₹15,00,000 tak available hain.\n• 90-Day Plans: ₹2,900 se ₹15,00,000 tak available hain.\n• VIP 180-Day Featured Plan: ₹95,000 par 16% Monthly Interest!\n• Plan validity poori na hone par bhi roz ka Daily Profit ('Daily Withdraw' tab se) sidhe withdrawable balance me nikal sakte hain."
+                isMiningOnly && (lower.contains("plan") || lower.contains("mining") || lower.contains("roi") || lower.contains("daily")) ->
+                    "⛏️ ANGPT Mining & Daily Withdrawal:\n\n• Daily Plans, 60-Day, 90-Day & VIP 180-Day plans available hain.\n• Withdrawal 24 hours ke andar bank/UPI me process hota hai."
 
-                // VIP & Rewards
                 lower.contains("vip") || lower.contains("bonus") || lower.contains("reward") || lower.contains("refer") ->
-                    "👑 51CLUB VIP & Referral Rewards:\n\n• VIP Levels 1–10 par Level-Up Bonus aur Monthly Reward milta hai.\n• Safe Vault me 0.1% daily interest payein.\n• 1 Refer = ₹100 Bonus! Account > Refer & Earn se apna code share karein."
+                    "👑 51 Club VIP & Referral Rewards:\n\n• VIP Levels 1–10 par Level-Up Bonus aur Monthly Reward milta hai.\n• Safe Vault me 0.1% daily interest payein.\n• 1 Refer = ₹100 Bonus!"
 
-                // Balance / Logout / Session
-                lower.contains("balance") || lower.contains("ballence") || lower.contains("zero") || lower.contains("logout") || lower.contains("refresh") || lower.contains("kat gaya") ->
-                    "🛡️ Permanent Balance & Session Security:\n\nAapka account refresh hone par logout nahi hoga! Aur logout karke login karne par bhi aapka exact Game ID aur wallet balance 100% safe restore hota hai."
-
-                // Calling / Phone / Helpline / Live Chat Support
-                lower.contains("call") || lower.contains("phone") || lower.contains("helpline") || lower.contains("number") || lower.contains("contact") || lower.contains("baat") || lower.contains("admin") ->
-                    "💬 24x7 इन-ऐप लाइव चैट सपोर्ट:\n\nआपको किसी भी नंबर पर कॉल करने की आवश्यकता नहीं है। आप यहाँ सीधे इन-ऐप चैट में मैसेज या पेमेंट स्क्रीनशॉट भेजें, एडमिन टीम तुरंत वेरीफाई करके मदद करेगी।"
-
-                // Games: Blackjack, Poker, Slots, Roulette, Bingo, Teen Patti, Dragon Tiger, Aviator, Car Racing, Cricket
-                lower.contains("blackjack") || lower.contains("21") ->
-                    "🃏 Blackjack 21 Royal Rules:\n\n• Beat dealer's hand without going over 21 (Natural 21 pays 3:2!).\n• Supports Hit, Stand, Double Down (2x bet), Single Player & 3-Seat Multiplayer!\n• Switch between Real Cash & Free Practice Chips anytime on the table."
-                lower.contains("hold'em") || lower.contains("holdem") || lower.contains("texas") || lower.contains("poker") ->
-                    "♠️ Texas Hold'em Poker:\n\n• 2 Hole Cards + 5 Community Cards (Flop, Turn, River) with automatic Best 5-Card hand ranking (Royal Flush to High Card).\n• Choose Cash Table or VIP Sit & Go Tournament, plus Free Practice Chips!"
-                lower.contains("roulette") || lower.contains("tornado") ->
-                    "🎡 Roulette & Tornado 500x:\n\n• Bet Red/Black, Even/Odd, Dozens or Straight Numbers (up to 500x multiplier!). Toggle Practice Mode free chips on top bar."
-                lower.contains("slot") || lower.contains("fruit") || lower.contains("theme") ->
-                    "🎰 Royal Slot Games:\n\n• Choose from 3 luxury Slot Themes (Vegas 777, Neon, Royal Gold) + toggle Jackpot Practice Points anytime."
-                lower.contains("bingo") ->
-                    "🔵 Bingo Hall & Skill Blitz:\n\n• Switch between Daily Bingo, Multiplayer Hall, and Practice Room inside the Bingo screen."
-                lower.contains("teen patti") || lower.contains("private room") ->
-                    "🃏 Teen Patti Royal:\n\n• Classic 3-Card poker (Trail > Pure Sequence > Sequence > Color > Pair > High Card). Supports Live Table, Practice Mode & Private Room (#TPxxxx) codes!"
-                lower.contains("dragon") || lower.contains("tiger") ->
-                    "🐉 Dragon vs Tiger: 15-second fast casino table. Highest card wins (A=1, K=13). Tie pays 8x!"
-                lower.contains("aviator") || lower.contains("crash") ->
-                    "✈️ Aviator: Plane udne se pehle Cashout karein. Multiplier 1.01x se 50x tak jata hai!"
-                lower.contains("car") || lower.contains("racing") ->
-                    "🏎️ Speed Car Racing: Ferrari (40x), Lamborghini (20x), Porsche (10x), Mercedes/BMW (5x)!"
-                lower.contains("cricket") ->
-                    "🏏 Live Cricket Betting: Asia Cup ball-by-ball live odds par bet lagayein (Dot, 1 Run, Four 4, Six 6, Wicket)!"
-                lower.contains("kyc") || lower.contains("pan") || lower.contains("aadhaar") || lower.contains("limit") ->
-                    "🛡️ KYC Verification & Payout Limits:\n\nMy Account > KYC Verification me apna PAN aur Aadhaar details submit karein. Verified players ko priority fast payouts aur higher daily limits milte hain!"
-                lower.contains("notification") || lower.contains("alert") || lower.contains("bell") ->
-                    "🔔 In-App Notification Center:\n\nTop header me Bell icon par tap karke sabhi deposit, withdrawal, promo bonus aur admin broadcast alerts ek jagah dekh sakte hain!"
-
-                // Deposit help
-                lower.contains("deposit") || lower.contains("add money") ->
-                    "💳 Deposit Help:\n\nWallet me jakar QR Code scan karke payment karein aur 12-digit UTR submit karein. Admin approve karte hi balance turant add ho jayega!"
-
-                // Hello / Hi
-                lower.contains("hello") || lower.contains("hi") || lower.contains("namaste") || lower.contains("hey") || lower.contains("help") || lower.contains("madad") ->
-                    if (isMiningOnly) {
-                        "🙏 Namaste! Main ANGPT MINING ka 24x7 AI Support Bot hoon.\n\nMain Deposit, Daily Withdrawal, Excel/PDF Statements, Mining Plans, KYC aur Account queries me aapki poori madad kar sakta hoon."
+                lower.contains("call") || lower.contains("phone") || lower.contains("helpline") || lower.contains("baat") || lower.contains("admin") ->
+                    if (callSettings.doNotDisturb) {
+                        "🔕 Customer Care abhi Do Not Disturb (DND) mode me hai. Kripya apna sawal ya screenshot yahin chat me bhejein, $agentHandle turant help karega!"
                     } else {
-                        "🙏 Namaste! Main 51CLUB ka 24x7 AI Support Bot hoon.\n\nMain Deposit (UTR), Withdrawal, Excel/PDF Statements, VIP Rewards, Game Rules, KYC aur Account queries me aapki poori madad kar sakta hoon."
+                        "📞 Direct Calling Available!\n\nUpar red bar me Call icon (📞) par tap karke sidhe Admin Panel se baat kar sakte hain!"
                     }
 
                 else ->
-                    if (isMiningOnly) {
-                        "🙏 Namaste! Aapka sandesh prapt hua hai.\n\nDeposit, Daily Withdrawal, Mining Plans, KYC ya Statements (Excel/PDF) help ke liye query likhein ya screenshot bhejein!"
-                    } else {
-                        "🙏 Namaste! Aapka sandesh prapt hua hai.\n\nDeposit, Withdrawal, Game Rules, VIP Rewards, KYC ya Statements (Excel/PDF) help ke liye query likhein ya screenshot bhejein!"
-                    }
+                    "🔍 Please give me 1 minute while I check your issue. 🙏\n\n$playerLabel ji kripya apni ${categoryOverride.label.lowercase()} details ya screenshot share karein. Withdrawal 24 hours ke andar aa jata hai."
             }
 
             val botReply = SupportChatMessage(
                 id = "BOT-${System.currentTimeMillis()}",
                 userId = userMobile,
-                userName = "AI Support Bot",
+                userName = agentHandle,
                 userMobile = userMobile,
                 sender = "bot",
+                category = categoryOverride.key,
+                agentName = assignedAgent,
                 text = replyText,
                 timestamp = System.currentTimeMillis()
             )
@@ -274,282 +306,199 @@ fun CustomerServiceBotDialog(
         }
     }
 
-    AlertDialog(
+    Dialog(
         onDismissRequest = onDismiss,
-        title = {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(38.dp)
-                            .clip(CircleShape)
-                            .background(Brush.linearGradient(listOf(GoldPrimary, NeonGreen))),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Default.SupportAgent, contentDescription = null, tint = DarkBackground, modifier = Modifier.size(22.dp))
-                    }
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Column {
-                        Text("24x7 CUSTOMER SERVICE CHAT", color = GoldPrimary, fontWeight = FontWeight.Black, fontSize = 13.sp)
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(NeonGreen))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("24x7 Live Support Online", color = NeonGreen, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
-
-                IconButton(onClick = onDismiss) {
-                    Icon(Icons.Default.Close, contentDescription = "Close", tint = TextSecondary)
-                }
-            }
-        },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 380.dp, max = 540.dp)
-            ) {
-                // 2-Tab Pill Switcher: Live Chat | FAQ & Help Desk
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            color = ChatBgLight,
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .fillMaxHeight(0.9f)
+                .padding(horizontal = 8.dp)
+                .widthIn(max = 520.dp)
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                // Screenshot-Style Bold Red Header Bar: <  [Avatar] Ravi.l   [Call] [Menu] [X]
+                Surface(
+                    color = ChatHeaderRed,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    val isChatTab = activeTab == 0
-                    Surface(
-                        color = if (isChatTab) GoldPrimary else DarkCardSurface,
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, if (isChatTab) GoldLight else DarkBorder),
+                    Row(
                         modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 42.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable { activeTab = 0 }
-                            .testTag("support_tab_chat")
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
+                        IconButton(onClick = onDismiss) {
                             Icon(
-                                imageVector = Icons.Default.Chat,
-                                contentDescription = null,
-                                tint = if (isChatTab) DarkBackground else GoldLight,
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Spacer(modifier = Modifier.width(5.dp))
-                            Text(
-                                text = "Live Chat",
-                                color = if (isChatTab) DarkBackground else TextPrimary,
-                                fontWeight = FontWeight.Black,
-                                fontSize = 11.5.sp
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Back",
+                                tint = Color.White
                             )
                         }
-                    }
 
-                    val isFaqTab = activeTab == 1
-                    Surface(
-                        color = if (isFaqTab) GoldPrimary else DarkCardSurface,
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, if (isFaqTab) GoldLight else DarkBorder),
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 42.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable { activeTab = 1 }
-                            .testTag("support_tab_faq")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.85f)),
+                            contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.Default.QuestionAnswer,
+                                imageVector = Icons.Default.Person,
                                 contentDescription = null,
-                                tint = if (isFaqTab) DarkBackground else NeonGreen,
-                                modifier = Modifier.size(15.dp)
+                                tint = Color(0xFFB0B7C3),
+                                modifier = Modifier.size(22.dp)
                             )
-                            Spacer(modifier = Modifier.width(5.dp))
+                        }
+
+                        Spacer(modifier = Modifier.width(8.dp))
+
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "FAQ & Help Desk",
-                                color = if (isFaqTab) DarkBackground else TextPrimary,
-                                fontWeight = FontWeight.Black,
-                                fontSize = 11.5.sp
+                                text = agentHandle,
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = if (callSettings.doNotDisturb) "DND • Chat Online" else "Live Agent Online",
+                                color = Color.White.copy(alpha = 0.88f),
+                                fontSize = 10.sp,
+                                maxLines = 1
+                            )
+                        }
+
+                        // Direct Call Admin Panel button
+                        IconButton(
+                            onClick = { startDirectAdminCall() },
+                            modifier = Modifier.testTag("support_call_button")
+                        ) {
+                            Icon(
+                                imageVector = if (callSettings.doNotDisturb) Icons.Default.PhoneDisabled else Icons.Default.Call,
+                                contentDescription = if (callSettings.doNotDisturb) "Calls in DND" else "Call Admin Support",
+                                tint = if (callSettings.doNotDisturb) Color(0xFFFFCDD2) else Color.White
+                            )
+                        }
+
+                        // Switch Chat / FAQ
+                        IconButton(
+                            onClick = { activeTab = if (activeTab == 0) 1 else 0 },
+                            modifier = Modifier.testTag("support_toggle_faq_button")
+                        ) {
+                            Icon(
+                                imageVector = if (activeTab == 0) Icons.Default.MoreVert else Icons.Default.Chat,
+                                contentDescription = if (activeTab == 0) "FAQ & Help Desk" else "Live Chat",
+                                tint = Color.White
+                            )
+                        }
+
+                        IconButton(onClick = onDismiss) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Close",
+                                tint = Color.White
                             )
                         }
                     }
                 }
 
                 if (activeTab == 1) {
-                    val faqCatalog = listOf(
-                        Triple(FaqCategory.DEPOSITS, stringResource(R.string.faq_q_add_balance), stringResource(R.string.faq_a_add_balance, adminConfig.minDepositAmount.toInt().coerceAtLeast(1))),
-                        Triple(FaqCategory.WITHDRAWALS, stringResource(R.string.faq_q_withdraw_winnings), stringResource(R.string.faq_a_withdraw_winnings, adminConfig.minWithdrawalAmount.toInt().coerceAtLeast(1))),
-                        Triple(FaqCategory.DEPOSITS, stringResource(R.string.faq_q_processing_time), stringResource(R.string.faq_a_processing_time)),
-                        Triple(FaqCategory.VIP_KYC, stringResource(R.string.faq_q_security_fairness), stringResource(R.string.faq_a_security_fairness)),
-                        Triple(FaqCategory.VIP_KYC, stringResource(R.string.faq_q_kyc_limits), stringResource(R.string.faq_a_kyc_limits)),
-                        Triple(FaqCategory.VIP_KYC, stringResource(R.string.faq_q_vip_refer), stringResource(R.string.faq_a_vip_refer)),
-                        Triple(FaqCategory.GAMES, stringResource(R.string.faq_q_casino_rules), stringResource(R.string.faq_a_casino_rules)),
-                        Triple(FaqCategory.GAMES, stringResource(R.string.faq_q_notifications_support), stringResource(R.string.faq_a_notifications_support))
-                    )
-                    val visibleFaqs = faqCatalog.filter { (cat, q, a) ->
-                        val catMatch = selectedFaqCategory == FaqCategory.ALL || cat == selectedFaqCategory
-                        val query = faqSearchQuery.trim()
-                        val textMatch = query.isBlank() ||
-                            q.contains(query, ignoreCase = true) ||
-                            a.contains(query, ignoreCase = true)
-                        catMatch && textMatch
-                    }
-
-                    // Player Ticket / Account Help Desk Status Card
-                    Surface(
-                        color = Color(0xFF131F2E),
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, NeonGreen.copy(alpha = 0.4f)),
+                    // FAQ & Help Desk view
+                    Column(
                         modifier = Modifier
+                            .weight(1f)
                             .fillMaxWidth()
-                            .padding(bottom = 8.dp)
+                            .background(DarkBackground)
+                            .padding(10.dp)
                     ) {
-                        Column(modifier = Modifier.padding(10.dp)) {
-                            Text(
-                                text = "PLAYER HELP DESK SUMMARY",
-                                color = GoldPrimary,
-                                fontWeight = FontWeight.Black,
-                                fontSize = 10.sp
-                            )
-                            Spacer(modifier = Modifier.height(3.dp))
-                            Text(
-                                text = "Game ID: ${currentUser?.id ?: "Guest"} • KYC: ${currentUser?.kycStatus?.name ?: "NOT_SUBMITTED"} • Balance: ₹${String.format("%.2f", currentUser?.wallet?.totalBalance ?: 0.0)}",
-                                color = TextSecondary,
-                                fontSize = 10.5.sp
-                            )
+                        val faqCatalog = listOf(
+                            Triple(FaqCategory.DEPOSITS, stringResource(R.string.faq_q_add_balance), stringResource(R.string.faq_a_add_balance, adminConfig.minDepositAmount.toInt().coerceAtLeast(1))),
+                            Triple(FaqCategory.WITHDRAWALS, stringResource(R.string.faq_q_withdraw_winnings), stringResource(R.string.faq_a_withdraw_winnings, adminConfig.minWithdrawalAmount.toInt().coerceAtLeast(1))),
+                            Triple(FaqCategory.DEPOSITS, stringResource(R.string.faq_q_processing_time), stringResource(R.string.faq_a_processing_time)),
+                            Triple(FaqCategory.VIP_KYC, stringResource(R.string.faq_q_security_fairness), stringResource(R.string.faq_a_security_fairness)),
+                            Triple(FaqCategory.VIP_KYC, stringResource(R.string.faq_q_kyc_limits), stringResource(R.string.faq_a_kyc_limits)),
+                            Triple(FaqCategory.VIP_KYC, stringResource(R.string.faq_q_vip_refer), stringResource(R.string.faq_a_vip_refer)),
+                            Triple(FaqCategory.GAMES, stringResource(R.string.faq_q_casino_rules), stringResource(R.string.faq_a_casino_rules)),
+                            Triple(FaqCategory.GAMES, stringResource(R.string.faq_q_notifications_support), stringResource(R.string.faq_a_notifications_support))
+                        )
+                        val visibleFaqs = faqCatalog.filter { (cat, q, a) ->
+                            val catMatch = selectedFaqCategory == FaqCategory.ALL || cat == selectedFaqCategory
+                            val query = faqSearchQuery.trim()
+                            catMatch && (query.isBlank() || q.contains(query, true) || a.contains(query, true))
                         }
-                    }
 
-                    OutlinedTextField(
-                        value = faqSearchQuery,
-                        onValueChange = { faqSearchQuery = it },
-                        placeholder = { Text("Search FAQ (deposit, kyc, poker, blackjack...)", fontSize = 11.5.sp) },
-                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = GoldPrimary, modifier = Modifier.size(18.dp)) },
-                        singleLine = true,
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = GoldPrimary,
-                            unfocusedBorderColor = DarkBorder,
-                            focusedContainerColor = DarkCardSurface,
-                            unfocusedContainerColor = DarkCardSurface
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 8.dp)
-                            .testTag("support_faq_search_input")
-                    )
+                        OutlinedTextField(
+                            value = faqSearchQuery,
+                            onValueChange = { faqSearchQuery = it },
+                            placeholder = { Text("Search FAQ...", fontSize = 12.sp) },
+                            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = GoldPrimary) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp).testTag("support_faq_search_input")
+                        )
 
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .padding(bottom = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        FaqCategory.values().forEach { cat ->
-                            val selected = selectedFaqCategory == cat
-                            Surface(
-                                color = if (selected) GoldPrimary else DarkCardSurface,
-                                shape = RoundedCornerShape(99.dp),
-                                border = BorderStroke(0.8.dp, if (selected) GoldLight else DarkBorder),
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(99.dp))
-                                    .clickable { selectedFaqCategory = cat }
-                            ) {
-                                Text(
-                                    text = cat.label,
-                                    color = if (selected) DarkBackground else TextSecondary,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 10.sp,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                                )
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            FaqCategory.values().forEach { cat ->
+                                val selected = selectedFaqCategory == cat
+                                Surface(
+                                    color = if (selected) GoldPrimary else DarkCardSurface,
+                                    shape = RoundedCornerShape(99.dp),
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .clip(RoundedCornerShape(99.dp))
+                                        .clickable { selectedFaqCategory = cat }
+                                ) {
+                                    Text(
+                                        text = cat.label,
+                                        color = if (selected) DarkBackground else TextSecondary,
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    )
+                                }
                             }
                         }
-                    }
 
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        items(visibleFaqs) { (cat, q, a) ->
-                            val isExp = expandedFaqId == q
-                            Surface(
-                                color = if (isExp) DarkCardSurface else DarkSurface,
-                                shape = RoundedCornerShape(10.dp),
-                                border = BorderStroke(1.dp, if (isExp) GoldPrimary.copy(alpha = 0.6f) else DarkBorder),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .clickable { expandedFaqId = if (isExp) null else q }
-                            ) {
-                                Column(modifier = Modifier.padding(10.dp)) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            text = q,
-                                            color = if (isExp) GoldCream else TextPrimary,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 12.sp,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        Icon(
-                                            imageVector = if (isExp) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                                            contentDescription = null,
-                                            tint = GoldPrimary
-                                        )
-                                    }
-                                    if (isExp) {
-                                        Spacer(modifier = Modifier.height(6.dp))
-                                        Text(
-                                            text = a,
-                                            color = TextSecondary,
-                                            fontSize = 11.sp,
-                                            lineHeight = 16.sp
-                                        )
-                                        Spacer(modifier = Modifier.height(8.dp))
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Text(
-                                                text = cat.label,
-                                                color = GoldLight,
-                                                fontSize = 9.5.sp,
-                                                fontWeight = FontWeight.Bold
-                                            )
+                        LazyColumn(
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(visibleFaqs) { (cat, q, a) ->
+                                val isExp = expandedFaqId == q
+                                Surface(
+                                    color = if (isExp) DarkCardSurface else DarkSurface,
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(1.dp, if (isExp) GoldPrimary.copy(alpha = 0.6f) else DarkBorder),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable { expandedFaqId = if (isExp) null else q }
+                                ) {
+                                    Column(modifier = Modifier.padding(10.dp)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text(q, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                                            Icon(if (isExp) Icons.Default.ExpandLess else Icons.Default.ExpandMore, contentDescription = null, tint = GoldPrimary)
+                                        }
+                                        if (isExp) {
+                                            Spacer(modifier = Modifier.height(6.dp))
+                                            Text(a, color = TextSecondary, fontSize = 11.sp, lineHeight = 16.sp)
+                                            Spacer(modifier = Modifier.height(8.dp))
                                             Button(
                                                 onClick = {
                                                     inputText = "Help with: $q"
                                                     activeTab = 0
                                                 },
-                                                colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary),
-                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                                modifier = Modifier.heightIn(min = 38.dp)
+                                                colors = ButtonDefaults.buttonColors(containerColor = ChatHeaderRed),
+                                                modifier = Modifier.heightIn(min = 48.dp)
                                             ) {
-                                                Text(
-                                                    text = "Ask Support in Live Chat",
-                                                    color = DarkBackground,
-                                                    fontWeight = FontWeight.Black,
-                                                    fontSize = 10.sp
-                                                )
+                                                Text("Ask $agentHandle in Chat", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 11.sp)
                                             }
                                         }
                                     }
@@ -558,258 +507,467 @@ fun CustomerServiceBotDialog(
                         }
                     }
                 } else {
-                    // Top Live Chat Status Info Banner
-                    Surface(
-                        color = Color(0xFF131F2E),
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, GoldPrimary.copy(alpha = 0.3f)),
+                    // Clean Light Chat Feed matching the user's screenshot
+                    LazyColumn(
+                        state = listState,
                         modifier = Modifier
+                            .weight(1f)
                             .fillMaxWidth()
-                            .padding(bottom = 8.dp)
+                            .background(ChatBgLight),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("💬", fontSize = 16.sp)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "24x7 लाइव चैट सपोर्ट: पेमेंट स्क्रीनशॉट भेजें या डिपॉजिट/विड्रॉल संबंधी सवाल पूछें।",
-                                color = TextSecondary,
-                                fontSize = 11.sp
+                        // Connection Timeline Banner (matching screenshot)
+                        item {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Surface(
+                                    color = ChatBubbleGray,
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "Connecting you to a live agent",
+                                            color = ChatTextDark,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                        Text(
+                                            text = formatChatTime(joinTimestamp),
+                                            color = ChatTextMuted,
+                                            fontSize = 10.sp
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Text(
+                                    text = "$brandLabel Support - 24x7 is forwarding the chat",
+                                    color = ChatTextMuted,
+                                    fontSize = 11.5.sp,
+                                    textAlign = TextAlign.Center
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = "Connected to Live agent",
+                                    color = ChatTextMuted,
+                                    fontSize = 11.5.sp,
+                                    textAlign = TextAlign.Center
+                                )
+                                if (callSettings.doNotDisturb) {
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Surface(
+                                        color = Color(0xFFFFEBEE),
+                                        shape = RoundedCornerShape(8.dp),
+                                        border = BorderStroke(1.dp, ChatHeaderRed.copy(alpha = 0.4f))
+                                    ) {
+                                        Text(
+                                            text = "🔕 Voice calls are in Do Not Disturb mode. Chat support is live!",
+                                            color = ChatHeaderRed,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        items(conversation) { msg ->
+                            SupportBubble(
+                                msg = msg,
+                                playerDisplayName = playerLabel,
+                                onOpenPhoto = { zoomPhotoUri = it },
+                                onOpenFile = { ChatAttachmentHelper.openChatAttachment(context, msg) }
                             )
                         }
                     }
 
-                    HorizontalDivider(color = DarkBorder)
-                    Spacer(modifier = Modifier.height(6.dp))
-
-                    // Chat Messages Feed
-                    LazyColumn(
-                        state = listState,
+                    // Withdrawal 24h note + Category Selector: Deposit | Withdrawal | Other
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                            .background(Color.White)
                     ) {
-                        items(conversation) { msg ->
-                            SupportBubble(msg = msg)
-                        }
-                    }
+                        HorizontalDivider(color = ChatDividerLight)
 
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    // Attachment preview pill if selected
-                    if (attachedUri != null) {
-                        Surface(
-                            color = DarkSurfaceVariant,
-                            shape = RoundedCornerShape(8.dp),
-                            border = CardDefaults.outlinedCardBorder().copy(brush = Brush.horizontalGradient(listOf(GoldPrimary, DarkBorder))),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(bottom = 6.dp)
-                        ) {
+                        // Encoding indicator
+                        if (isEncodingAttachment) {
                             Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                CircularProgressIndicator(modifier = Modifier.size(14.dp), color = ChatHeaderRed, strokeWidth = 2.dp)
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("File attach ho rahi hai...", color = ChatHeaderRed, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+
+                        // Pending Attachment Preview
+                        val currentAttachment = attachedPayload
+                        if (currentAttachment != null) {
+                            Surface(
+                                color = Color(0xFFFFF3F3),
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(1.dp, ChatHeaderRed.copy(alpha = 0.4f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(start = 10.dp, end = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
                                     Icon(
-                                        if (attachedType == ChatAttachmentType.PHOTO) Icons.Default.Image else Icons.Default.PictureAsPdf,
+                                        imageVector = when (currentAttachment.type) {
+                                            ChatAttachmentType.PHOTO -> Icons.Default.Image
+                                            ChatAttachmentType.PDF -> Icons.Default.PictureAsPdf
+                                            else -> Icons.Default.Description
+                                        },
                                         contentDescription = null,
-                                        tint = if (attachedType == ChatAttachmentType.PHOTO) NeonGreen else NeonRed,
+                                        tint = ChatHeaderRed,
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text(
-                                        text = attachedFileName,
-                                        color = TextPrimary,
+                                        text = currentAttachment.fileName,
+                                        color = ChatTextDark,
                                         fontSize = 11.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        maxLines = 1
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
                                     )
-                                }
-                                IconButton(onClick = {
-                                    attachedUri = null
-                                    attachedType = ChatAttachmentType.NONE
-                                    attachedFileName = ""
-                                }, modifier = Modifier.size(20.dp)) {
-                                    Icon(Icons.Default.Close, contentDescription = "Remove", tint = TextSecondary, modifier = Modifier.size(16.dp))
+                                    IconButton(
+                                        onClick = { attachedPayload = null },
+                                        modifier = Modifier.testTag("support_remove_attachment")
+                                    ) {
+                                        Icon(Icons.Default.Close, contentDescription = "Remove", tint = ChatTextMuted)
+                                    }
                                 }
                             }
                         }
-                    }
 
-                    // Quick Suggestion Chips for Fast Action
-                    LazyRow(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        items(
-                            if (isMiningOnly) {
-                                listOf(
-                                    "💰 Deposit / UTR Help" to "Deposit nahi aaya, UTR check karein",
-                                    "🏦 Withdrawal Time" to "Withdrawal kitne time me aayega?",
-                                    "📊 Excel/PDF Statement" to "Mujhe Deposit aur Withdrawal statement chahiye (Excel/PDF)",
-                                    "⛏️ Daily Withdraw" to "Daily withdrawal aur mining plans kaise kaam karte hain?",
-                                    "⚡ Live Chat Support" to "Admin team se baat karni hai"
-                                )
-                            } else {
-                                listOf(
-                                    "💰 Deposit / UTR Help" to "Deposit nahi aaya, UTR check karein",
-                                    "🏦 Withdrawal Time" to "Withdrawal kitne time me aayega?",
-                                    "🃏 Blackjack / Poker" to "Blackjack aur Texas Hold'em Poker kaise khele?",
-                                    "📊 Excel/PDF Statement" to "Mujhe Deposit aur Withdrawal statement chahiye (Excel/PDF)",
-                                    "👑 VIP & Bonus" to "VIP levels aur referral bonus kaise milta hai?",
-                                    "⚡ Live Chat Support" to "Admin team se baat karni hai"
-                                )
-                            }
-                        ) { (chipLabel, promptQuery) ->
-                            Surface(
-                                color = DarkCardSurface,
-                                shape = RoundedCornerShape(14.dp),
-                                border = CardDefaults.outlinedCardBorder().copy(brush = Brush.horizontalGradient(listOf(DarkBorder, GoldPrimary.copy(alpha = 0.4f)))),
-                                modifier = Modifier.clickable {
-                                    sendMessage(promptQuery, attachedUri, attachedType, attachedFileName)
+                        // Compact Category Pills: Deposit | Withdrawal | Other
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            SupportChatCategory.values().forEach { cat ->
+                                val isSelected = selectedCategory == cat
+                                Surface(
+                                    color = if (isSelected) ChatHeaderRed else ChatBubbleGray,
+                                    shape = RoundedCornerShape(99.dp),
+                                    border = BorderStroke(1.dp, if (isSelected) ChatHeaderRed else ChatDividerLight),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .clip(RoundedCornerShape(99.dp))
+                                        .clickable { selectedCategory = cat }
+                                        .testTag("support_category_${cat.key}")
+                                ) {
+                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 6.dp)) {
+                                        Text(
+                                            text = cat.label,
+                                            color = if (isSelected) Color.White else ChatTextDark,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 11.sp,
+                                            maxLines = 1
+                                        )
+                                    }
                                 }
+                            }
+                        }
+
+                        // Expandable + Attachment Tray (Photo | PDF / Document / File)
+                        if (showAttachMenu) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Text(
-                                    text = chipLabel,
-                                    color = GoldLight,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                )
+                                OutlinedButton(
+                                    onClick = {
+                                        showAttachMenu = false
+                                        photoPickerLauncher.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        )
+                                    },
+                                    border = BorderStroke(1.dp, ChatHeaderRed),
+                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("support_attach_photo")
+                                ) {
+                                    Icon(Icons.Default.AddPhotoAlternate, contentDescription = null, tint = ChatHeaderRed, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Photo", color = ChatTextDark, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        showAttachMenu = false
+                                        documentPickerLauncher.launch(ChatAttachmentHelper.DOCUMENT_MIME_TYPES)
+                                    },
+                                    border = BorderStroke(1.dp, ChatHeaderRed),
+                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("support_attach_file")
+                                ) {
+                                    Icon(Icons.Default.AttachFile, contentDescription = null, tint = ChatHeaderRed, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("PDF / File", color = ChatTextDark, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                                }
                             }
                         }
-                    }
 
-                    // Chat Input Row with Attachments
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        // Photo Attach Button
-                        IconButton(
-                            onClick = {
-                                photoPickerLauncher.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        HorizontalDivider(color = ChatDividerLight)
+
+                        // Screenshot-style Bottom Composer:  +  | We are here to help you | [Mic/Call] [Send]
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 4.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            IconButton(
+                                onClick = { showAttachMenu = !showAttachMenu },
+                                modifier = Modifier.testTag("support_plus_attach_button")
+                            ) {
+                                Icon(
+                                    imageVector = if (showAttachMenu) Icons.Default.Close else Icons.Default.Add,
+                                    contentDescription = "Attach Photo or File",
+                                    tint = ChatTextDark
                                 )
-                            },
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .background(DarkSurfaceVariant)
-                        ) {
-                            Icon(Icons.Default.AddPhotoAlternate, contentDescription = "Attach Photo", tint = NeonGreen, modifier = Modifier.size(20.dp))
-                        }
+                            }
 
-                        Spacer(modifier = Modifier.width(4.dp))
+                            Box(
+                                modifier = Modifier
+                                    .width(1.dp)
+                                    .height(24.dp)
+                                    .background(ChatDividerLight)
+                            )
 
-                        // PDF Attach Button
-                        IconButton(
-                            onClick = {
-                                documentPickerLauncher.launch(arrayOf("application/pdf"))
-                            },
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .background(DarkSurfaceVariant)
-                        ) {
-                            Icon(Icons.Default.PictureAsPdf, contentDescription = "Attach PDF", tint = NeonRed, modifier = Modifier.size(20.dp))
-                        }
+                            TextField(
+                                value = inputText,
+                                onValueChange = { inputText = it },
+                                placeholder = {
+                                    Text(
+                                        text = "We are here to help you",
+                                        color = ChatTextMuted,
+                                        fontSize = 13.5.sp
+                                    )
+                                },
+                                singleLine = true,
+                                colors = TextFieldDefaults.colors(
+                                    focusedContainerColor = Color.Transparent,
+                                    unfocusedContainerColor = Color.Transparent,
+                                    focusedIndicatorColor = Color.Transparent,
+                                    unfocusedIndicatorColor = Color.Transparent,
+                                    focusedTextColor = ChatTextDark,
+                                    unfocusedTextColor = ChatTextDark
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("support_message_input")
+                            )
 
-                        Spacer(modifier = Modifier.width(6.dp))
+                            IconButton(
+                                onClick = { startDirectAdminCall() },
+                                modifier = Modifier.testTag("support_mic_call_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Mic,
+                                    contentDescription = "Voice Call Admin",
+                                    tint = if (callSettings.doNotDisturb) Color(0xFFBDBDBD) else ChatTextMuted
+                                )
+                            }
 
-                        OutlinedTextField(
-                            value = inputText,
-                            onValueChange = { inputText = it },
-                            placeholder = { Text("Type query or issue...", fontSize = 12.sp) },
-                            singleLine = true,
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = GoldPrimary,
-                                focusedContainerColor = DarkCardSurface,
-                                unfocusedContainerColor = DarkCardSurface
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(50.dp)
-                        )
-
-                        Spacer(modifier = Modifier.width(6.dp))
-
-                        IconButton(
-                            onClick = {
-                                sendMessage(inputText, attachedUri, attachedType, attachedFileName)
-                            },
-                            modifier = Modifier
-                                .size(42.dp)
-                                .clip(CircleShape)
-                                .background(GoldPrimary)
-                        ) {
-                            Icon(Icons.Default.Send, contentDescription = "Send", tint = DarkBackground, modifier = Modifier.size(20.dp))
+                            IconButton(
+                                onClick = { sendMessage(inputText, attachedPayload, selectedCategory) },
+                                enabled = !isEncodingAttachment,
+                                modifier = Modifier.testTag("support_send_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.Send,
+                                    contentDescription = "Send",
+                                    tint = if (inputText.isNotBlank() || attachedPayload != null) ChatHeaderRed else Color(0xFFBDBDBD)
+                                )
+                            }
                         }
                     }
                 }
             }
-        },
-        confirmButton = {}
-    )
+        }
+    }
 
-    // In-App VIP Voice Assistant Simulator Dialog
+    // Active Direct Player <-> Admin Call Dialog
+    val openCallId = activeCallId
+    if (openCallId != null) {
+        DirectSupportCallDialog(
+            repository = repo,
+            callId = openCallId,
+            localRole = "player",
+            localDisplayName = playerLabel,
+            onDismiss = { activeCallId = null }
+        )
+    }
+
     if (showInAppCallDialog) {
         InAppCallingDialog(
             isMiningApp = isMiningOnly,
             onEndCall = { showInAppCallDialog = false }
         )
     }
+
+    // Full-screen photo zoom dialog
+    if (zoomPhotoUri != null) {
+        val targetUri = zoomPhotoUri.orEmpty()
+        val zoomBmp by produceState<Bitmap?>(
+            initialValue = ImageUtils.peekSampledBitmap(targetUri, 1440),
+            key1 = targetUri
+        ) {
+            if (value == null && (targetUri.startsWith("data:image") || targetUri.length > 200)) {
+                value = withContext(Dispatchers.Default) {
+                    ImageUtils.base64ToSampledBitmap(targetUri, 1440)
+                }
+            }
+        }
+        AlertDialog(
+            onDismissRequest = { zoomPhotoUri = null },
+            title = { Text("PHOTO PREVIEW", color = GoldPrimary, fontWeight = FontWeight.Black, fontSize = 14.sp) },
+            text = {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(340.dp)
+                        .background(Color.Black, RoundedCornerShape(10.dp))
+                        .padding(4.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    val bmp = zoomBmp
+                    if (bmp != null) {
+                        Image(bitmap = bmp.asImageBitmap(), contentDescription = "Zoomed Photo", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
+                    } else {
+                        AsyncImage(model = targetUri, contentDescription = "Zoomed Photo", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = { zoomPhotoUri = null }, colors = ButtonDefaults.buttonColors(containerColor = GoldPrimary)) {
+                    Text("CLOSE", color = DarkBackground, fontWeight = FontWeight.Bold)
+                }
+            },
+            containerColor = DarkSurface
+        )
+    }
+}
+
+private fun formatChatTime(timestamp: Long): String {
+    return try {
+        SimpleDateFormat("hh:mm a", Locale.US).format(Date(timestamp))
+    } catch (_: Exception) {
+        ""
+    }
 }
 
 @Composable
-fun SupportBubble(msg: SupportChatMessage) {
+fun SupportBubble(
+    msg: SupportChatMessage,
+    playerDisplayName: String = "Player",
+    onOpenPhoto: (String) -> Unit = {},
+    onOpenFile: () -> Unit = {}
+) {
     val isUser = msg.sender == "user"
     val isAdmin = msg.sender == "admin"
-    val bubbleColor = when {
-        isUser -> GoldPrimary.copy(alpha = 0.25f)
-        isAdmin -> NeonGreen.copy(alpha = 0.2f)
-        else -> DarkSurfaceVariant
-    }
-    val borderColor = when {
-        isUser -> GoldPrimary.copy(alpha = 0.5f)
-        isAdmin -> NeonGreen.copy(alpha = 0.5f)
-        else -> DarkBorder
-    }
+    val agentHandle = SupportChatCatalog.formatAgentHandle(msg.agentName.ifBlank { msg.userName })
+    val category = SupportChatCatalog.categoryFromKey(msg.category)
+    val timeText = remember(msg.timestamp) { formatChatTime(msg.timestamp) }
 
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = if (isUser) Alignment.End else Alignment.Start
     ) {
-        // Sender Label
-        Text(
-            text = when {
-                isUser -> "You"
-                isAdmin -> "👑 VIP Admin Care"
-                else -> "🤖 Support Bot"
-            },
-            color = if (isUser) GoldLight else if (isAdmin) NeonGreen else TextSecondary,
-            fontSize = 10.sp,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
-        )
+        if (!isUser) {
+            Text(
+                text = agentHandle,
+                color = ChatTextMuted,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.padding(start = 2.dp, bottom = 3.dp)
+            )
+        }
 
         Surface(
-            color = bubbleColor,
+            color = if (isUser) Color(0xFFFFF1F1) else ChatBubbleGray,
             shape = RoundedCornerShape(12.dp),
-            border = CardDefaults.outlinedCardBorder().copy(brush = Brush.horizontalGradient(listOf(borderColor, borderColor))),
-            modifier = Modifier.widthIn(max = 280.dp)
+            shadowElevation = 0.5.dp,
+            border = if (isAdmin) BorderStroke(1.dp, NeonGreen.copy(alpha = 0.5f)) else null,
+            modifier = Modifier.widthIn(max = 290.dp)
         ) {
             Column(modifier = Modifier.padding(10.dp)) {
-                // If Photo Attachment
+                // Quoted Reply Header (matching screenshot's red left bar + ↩ PlayerName / Category)
+                if (msg.id.startsWith("BOT-") || msg.id.startsWith("ADM_MSG-") || isUser) {
+                    Surface(
+                        color = ChatCardWhite,
+                        shape = RoundedCornerShape(6.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 6.dp)
+                    ) {
+                        Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+                            Box(
+                                modifier = Modifier
+                                    .width(3.dp)
+                                    .fillMaxHeight()
+                                    .background(ChatHeaderRed)
+                            )
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(horizontal = 8.dp, vertical = 5.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.Reply,
+                                            contentDescription = null,
+                                            tint = ChatTextMuted,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(3.dp))
+                                        Text(
+                                            text = if (isUser) playerDisplayName else msg.userMobile.takeLast(4).let { playerDisplayName.ifBlank { "Player$it" } },
+                                            color = ChatTextDark,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Text(
+                                        text = timeText,
+                                        color = ChatTextMuted,
+                                        fontSize = 9.5.sp
+                                    )
+                                }
+                                Text(
+                                    text = category.label,
+                                    color = ChatTextMuted,
+                                    fontSize = 11.sp
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Photo Attachment (tap to zoom)
                 if (msg.attachmentType == ChatAttachmentType.PHOTO && msg.attachmentUri.isNotBlank()) {
                     val bmp by produceState<Bitmap?>(
                         initialValue = ImageUtils.peekSampledBitmap(msg.attachmentUri, 640),
@@ -822,64 +980,53 @@ fun SupportBubble(msg: SupportChatMessage) {
                         }
                     }
                     val loadedBmp = bmp
-                    if (loadedBmp != null) {
-                        Image(
-                            bitmap = loadedBmp.asImageBitmap(),
-                            contentDescription = "Attached Photo",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(140.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                        )
-                    } else {
-                        AsyncImage(
-                            model = msg.attachmentUri,
-                            contentDescription = "Attached Photo",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(140.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(6.dp))
-                }
-
-                // If PDF Attachment
-                if (msg.attachmentType == ChatAttachmentType.PDF) {
-                    Row(
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(Color.Black.copy(alpha = 0.4f))
-                            .padding(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { onOpenPhoto(msg.attachmentUri) }
                     ) {
-                        Icon(Icons.Default.PictureAsPdf, contentDescription = null, tint = NeonRed, modifier = Modifier.size(24.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Column {
-                            Text(
-                                text = if (msg.attachmentFileName.isNotBlank()) msg.attachmentFileName else "Document.pdf",
-                                color = TextPrimary,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold
+                        if (loadedBmp != null) {
+                            Image(
+                                bitmap = loadedBmp.asImageBitmap(),
+                                contentDescription = "Attached Photo",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxWidth().height(150.dp)
                             )
-                            Text("PDF Document Attached", color = TextSecondary, fontSize = 9.sp)
+                        } else {
+                            AsyncImage(
+                                model = msg.attachmentUri,
+                                contentDescription = "Attached Photo",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxWidth().height(150.dp)
+                            )
                         }
                     }
                     Spacer(modifier = Modifier.height(6.dp))
                 }
 
-                // Text
+                // PDF / Document Attachment (tap to open)
+                if (msg.attachmentType == ChatAttachmentType.PDF || msg.attachmentType == ChatAttachmentType.DOCUMENT) {
+                    ChatDocumentAttachmentCard(msg = msg, onOpen = onOpenFile)
+                    Spacer(modifier = Modifier.height(6.dp))
+                }
+
                 if (msg.text.isNotBlank()) {
                     Text(
                         text = msg.text,
-                        color = TextPrimary,
-                        fontSize = 12.sp,
-                        lineHeight = 16.sp
+                        color = ChatTextDark,
+                        fontSize = 13.sp,
+                        lineHeight = 19.sp
                     )
                 }
+
+                // Timestamp bottom-right
+                Text(
+                    text = timeText,
+                    color = ChatTextMuted,
+                    fontSize = 9.5.sp,
+                    modifier = Modifier.align(Alignment.End).padding(top = 3.dp)
+                )
             }
         }
     }
@@ -901,97 +1048,60 @@ fun InAppCallingDialog(
         }
     }
 
-    val minutes = callSeconds / 60
-    val seconds = callSeconds % 60
-    val durationStr = String.format("%02d:%02d", minutes, seconds)
+    val durationStr = String.format(Locale.US, "%02d:%02d", callSeconds / 60, callSeconds % 60)
 
     AlertDialog(
         onDismissRequest = onEndCall,
         title = null,
         text = {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 16.dp),
+                modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Box(
                     modifier = Modifier
-                        .size(80.dp)
+                        .size(76.dp)
                         .clip(CircleShape)
-                        .background(Brush.radialGradient(listOf(NeonGreen, DarkBackground)))
-                        .border(3.dp, NeonGreen, CircleShape),
+                        .background(ChatHeaderRed),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(Icons.Default.SupportAgent, contentDescription = null, tint = DarkBackground, modifier = Modifier.size(46.dp))
+                    Icon(Icons.Default.SupportAgent, contentDescription = null, tint = Color.White, modifier = Modifier.size(44.dp))
                 }
-
-                Spacer(modifier = Modifier.height(16.dp))
-
+                Spacer(modifier = Modifier.height(14.dp))
                 Text(
-                    text = if (isMiningApp) "ANGPT MINING VIP Executive" else "51CLUB VIP Executive",
+                    text = if (isMiningApp) "ANGPT Mining Support" else "51 Club Support",
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Black, color = GoldPrimary)
                 )
-
+                Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = "24x7 In-App Voice Desk",
-                    color = TextSecondary,
-                    fontSize = 13.sp
-                )
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                Text(
-                    text = if (callSeconds < 3) "Ringing..." else "Call Connected • $durationStr",
+                    text = if (callSeconds < 3) "Ringing..." else "Connected • $durationStr",
                     color = if (callSeconds < 3) GoldLight else NeonGreen,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 13.sp
+                    fontWeight = FontWeight.Bold
                 )
-
-                Spacer(modifier = Modifier.height(24.dp))
-
-                // Call Control Buttons
+                Spacer(modifier = Modifier.height(20.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically
+                    horizontalArrangement = Arrangement.SpaceEvenly
                 ) {
-                    // Mute
-                    IconButton(
-                        onClick = { isMuted = !isMuted },
-                        modifier = Modifier
-                            .size(50.dp)
-                            .clip(CircleShape)
-                            .background(if (isMuted) GoldPrimary else DarkSurfaceVariant)
-                    ) {
-                        Icon(if (isMuted) Icons.Default.MicOff else Icons.Default.Mic, contentDescription = "Mute", tint = if (isMuted) DarkBackground else Color.White)
+                    IconButton(onClick = { isMuted = !isMuted }) {
+                        Icon(if (isMuted) Icons.Default.MicOff else Icons.Default.Mic, contentDescription = "Mute", tint = Color.White)
                     }
-
-                    // End Call
-                    IconButton(
-                        onClick = onEndCall,
-                        modifier = Modifier
-                            .size(60.dp)
-                            .clip(CircleShape)
-                            .background(NeonRed)
-                    ) {
-                        Icon(Icons.Default.CallEnd, contentDescription = "End Call", tint = Color.White, modifier = Modifier.size(30.dp))
+                    IconButton(onClick = onEndCall) {
+                        Box(
+                            modifier = Modifier.size(52.dp).clip(CircleShape).background(ChatHeaderRed),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Default.CallEnd, contentDescription = "End Call", tint = Color.White)
+                        }
                     }
-
-                    // Speaker
-                    IconButton(
-                        onClick = { isSpeaker = !isSpeaker },
-                        modifier = Modifier
-                            .size(50.dp)
-                            .clip(CircleShape)
-                            .background(if (isSpeaker) NeonGreen else DarkSurfaceVariant)
-                    ) {
-                        Icon(if (isSpeaker) Icons.Default.VolumeUp else Icons.Default.VolumeMute, contentDescription = "Speaker", tint = if (isSpeaker) DarkBackground else Color.White)
+                    IconButton(onClick = { isSpeaker = !isSpeaker }) {
+                        Icon(if (isSpeaker) Icons.Default.VolumeUp else Icons.Default.VolumeMute, contentDescription = "Speaker", tint = Color.White)
                     }
                 }
             }
         },
-        confirmButton = {}
+        confirmButton = {},
+        containerColor = DarkSurface
     )
 }
 
@@ -1000,8 +1110,7 @@ fun openWhatsApp(context: Context, phoneNumber: String, isMiningApp: Boolean = f
         val cleanNumber = phoneNumber.replace("+", "").replace(" ", "").trim()
         val brand = if (isMiningApp) "ANGPT%20MINING" else "51CLUB"
         val url = "https://api.whatsapp.com/send?phone=91$cleanNumber&text=Hello%20$brand%20Customer%20Support%2C%20I%20need%20help"
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
-        context.startActivity(intent)
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
     } catch (_: Exception) {
         Toast.makeText(context, "WhatsApp not found. Please call $phoneNumber", Toast.LENGTH_LONG).show()
     }
@@ -1009,8 +1118,7 @@ fun openWhatsApp(context: Context, phoneNumber: String, isMiningApp: Boolean = f
 
 fun makePhoneCall(context: Context, phoneNumber: String) {
     try {
-        val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$phoneNumber"))
-        context.startActivity(intent)
+        context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$phoneNumber")))
     } catch (_: Exception) {
         Toast.makeText(context, "Call helpline: $phoneNumber", Toast.LENGTH_LONG).show()
     }

@@ -3699,6 +3699,94 @@ class ExampleRobolectricTest {
     val adminProof = com.example.util.StatementExporter.buildTransactionProofText(txn, maskUpiForPlayer = false)
     assertEquals(true, adminProof.contains("9876543210@ybl"))
   }
+
+  @Test
+  fun supportChatRotatesTenAgentsAndStoresCategoriesAndAttachments() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    context.getSharedPreferences("support_chat_prefs", Context.MODE_PRIVATE).edit().clear().apply()
+
+    val expectedAgents = listOf(
+      "Ravi", "Manoj", "Rahim", "Amit", "Shakshi",
+      "Kuldeep", "Abhay", "Vandhana", "Puja", "Yogita"
+    )
+    assertEquals(expectedAgents, com.example.model.SupportChatCatalog.agentNames)
+
+    val assigned = (1..11).map { com.example.model.SupportChatCatalog.assignNextAgent(context) }
+    assertEquals(expectedAgents + listOf("Ravi"), assigned)
+    assertEquals(10, assigned.take(10).toSet().size)
+
+    assertEquals(
+      com.example.model.SupportChatCategory.DEPOSIT,
+      com.example.model.SupportChatCatalog.categoryFromKey("deposit")
+    )
+    assertEquals(
+      com.example.model.SupportChatCategory.WITHDRAWAL,
+      com.example.model.SupportChatCatalog.categoryFromKey("WITHDRAWAL")
+    )
+    assertEquals(
+      com.example.model.SupportChatCategory.OTHER,
+      com.example.model.SupportChatCatalog.categoryFromKey("unknown")
+    )
+
+    val msg = com.example.model.SupportChatMessage(
+      id = "TEST-CHAT-1",
+      userId = "9876543210",
+      userName = "Test Player",
+      userMobile = "9876543210",
+      sender = "user",
+      text = "Withdrawal receipt attached",
+      category = com.example.model.SupportChatCategory.WITHDRAWAL.key,
+      agentName = "Shakshi",
+      attachmentType = com.example.model.ChatAttachmentType.DOCUMENT,
+      attachmentUri = "data:text/plain;base64,SGVsbG8=",
+      attachmentFileName = "notes.txt",
+      attachmentMimeType = "text/plain"
+    )
+    assertEquals("WITHDRAWAL", msg.category)
+    assertEquals("Shakshi", msg.agentName)
+    assertEquals(com.example.model.ChatAttachmentType.DOCUMENT, msg.attachmentType)
+    assertEquals("notes.txt", msg.attachmentFileName)
+    assertEquals("text/plain", msg.attachmentMimeType)
+  }
+
+  @Test
+  fun supportCallDndAndScreenshotGreetingWork() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    assertEquals("Ravi.l", com.example.model.SupportChatCatalog.formatAgentHandle("Ravi"))
+    assertEquals("Ravi.l", com.example.model.SupportChatCatalog.formatAgentHandle("Ravi.l"))
+    val greeting = com.example.model.SupportChatCatalog.buildWelcomeGreeting("Ravi", "51 Club")
+    assertEquals(true, greeting.contains("Welcome to 51 Club"))
+    assertEquals(true, greeting.contains("I am Ravi.l to assist you today."))
+
+    val instanceField = GameRepository::class.java.getDeclaredField("instance")
+    instanceField.isAccessible = true
+    instanceField.set(null, null)
+    val repo = GameRepository.getInstance(context)
+
+    // Turn DND ON -> Player calls must be blocked immediately as BUSY_DND
+    repo.setSupportCallsDoNotDisturb(true)
+    assertEquals(true, repo.supportCallSettings.value.doNotDisturb)
+    val blockedCall = repo.startSupportCall("9876543210", "Abhay9125", "Ravi", "WITHDRAWAL", "player")
+    assertEquals(com.example.model.SupportCallStatus.BUSY_DND, blockedCall.status)
+
+    // Turn DND OFF -> Player calls ring Admin Panel and can be accepted/ended
+    repo.setSupportCallsDoNotDisturb(false)
+    assertEquals(false, repo.supportCallSettings.value.doNotDisturb)
+    val liveCall = repo.startSupportCall("9876543210", "Abhay9125", "Ravi", "WITHDRAWAL", "player")
+    assertEquals(com.example.model.SupportCallStatus.RINGING, liveCall.status)
+
+    repo.acceptSupportCall(liveCall.id, "Ravi")
+    assertEquals(
+      com.example.model.SupportCallStatus.ACCEPTED,
+      repo.supportCalls.value.first { it.id == liveCall.id }.status
+    )
+
+    repo.endSupportCall(liveCall.id)
+    assertEquals(
+      com.example.model.SupportCallStatus.ENDED,
+      repo.supportCalls.value.first { it.id == liveCall.id }.status
+    )
+  }
 }
 
 

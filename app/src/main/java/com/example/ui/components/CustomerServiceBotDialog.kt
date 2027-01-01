@@ -58,7 +58,6 @@ import com.example.util.ChatAttachmentHelper
 import com.example.util.ChatAttachmentPayload
 import com.example.util.ChatDocumentAttachmentCard
 import com.example.util.ImageUtils
-import com.example.util.UpiPaymentHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -74,6 +73,7 @@ private val ChatCardWhite = Color(0xFFFFFFFF)
 private val ChatTextDark = Color(0xFF1F2329)
 private val ChatTextMuted = Color(0xFF6B7280)
 private val ChatDividerLight = Color(0xFFE5E7EB)
+private const val CHAT_SESSION_TIMEOUT_MS = 10L * 60L * 1000L // 10 minutes
 
 @Composable
 fun CustomerServiceBotDialog(
@@ -104,23 +104,39 @@ fun CustomerServiceBotDialog(
     var zoomPhotoUri by remember { mutableStateOf<String?>(null) }
     var activeCallId by remember { mutableStateOf<String?>(null) }
 
-    // Rotate to a different Customer Care executive on every join
-    val assignedAgent = remember { SupportChatCatalog.assignNextAgent(context) }
+    // Rotate to a different Customer Care executive on every join & 10-min refresh
+    var sessionKey by remember { mutableIntStateOf(0) }
+    val assignedAgent = remember(sessionKey) { SupportChatCatalog.assignNextAgent(context) }
     val agentHandle = remember(assignedAgent) { SupportChatCatalog.formatAgentHandle(assignedAgent) }
     val brandLabel = if (isMiningOnly) "ANGPT Mining" else "51 Club"
     var selectedCategory by remember { mutableStateOf(SupportChatCategory.DEPOSIT) }
 
     var showInAppCallDialog by remember { mutableStateOf(false) }
-    var localSessionMessages by remember { mutableStateOf<List<SupportChatMessage>>(emptyList()) }
+    var localSessionMessages by remember(sessionKey) { mutableStateOf<List<SupportChatMessage>>(emptyList()) }
 
     val userMobile = currentUser?.mobileNumber?.takeLast(10) ?: "Guest"
     val playerLabel = remember(currentUser, userMobile) {
         val base = currentUser?.name?.trim().orEmpty()
         if (base.isNotBlank()) base else "Player${userMobile.takeLast(4)}"
     }
-    val joinTimestamp = remember { System.currentTimeMillis() - 1000 }
 
-    val defaultWelcome = remember(userMobile, assignedAgent, brandLabel) {
+    // 10-minute session timer: after 10 minutes, chat auto-refreshes and user must reconnect
+    val sessionStartedAtMs = remember(sessionKey) { System.currentTimeMillis() }
+    var remainingSeconds by remember(sessionKey) { mutableIntStateOf((CHAT_SESSION_TIMEOUT_MS / 1000L).toInt()) }
+    val isSessionExpired = remainingSeconds <= 0
+
+    LaunchedEffect(sessionKey) {
+        while (true) {
+            val elapsed = System.currentTimeMillis() - sessionStartedAtMs
+            val left = ((CHAT_SESSION_TIMEOUT_MS - elapsed) / 1000L).toInt().coerceAtLeast(0)
+            remainingSeconds = left
+            if (left <= 0) break
+            delay(1000)
+        }
+    }
+
+    val joinTimestamp = remember(sessionKey) { sessionStartedAtMs - 500 }
+    val defaultWelcome = remember(userMobile, assignedAgent, brandLabel, sessionKey) {
         listOf(
             SupportChatMessage(
                 id = "welcome_${assignedAgent}_$joinTimestamp",
@@ -136,14 +152,27 @@ fun CustomerServiceBotDialog(
         )
     }
 
-    val conversation = remember(allSupportMessages, userMobile, localSessionMessages, defaultWelcome) {
+    val conversation = remember(allSupportMessages, userMobile, localSessionMessages, defaultWelcome, sessionStartedAtMs) {
         val cloudSpecific = allSupportMessages.filter {
-            it.userMobile.takeLast(10) == userMobile ||
-                it.userId == userMobile ||
-                it.userMobile == userMobile ||
-                userMobile == "Guest"
+            it.sender != "bot" &&
+                !it.id.startsWith("BOT-") &&
+                it.timestamp >= (sessionStartedAtMs - 2_000L) &&
+                (it.userMobile.takeLast(10) == userMobile ||
+                    it.userId == userMobile ||
+                    it.userMobile == userMobile ||
+                    userMobile == "Guest")
         }
         (defaultWelcome + cloudSpecific + localSessionMessages).distinctBy { it.id }.sortedBy { it.timestamp }
+    }
+
+    // 1-second chime when a new manual Admin reply arrives while player has chat open
+    var lastChimedAdminMsgId by remember(sessionKey) { mutableStateOf("") }
+    LaunchedEffect(conversation.size) {
+        val latestAdmin = conversation.lastOrNull { it.sender == "admin" }
+        if (latestAdmin != null && latestAdmin.id != lastChimedAdminMsgId) {
+            lastChimedAdminMsgId = latestAdmin.id
+            com.example.util.SupportMessageAlert.playOneSecondNotification(context)
+        }
     }
 
     // Auto-surface incoming callback from Admin while chat is open
@@ -225,11 +254,24 @@ fun CustomerServiceBotDialog(
         payload: ChatAttachmentPayload? = null,
         categoryOverride: SupportChatCategory = selectedCategory
     ) {
+        if (isSessionExpired) {
+            Toast.makeText(context, "10 minute pure ho gaye, kripya chat reconnect karein.", Toast.LENGTH_SHORT).show()
+            return
+        }
         if (isEncodingAttachment) {
             Toast.makeText(context, "File prepare ho rahi hai, 1 second rukien...", Toast.LENGTH_SHORT).show()
             return
         }
-        if (text.isBlank() && payload == null) return
+        val effectiveText = if (text.isBlank() && payload == null) {
+            when (categoryOverride) {
+                SupportChatCategory.DEPOSIT -> "Deposit help chahiye"
+                SupportChatCategory.WITHDRAWAL -> "Withdrawal help chahiye"
+                SupportChatCategory.NEW_ID -> "Game New ID request"
+                SupportChatCategory.OTHER -> "Customer support help chahiye"
+            }
+        } else {
+            text.trim()
+        }
 
         val attachType = payload?.type ?: ChatAttachmentType.NONE
         val finalAttachUri = payload?.encodedUri.orEmpty()
@@ -242,7 +284,7 @@ fun CustomerServiceBotDialog(
             userName = playerLabel,
             userMobile = userMobile,
             sender = "user",
-            text = text,
+            text = effectiveText,
             category = categoryOverride.key,
             agentName = assignedAgent,
             attachmentType = attachType,
@@ -256,54 +298,6 @@ fun CustomerServiceBotDialog(
 
         inputText = ""
         attachedPayload = null
-
-        coroutineScope.launch {
-            delay(400)
-            val lower = text.lowercase()
-            val replyText = when {
-                attachType == ChatAttachmentType.PHOTO || attachType == ChatAttachmentType.PDF || attachType == ChatAttachmentType.DOCUMENT ->
-                    "🔍 File Received ($fileName)!\nPlease give me 1 minute while I check your issue. 🙏"
-
-                lower.contains("statement") || lower.contains("stetment") || lower.contains("pdf") || lower.contains("excel") || lower.contains("xl") || lower.contains("passbook") || lower.contains("hisab") || lower.contains("report") ->
-                    "📊 Account Statement & Passbook:\n\n1. Wallet > Passbook tab me jayein.\n2. 'EXCEL (.CSV)' aur 'PDF STATEMENT' se poora deposit aur withdrawal hisab download/share kar sakte hain!"
-
-                categoryOverride == SupportChatCategory.WITHDRAWAL || lower.contains("withdraw") || lower.contains("withrol") || lower.contains("nikasi") || lower.contains("payout") || lower.contains("kab aayega") || lower.contains("kitna time") ->
-                    "🔍 Please give me 1 minute while I check your issue. 🙏\n\n$playerLabel ji kripya apni withdrawal details confirm kare.\n• Min Withdrawal: ₹${repo.adminConfig.value.minWithdrawalAmount.toInt()}\n• Withdrawal time: 24 hours ke andar direct bank/UPI me aa jata hai!"
-
-                categoryOverride == SupportChatCategory.DEPOSIT || lower.contains("deposit") || lower.contains("recharge") || lower.contains("jama") || lower.contains("utr") || lower.contains("bharatpe") || lower.contains("qr") || lower.contains("paisa") || lower.contains("add") ->
-                    "🔍 Please give me 1 minute while I check your issue. 🙏\n\n• Official Merchant UPI: ${UpiPaymentHelper.maskUpiIdLast4(repo.adminConfig.value.merchantUpiId)}\n• Min Deposit: ₹${repo.adminConfig.value.minDepositAmount.toInt()} | Max: ₹${repo.adminConfig.value.maxDepositAmount.toInt()}\n• Payment screenshot aur 12-digit UTR number yahan bhejein, $agentHandle turant verify karega!"
-
-                isMiningOnly && (lower.contains("plan") || lower.contains("mining") || lower.contains("roi") || lower.contains("daily")) ->
-                    "⛏️ ANGPT Mining & Daily Withdrawal:\n\n• Daily Plans, 60-Day, 90-Day & VIP 180-Day plans available hain.\n• Withdrawal 24 hours ke andar bank/UPI me process hota hai."
-
-                lower.contains("vip") || lower.contains("bonus") || lower.contains("reward") || lower.contains("refer") ->
-                    "👑 51 Club VIP & Referral Rewards:\n\n• VIP Levels 1–10 par Level-Up Bonus aur Monthly Reward milta hai.\n• Safe Vault me 0.1% daily interest payein.\n• 1 Refer = ₹100 Bonus!"
-
-                lower.contains("call") || lower.contains("phone") || lower.contains("helpline") || lower.contains("baat") || lower.contains("admin") ->
-                    if (callSettings.doNotDisturb) {
-                        "🔕 Customer Care abhi Do Not Disturb (DND) mode me hai. Kripya apna sawal ya screenshot yahin chat me bhejein, $agentHandle turant help karega!"
-                    } else {
-                        "📞 Direct Calling Available!\n\nUpar red bar me Call icon (📞) par tap karke sidhe Admin Panel se baat kar sakte hain!"
-                    }
-
-                else ->
-                    "🔍 Please give me 1 minute while I check your issue. 🙏\n\n$playerLabel ji kripya apni ${categoryOverride.label.lowercase()} details ya screenshot share karein. Withdrawal 24 hours ke andar aa jata hai."
-            }
-
-            val botReply = SupportChatMessage(
-                id = "BOT-${System.currentTimeMillis()}",
-                userId = userMobile,
-                userName = agentHandle,
-                userMobile = userMobile,
-                sender = "bot",
-                category = categoryOverride.key,
-                agentName = assignedAgent,
-                text = replyText,
-                timestamp = System.currentTimeMillis()
-            )
-            localSessionMessages = localSessionMessages + botReply
-            repo.sendChatMessage(botReply)
-        }
     }
 
     Dialog(
@@ -365,9 +359,14 @@ fun CustomerServiceBotDialog(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                            val timerText = String.format(Locale.US, "%02d:%02d", remainingSeconds / 60, remainingSeconds % 60)
                             Text(
-                                text = if (callSettings.doNotDisturb) "DND • Chat Online" else "Live Agent Online",
-                                color = Color.White.copy(alpha = 0.88f),
+                                text = when {
+                                    isSessionExpired -> "Session Expired • Reconnect"
+                                    callSettings.doNotDisturb -> "DND • Auto-refresh $timerText"
+                                    else -> "Live • $timerText"
+                                },
+                                color = Color.White.copy(alpha = 0.9f),
                                 fontSize = 10.sp,
                                 maxLines = 1
                             )
@@ -653,37 +652,66 @@ fun CustomerServiceBotDialog(
                             }
                         }
 
-                        // Compact Category Pills: Deposit | Withdrawal | Other
-                        Row(
+                        // Category Pills: Deposit | Withdrawal | Game New ID | Other
+                        LazyRow(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 10.dp, vertical = 4.dp),
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            SupportChatCategory.values().forEach { cat ->
+                            items(SupportChatCategory.values()) { cat ->
                                 val isSelected = selectedCategory == cat
                                 Surface(
                                     color = if (isSelected) ChatHeaderRed else ChatBubbleGray,
                                     shape = RoundedCornerShape(99.dp),
                                     border = BorderStroke(1.dp, if (isSelected) ChatHeaderRed else ChatDividerLight),
                                     modifier = Modifier
-                                        .weight(1f)
                                         .heightIn(min = 48.dp)
                                         .clip(RoundedCornerShape(99.dp))
                                         .clickable { selectedCategory = cat }
                                         .testTag("support_category_${cat.key}")
                                 ) {
-                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 6.dp)) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier.padding(horizontal = 12.dp)
+                                    ) {
                                         Text(
                                             text = cat.label,
                                             color = if (isSelected) Color.White else ChatTextDark,
                                             fontWeight = FontWeight.Bold,
-                                            fontSize = 11.sp,
+                                            fontSize = 11.5.sp,
                                             maxLines = 1
                                         )
                                     }
                                 }
                             }
+                        }
+
+                        // Prominent 1-Tap Send button for selected topic (Deposit / Withdrawal / Game New ID / Other)
+                        Button(
+                            onClick = { sendMessage(inputText, attachedPayload, selectedCategory) },
+                            enabled = !isEncodingAttachment && !isSessionExpired,
+                            colors = ButtonDefaults.buttonColors(containerColor = ChatHeaderRed),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 2.dp)
+                                .heightIn(min = 48.dp)
+                                .testTag("support_send_category_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Send,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Send ${selectedCategory.label}",
+                                color = Color.White,
+                                fontWeight = FontWeight.Black,
+                                fontSize = 12.sp
+                            )
                         }
 
                         // Expandable + Attachment Tray (Photo | PDF / Document / File)
@@ -787,14 +815,52 @@ fun CustomerServiceBotDialog(
 
                             IconButton(
                                 onClick = { sendMessage(inputText, attachedPayload, selectedCategory) },
-                                enabled = !isEncodingAttachment,
+                                enabled = !isEncodingAttachment && !isSessionExpired,
                                 modifier = Modifier.testTag("support_send_button")
                             ) {
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Filled.Send,
                                     contentDescription = "Send",
-                                    tint = if (inputText.isNotBlank() || attachedPayload != null) ChatHeaderRed else Color(0xFFBDBDBD)
+                                    tint = if (!isSessionExpired) ChatHeaderRed else Color(0xFFBDBDBD)
                                 )
+                            }
+                        }
+
+                        // 10-minute expired overlay prompt inside chat
+                        if (isSessionExpired) {
+                            Surface(
+                                color = Color(0xFFFFEBEE),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "10 minute pure ho gaye — chat refresh ho gayi.",
+                                        color = ChatHeaderRed,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Button(
+                                        onClick = {
+                                            inputText = ""
+                                            attachedPayload = null
+                                            sessionKey++
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = ChatHeaderRed),
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("support_reconnect_button")
+                                    ) {
+                                        Text("Phir se Judein", color = Color.White, fontWeight = FontWeight.Black, fontSize = 11.sp)
+                                    }
+                                }
                             }
                         }
                     }

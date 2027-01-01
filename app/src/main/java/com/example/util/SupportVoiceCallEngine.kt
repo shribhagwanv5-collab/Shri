@@ -7,11 +7,55 @@ import android.media.MediaPlayer
 import android.media.MediaRecorder
 import android.media.Ringtone
 import android.media.RingtoneManager
+import android.media.ToneGenerator
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.util.Base64
 import android.util.Log
 import java.io.File
 import java.io.FileOutputStream
+
+/**
+ * Plays a crisp 1-second notification chime when a new Customer Service chat message arrives
+ * (for both Player and Admin Panel). Automatically stops after 1000ms.
+ */
+object SupportMessageAlert {
+    const val CHIME_DURATION_MS = 1000L
+    @Volatile
+    private var lastPlayedAtMs = 0L
+
+    fun playOneSecondNotification(context: Context) {
+        val now = System.currentTimeMillis()
+        if (now - lastPlayedAtMs < 1100L) return
+        lastPlayedAtMs = now
+        val appContext = context.applicationContext
+        val mainHandler = Handler(Looper.getMainLooper())
+        mainHandler.post {
+            try {
+                val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                val ringtone = if (uri != null) RingtoneManager.getRingtone(appContext, uri) else null
+                if (ringtone != null) {
+                    ringtone.play()
+                    mainHandler.postDelayed({
+                        try {
+                            if (ringtone.isPlaying) ringtone.stop()
+                        } catch (_: Exception) {
+                        }
+                    }, CHIME_DURATION_MS)
+                } else {
+                    val tone = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 85)
+                    tone.startTone(ToneGenerator.TONE_PROP_BEEP2, CHIME_DURATION_MS.toInt())
+                    mainHandler.postDelayed({
+                        try { tone.release() } catch (_: Exception) {}
+                    }, CHIME_DURATION_MS + 100L)
+                }
+            } catch (e: Exception) {
+                Log.w("SupportMessageAlert", "Notification chime error: ${e.message}")
+            }
+        }
+    }
+}
 
 /**
  * Real on-device voice recorder, compact Base64 encoder, MediaPlayer auto-player,

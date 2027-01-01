@@ -117,6 +117,10 @@ class GameRepository private constructor(private val context: Context) {
     private var transactionsListener: ListenerRegistration? = null
     private var adminConfigListener: ListenerRegistration? = null
     private var supportChatListener: ListenerRegistration? = null
+    @Volatile
+    private var hasLoadedInitialSupportChats: Boolean = false
+    @Volatile
+    private var lastSupportChatNotifiedId: String = ""
     private var supportCallsListener: ListenerRegistration? = null
     private var supportCallSettingsListener: ListenerRegistration? = null
     private var activeVoiceClipsListener: ListenerRegistration? = null
@@ -3883,6 +3887,7 @@ class GameRepository private constructor(private val context: Context) {
                         val userName = doc.getString("userName") ?: "Player"
                         val userMobile = doc.getString("userMobile") ?: ""
                         val sender = doc.getString("sender") ?: "user"
+                        if (sender == "bot" || id.startsWith("BOT-")) return@mapNotNull null
                         val text = doc.getString("text") ?: ""
                         val attachTypeStr = doc.getString("attachmentType") ?: "NONE"
                         val attachType = try { ChatAttachmentType.valueOf(attachTypeStr) } catch (_: Exception) { ChatAttachmentType.NONE }
@@ -3910,7 +3915,28 @@ class GameRepository private constructor(private val context: Context) {
                         )
                     }
                     if (cloudMsgs.isNotEmpty()) {
-                        _supportMessages.value = cloudMsgs.sortedBy { it.timestamp }
+                        val sorted = cloudMsgs.sortedBy { it.timestamp }
+                        _supportMessages.value = sorted
+                        val newest = sorted.last()
+                        if (hasLoadedInitialSupportChats && newest.id != lastSupportChatNotifiedId) {
+                            lastSupportChatNotifiedId = newest.id
+                            val currentMob = _currentUser.value?.mobileNumber?.takeLast(10).orEmpty()
+                            val shouldRing = if (isAdminMonitorOnly) {
+                                newest.sender == "user"
+                            } else {
+                                newest.sender == "admin" &&
+                                    currentMob.isNotBlank() &&
+                                    newest.userMobile.takeLast(10) == currentMob
+                            }
+                            if (shouldRing) {
+                                com.example.util.SupportMessageAlert.playOneSecondNotification(context)
+                            }
+                        } else if (!hasLoadedInitialSupportChats) {
+                            lastSupportChatNotifiedId = newest.id
+                            hasLoadedInitialSupportChats = true
+                        }
+                    } else {
+                        hasLoadedInitialSupportChats = true
                     }
                 } catch (e: Exception) {
                     Log.e("GameRepo", "Error parsing support chats: ${e.message}")

@@ -12,6 +12,7 @@ enum class ChatAttachmentType {
 enum class SupportChatCategory(val key: String, val label: String) {
     DEPOSIT("DEPOSIT", "Deposit"),
     WITHDRAWAL("WITHDRAWAL", "Withdrawal"),
+    NEW_ID("NEW_ID", "Game New ID"),
     OTHER("OTHER", "Other")
 }
 
@@ -112,6 +113,7 @@ object SupportChatCatalog {
         return when (normalized) {
             SupportChatCategory.DEPOSIT.key -> SupportChatCategory.DEPOSIT
             SupportChatCategory.WITHDRAWAL.key -> SupportChatCategory.WITHDRAWAL
+            SupportChatCategory.NEW_ID.key, "GAME NEW ID", "NEW ID", "GAME_NEW_ID" -> SupportChatCategory.NEW_ID
             else -> SupportChatCategory.OTHER
         }
     }

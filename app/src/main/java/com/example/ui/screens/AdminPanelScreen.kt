@@ -3838,6 +3838,7 @@ fun LiveSupportChatsTab(
                 "ALL" to "All (${threadSummaries.size})",
                 SupportChatCategory.DEPOSIT.key to "Deposit (${threadSummaries.count { it.second == SupportChatCategory.DEPOSIT }})",
                 SupportChatCategory.WITHDRAWAL.key to "Withdrawal (${threadSummaries.count { it.second == SupportChatCategory.WITHDRAWAL }})",
+                SupportChatCategory.NEW_ID.key to "Game New ID (${threadSummaries.count { it.second == SupportChatCategory.NEW_ID }})",
                 SupportChatCategory.OTHER.key to "Other (${threadSummaries.count { it.second == SupportChatCategory.OTHER }})"
             )
             items(filterOptions) { (key, label) ->
@@ -3886,6 +3887,7 @@ fun LiveSupportChatsTab(
                         val catColor = when (cat) {
                             SupportChatCategory.DEPOSIT -> NeonGreen
                             SupportChatCategory.WITHDRAWAL -> GoldPrimary
+                            SupportChatCategory.NEW_ID -> Color(0xFFC084FC)
                             SupportChatCategory.OTHER -> Color(0xFF56B4FF)
                         }
                         Surface(
@@ -3971,6 +3973,7 @@ fun LiveSupportChatsTab(
                                 color = when (currentThreadCategory) {
                                     SupportChatCategory.DEPOSIT -> NeonGreen.copy(alpha = 0.2f)
                                     SupportChatCategory.WITHDRAWAL -> GoldPrimary.copy(alpha = 0.2f)
+                                    SupportChatCategory.NEW_ID -> Color(0xFFC084FC).copy(alpha = 0.2f)
                                     SupportChatCategory.OTHER -> Color(0xFF56B4FF).copy(alpha = 0.2f)
                                 },
                                 shape = RoundedCornerShape(6.dp)
@@ -3980,6 +3983,7 @@ fun LiveSupportChatsTab(
                                     color = when (currentThreadCategory) {
                                         SupportChatCategory.DEPOSIT -> NeonGreen
                                         SupportChatCategory.WITHDRAWAL -> GoldLight
+                                        SupportChatCategory.NEW_ID -> Color(0xFFD8B4FE)
                                         SupportChatCategory.OTHER -> Color(0xFF8DD0FF)
                                     },
                                     fontSize = 9.5.sp,
@@ -4098,6 +4102,7 @@ fun LiveSupportChatsTab(
                                             color = when (msgCategory) {
                                                 SupportChatCategory.DEPOSIT -> NeonGreen.copy(alpha = 0.2f)
                                                 SupportChatCategory.WITHDRAWAL -> GoldPrimary.copy(alpha = 0.2f)
+                                                SupportChatCategory.NEW_ID -> Color(0xFFC084FC).copy(alpha = 0.2f)
                                                 SupportChatCategory.OTHER -> Color(0xFF56B4FF).copy(alpha = 0.2f)
                                             },
                                             shape = RoundedCornerShape(4.dp)
@@ -4107,6 +4112,7 @@ fun LiveSupportChatsTab(
                                                 color = when (msgCategory) {
                                                     SupportChatCategory.DEPOSIT -> NeonGreen
                                                     SupportChatCategory.WITHDRAWAL -> GoldLight
+                                                    SupportChatCategory.NEW_ID -> Color(0xFFD8B4FE)
                                                     SupportChatCategory.OTHER -> Color(0xFF8DD0FF)
                                                 },
                                                 fontSize = 8.sp,

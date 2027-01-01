@@ -3786,6 +3786,17 @@ class ExampleRobolectricTest {
       com.example.model.SupportCallStatus.ENDED,
       repo.supportCalls.value.first { it.id == liveCall.id }.status
     )
+
+    // Verify Game New ID category & 1-second chat notification chime constant
+    assertEquals(
+      com.example.model.SupportChatCategory.NEW_ID,
+      com.example.model.SupportChatCatalog.categoryFromKey("NEW_ID")
+    )
+    assertEquals(
+      com.example.model.SupportChatCategory.NEW_ID,
+      com.example.model.SupportChatCatalog.categoryFromKey("Game New ID")
+    )
+    assertEquals(1000L, com.example.util.SupportMessageAlert.CHIME_DURATION_MS)
   }
 }
 

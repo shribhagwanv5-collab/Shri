@@ -39,6 +39,8 @@ import com.example.model.SupportCallSession
 import com.example.model.SupportCallStatus
 import com.example.model.SupportChatCatalog
 import com.example.ui.theme.*
+import com.example.util.CallAudioMode
+import com.example.util.LiveWhatsAppCallSession
 import com.example.util.SupportVoiceCallEngine
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
@@ -66,57 +68,119 @@ fun DirectSupportCallDialog(
     val voiceClips by repository.activeCallVoiceClips.collectAsState()
 
     val call = remember(allCalls, callId) { allCalls.firstOrNull { it.id == callId } }
-    val engine = remember(context) { SupportVoiceCallEngine(context) }
+    val ringEngine = remember(context) { SupportVoiceCallEngine(context) }
 
-    var isMuted by remember { mutableStateOf(false) }
+    var isMicMuted by remember { mutableStateOf(false) }
     var isSpeaker by remember { mutableStateOf(true) }
-    var isRecording by remember { mutableStateOf(false) }
-    var recordingSeconds by remember { mutableIntStateOf(0) }
+    var isLocalSpeaking by remember { mutableStateOf(false) }
+    var isRemoteSpeaking by remember { mutableStateOf(false) }
+    var audioMode by remember { mutableStateOf(CallAudioMode.CONNECTING) }
+    var activeLiveSession by remember(callId) { mutableStateOf<LiveWhatsAppCallSession?>(null) }
+    var hasMicPermission by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.RECORD_AUDIO
+            ) == PackageManager.PERMISSION_GRANTED
+        )
+    }
+    var requestedMicOnce by remember(callId) { mutableStateOf(false) }
     var callSeconds by remember { mutableIntStateOf(0) }
-    var playingClipId by remember { mutableStateOf<String?>(null) }
-    val playedClipIds = remember(callId) { mutableStateListOf<String>() }
 
-    // Ensure voice clip listener is attached for this call
-    LaunchedEffect(callId, call?.status) {
-        if (call?.status == SupportCallStatus.ACCEPTED) {
-            repository.observeVoiceClipsForCall(callId)
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasMicPermission = granted
+        if (!granted) {
+            Toast.makeText(context, "Live call par bat karne ke liye Microphone permission zaroori hai.", Toast.LENGTH_LONG).show()
         }
     }
 
-    // Cleanup recorder, player, and ringtone on exit
-    DisposableEffect(Unit) {
-        onDispose {
-            engine.releaseAll()
-        }
-    }
-
+    val isCaller = call != null && call.initiatedBy == localRole
     val isIncomingForMe = call != null && call.initiatedBy != localRole
+
+    // Request mic permission automatically as soon as call starts/accepts
+    LaunchedEffect(callId, call?.status) {
+        if (call?.status == SupportCallStatus.ACCEPTED || call?.status == SupportCallStatus.RINGING) {
+            if (!hasMicPermission && !requestedMicOnce) {
+                requestedMicOnce = true
+                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            }
+        }
+    }
+
+    // Cleanup ringtone and live voice session on exit
+    DisposableEffect(callId) {
+        onDispose {
+            ringEngine.releaseAll()
+            activeLiveSession?.release()
+            activeLiveSession = null
+        }
+    }
 
     // Manage incoming ringtone / outgoing ringback tone cleanly on status change
     LaunchedEffect(call?.status, isIncomingForMe) {
-        engine.setSpeakerphoneOn(isSpeaker)
         when (call?.status) {
             SupportCallStatus.RINGING -> {
                 if (isIncomingForMe) {
-                    engine.stopRingbackTone()
-                    engine.startRingtone()
+                    ringEngine.stopRingbackTone()
+                    ringEngine.startRingtone()
                 } else {
-                    engine.stopRingtone()
-                    engine.startRingbackTone()
+                    ringEngine.stopRingtone()
+                    ringEngine.startRingbackTone()
                 }
             }
             SupportCallStatus.ACCEPTED -> {
-                engine.stopRingtone()
-                engine.stopRingbackTone()
+                ringEngine.stopRingtone()
+                ringEngine.stopRingbackTone()
             }
             SupportCallStatus.DECLINED, SupportCallStatus.ENDED, SupportCallStatus.BUSY_DND, SupportCallStatus.MISSED -> {
-                engine.stopRingtone()
-                engine.stopRingbackTone()
-                engine.stopRecordingAndDiscard()
-                isRecording = false
+                ringEngine.stopRingtone()
+                ringEngine.stopRingbackTone()
+                activeLiveSession?.release()
+                activeLiveSession = null
+                isLocalSpeaking = false
+                isRemoteSpeaking = false
             }
             null -> Unit
         }
+    }
+
+    // Start real WhatsApp-style full-duplex live voice call when ACCEPTED + Mic permission granted
+    LaunchedEffect(callId, call?.status, hasMicPermission, isCaller) {
+        if (call?.status == SupportCallStatus.ACCEPTED && hasMicPermission) {
+            if (activeLiveSession == null) {
+                val bridge = repository.createCallSignalingBridge()
+                val session = LiveWhatsAppCallSession(
+                    context = context,
+                    bridge = bridge,
+                    callId = callId,
+                    localRole = localRole,
+                    localDisplayName = localDisplayName,
+                    isCaller = isCaller,
+                    onModeChanged = { mode -> audioMode = mode },
+                    onRemoteSpeakingChanged = { speaking -> isRemoteSpeaking = speaking },
+                    onLocalSpeakingChanged = { speaking -> isLocalSpeaking = speaking }
+                )
+                session.setMicMuted(isMicMuted)
+                session.setSpeakerOn(isSpeaker)
+                activeLiveSession = session
+                session.start()
+            }
+        } else {
+            activeLiveSession?.release()
+            activeLiveSession = null
+            isLocalSpeaking = false
+            isRemoteSpeaking = false
+        }
+    }
+
+    LaunchedEffect(isMicMuted, activeLiveSession) {
+        activeLiveSession?.setMicMuted(isMicMuted)
+    }
+
+    LaunchedEffect(isSpeaker, activeLiveSession) {
+        activeLiveSession?.setSpeakerOn(isSpeaker)
     }
 
     // Connected duration timer
@@ -125,62 +189,6 @@ fun DirectSupportCallDialog(
             val base = if (call.answeredAt > 0L) call.answeredAt else System.currentTimeMillis()
             callSeconds = ((System.currentTimeMillis() - base) / 1000L).toInt().coerceAtLeast(0)
             delay(1000)
-        }
-    }
-
-    // Active voice recording timer
-    LaunchedEffect(isRecording) {
-        if (isRecording) {
-            recordingSeconds = 0
-            while (isRecording) {
-                delay(1000)
-                recordingSeconds++
-                if (recordingSeconds >= 40) {
-                    // Auto-stop & send before 45s recorder limit
-                    val res = engine.stopRecordingAndEncode()
-                    isRecording = false
-                    res.onSuccess { (b64, dur) ->
-                        repository.sendCallVoiceClip(callId, localRole, localDisplayName, b64, dur)
-                        Toast.makeText(context, "Voice message sent", Toast.LENGTH_SHORT).show()
-                    }
-                }
-            }
-        }
-    }
-
-    // Auto-play incoming voice clips from the other party in real time (also resumes right after recording ends)
-    LaunchedEffect(voiceClips.size, isMuted, isSpeaker, isRecording) {
-        if (isMuted || isRecording) return@LaunchedEffect
-        val nextUnplayed = voiceClips.firstOrNull { it.sender != localRole && it.id !in playedClipIds }
-            ?: return@LaunchedEffect
-        playedClipIds.add(nextUnplayed.id)
-        playingClipId = nextUnplayed.id
-        engine.playBase64Clip(
-            audioBase64 = nextUnplayed.audioBase64,
-            clipId = nextUnplayed.id,
-            speakerOn = isSpeaker,
-            onComplete = { playingClipId = null }
-        )
-    }
-
-    val startVoiceCapture: () -> Unit = {
-        val res = engine.startRecording()
-        res.onSuccess {
-            isRecording = true
-            engine.stopPlayback()
-            playingClipId = null
-        }.onFailure { err ->
-            Toast.makeText(context, err.message ?: "Mic start nahi hua.", Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    val micPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) {
-            startVoiceCapture()
-        } else {
-            Toast.makeText(context, "Bat karne ke liye Microphone permission zaroori hai.", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -346,8 +354,8 @@ fun DirectSupportCallDialog(
                             if (isIncomingForMe) {
                                 Button(
                                     onClick = {
-                                        engine.stopRingtone()
-                                        engine.stopRingbackTone()
+                                        ringEngine.stopRingtone()
+                                        ringEngine.stopRingbackTone()
                                         val answerName = if (localRole == "admin") localDisplayName else (call?.agentName ?: localDisplayName)
                                         repository.acceptSupportCall(callId, answerName)
                                     },
@@ -361,8 +369,10 @@ fun DirectSupportCallDialog(
                             }
                             Button(
                                 onClick = {
-                                    engine.stopRingtone()
-                                    engine.stopRingbackTone()
+                                    ringEngine.stopRingtone()
+                                    ringEngine.stopRingbackTone()
+                                    activeLiveSession?.release()
+                                    activeLiveSession = null
                                     if (isIncomingForMe) {
                                         repository.declineSupportCall(callId)
                                     } else {
@@ -381,127 +391,85 @@ fun DirectSupportCallDialog(
                     }
 
                     SupportCallStatus.ACCEPTED -> {
-                        // Voice clips feed (auto-plays live on other phone)
+                        // True WhatsApp-style full-duplex live voice call status card
                         Surface(
                             color = Color(0xFF0E1117),
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, DarkBorder),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 96.dp, max = 180.dp)
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(
+                                1.dp,
+                                when {
+                                    !hasMicPermission || isMicMuted -> GoldPrimary.copy(alpha = 0.6f)
+                                    audioMode == CallAudioMode.LIVE_HD_WEBRTC || audioMode == CallAudioMode.LIVE_RELAY -> NeonGreen
+                                    else -> DarkBorder
+                                }
+                            ),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            if (voiceClips.isEmpty()) {
-                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(14.dp)) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 14.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Icon(
+                                    imageVector = when {
+                                        !hasMicPermission || isMicMuted -> Icons.Default.MicOff
+                                        isRemoteSpeaking || isLocalSpeaking -> Icons.Default.GraphicEq
+                                        audioMode == CallAudioMode.CONNECTING -> Icons.Default.Sync
+                                        else -> Icons.Default.PhoneInTalk
+                                    },
+                                    contentDescription = null,
+                                    tint = when {
+                                        !hasMicPermission || isMicMuted -> GoldLight
+                                        audioMode == CallAudioMode.ERROR -> Color(0xFFFF8A80)
+                                        else -> NeonGreen
+                                    },
+                                    modifier = Modifier.size(30.dp)
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = when {
+                                        !hasMicPermission -> "Microphone permission zaroori hai"
+                                        isMicMuted -> "MIC MUTED"
+                                        audioMode == CallAudioMode.ERROR -> "Audio start error — call dubara lagayein"
+                                        audioMode == CallAudioMode.CONNECTING -> "Live audio connect ho raha hai..."
+                                        isRemoteSpeaking -> "Saamne se aawaz aa rahi hai..."
+                                        isLocalSpeaking -> "Aapki aawaz live ja rahi hai..."
+                                        audioMode == CallAudioMode.LIVE_HD_WEBRTC -> "LIVE HD CALL • Seedha Bolein"
+                                        else -> "LIVE CALL ACTIVE • Seedha Bolein"
+                                    },
+                                    color = when {
+                                        !hasMicPermission || isMicMuted -> GoldLight
+                                        audioMode == CallAudioMode.ERROR -> Color(0xFFFF8A80)
+                                        else -> NeonGreen
+                                    },
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    textAlign = TextAlign.Center
+                                )
+                                if (audioMode == CallAudioMode.LIVE_HD_WEBRTC || audioMode == CallAudioMode.LIVE_RELAY) {
+                                    Spacer(modifier = Modifier.height(3.dp))
                                     Text(
-                                        text = "🎙️ 'Speak' button dabakar apni aawaz bhejein.\nSaamne wale phone par live auto-play hogi!",
+                                        text = if (audioMode == CallAudioMode.LIVE_HD_WEBRTC) "WebRTC HD Full-Duplex Audio" else "Live Relay Full-Duplex Audio",
                                         color = TextSecondary,
-                                        fontSize = 11.sp,
-                                        textAlign = TextAlign.Center
+                                        fontSize = 10.sp
                                     )
                                 }
-                            } else {
-                                LazyColumn(
-                                    modifier = Modifier.padding(8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    items(voiceClips) { clip ->
-                                        val isMine = clip.sender == localRole
-                                        val isPlaying = playingClipId == clip.id
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = if (isMine) Arrangement.End else Arrangement.Start
-                                        ) {
-                                            Surface(
-                                                color = if (isMine) Color(0xFF1F3B2E) else Color(0xFF2B2433),
-                                                shape = RoundedCornerShape(10.dp),
-                                                modifier = Modifier
-                                                    .clip(RoundedCornerShape(10.dp))
-                                                    .clickable {
-                                                        playingClipId = clip.id
-                                                        engine.playBase64Clip(
-                                                            audioBase64 = clip.audioBase64,
-                                                            clipId = clip.id,
-                                                            speakerOn = isSpeaker,
-                                                            onComplete = { playingClipId = null }
-                                                        )
-                                                    }
-                                            ) {
-                                                Row(
-                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                                                    verticalAlignment = Alignment.CenterVertically
-                                                ) {
-                                                    Icon(
-                                                        imageVector = if (isPlaying) Icons.Default.GraphicEq else Icons.Default.PlayArrow,
-                                                        contentDescription = "Play Voice",
-                                                        tint = if (isMine) NeonGreen else GoldLight,
-                                                        modifier = Modifier.size(18.dp)
-                                                    )
-                                                    Spacer(modifier = Modifier.width(6.dp))
-                                                    Text(
-                                                        text = "${if (isMine) "You" else clip.senderName.ifBlank { "Live" }} • ${(clip.durationMs / 1000L).coerceAtLeast(1)}s",
-                                                        color = Color.White,
-                                                        fontSize = 11.sp,
-                                                        fontWeight = FontWeight.Bold
-                                                    )
-                                                }
-                                            }
-                                        }
+                                if (!hasMicPermission) {
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    TextButton(
+                                        onClick = { micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO) },
+                                        modifier = Modifier.heightIn(min = 48.dp)
+                                    ) {
+                                        Text("Allow Mic Permission", color = NeonGreen, fontWeight = FontWeight.Black, fontSize = 12.sp)
                                     }
                                 }
                             }
                         }
 
-                        Spacer(modifier = Modifier.height(14.dp))
+                        Spacer(modifier = Modifier.height(18.dp))
 
-                        // Main Talk Button (Tap to Start Speaking / Tap to Send)
-                        Button(
-                            onClick = {
-                                if (isRecording) {
-                                    val res = engine.stopRecordingAndEncode()
-                                    isRecording = false
-                                    res.onSuccess { (b64, dur) ->
-                                        repository.sendCallVoiceClip(callId, localRole, localDisplayName, b64, dur)
-                                    }.onFailure { err ->
-                                        Toast.makeText(context, err.message ?: "Voice send failed.", Toast.LENGTH_SHORT).show()
-                                    }
-                                } else {
-                                    val granted = ContextCompat.checkSelfPermission(
-                                        context,
-                                        Manifest.permission.RECORD_AUDIO
-                                    ) == PackageManager.PERMISSION_GRANTED
-                                    if (granted) {
-                                        startVoiceCapture()
-                                    } else {
-                                        micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                                    }
-                                }
-                            },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (isRecording) SupportCrimson else NeonGreen
-                            ),
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 50.dp)
-                                .testTag("call_speak_button")
-                        ) {
-                            Icon(
-                                imageVector = if (isRecording) Icons.Default.Stop else Icons.Default.Mic,
-                                contentDescription = null,
-                                tint = if (isRecording) Color.White else DarkBackground
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = if (isRecording) "STOP & SEND (${recordingSeconds}s)" else "TAP TO SPEAK (LIVE VOICE)",
-                                color = if (isRecording) Color.White else DarkBackground,
-                                fontWeight = FontWeight.Black,
-                                fontSize = 12.sp
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.height(14.dp))
-
-                        // Mute / End Call / Speaker Row
+                        // Standard WhatsApp-Style Phone Call Controls: Mic Mute / End Call / Speaker
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceEvenly,
@@ -509,30 +477,34 @@ fun DirectSupportCallDialog(
                         ) {
                             IconButton(
                                 onClick = {
-                                    isMuted = !isMuted
-                                    if (isMuted) engine.stopPlayback()
+                                    if (!hasMicPermission) {
+                                        micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                    } else {
+                                        isMicMuted = !isMicMuted
+                                    }
                                 },
                                 modifier = Modifier.testTag("call_mute_button")
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(46.dp)
+                                        .size(50.dp)
                                         .clip(CircleShape)
-                                        .background(if (isMuted) GoldPrimary else DarkSurfaceVariant),
+                                        .background(if (isMicMuted) GoldPrimary else DarkSurfaceVariant),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
-                                        imageVector = if (isMuted) Icons.Default.VolumeOff else Icons.Default.VolumeUp,
-                                        contentDescription = "Mute Incoming",
-                                        tint = if (isMuted) DarkBackground else Color.White
+                                        imageVector = if (isMicMuted) Icons.Default.MicOff else Icons.Default.Mic,
+                                        contentDescription = if (isMicMuted) "Unmute Mic" else "Mute Mic",
+                                        tint = if (isMicMuted) DarkBackground else Color.White
                                     )
                                 }
                             }
 
                             IconButton(
                                 onClick = {
-                                    engine.stopRecordingAndDiscard()
-                                    isRecording = false
+                                    activeLiveSession?.release()
+                                    activeLiveSession = null
+                                    ringEngine.releaseAll()
                                     repository.endSupportCall(callId)
                                     onDismiss()
                                 },
@@ -540,25 +512,25 @@ fun DirectSupportCallDialog(
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(54.dp)
+                                        .size(58.dp)
                                         .clip(CircleShape)
                                         .background(SupportCrimson),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Icon(Icons.Default.CallEnd, contentDescription = "End Call", tint = Color.White, modifier = Modifier.size(26.dp))
+                                    Icon(Icons.Default.CallEnd, contentDescription = "End Call", tint = Color.White, modifier = Modifier.size(28.dp))
                                 }
                             }
 
                             IconButton(
                                 onClick = {
                                     isSpeaker = !isSpeaker
-                                    engine.setSpeakerphoneOn(isSpeaker)
+                                    activeLiveSession?.setSpeakerOn(isSpeaker)
                                 },
                                 modifier = Modifier.testTag("call_speaker_button")
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(46.dp)
+                                        .size(50.dp)
                                         .clip(CircleShape)
                                         .background(if (isSpeaker) NeonGreen else DarkSurfaceVariant),
                                     contentAlignment = Alignment.Center

@@ -229,25 +229,47 @@ class SupportVoiceCallEngine(private val context: Context) {
         }
     }
 
+    fun getMaxAmplitude(): Int {
+        return try {
+            recorder?.maxAmplitude ?: 0
+        } catch (_: Exception) {
+            0
+        }
+    }
+
     fun startRecording(): Result<Unit> = runCatching {
         stopRecordingAndDiscard()
         val outDir = File(appContext.cacheDir, "support_voice").apply { mkdirs() }
         val file = File(outDir, "clip_${System.currentTimeMillis()}.m4a")
-        val mr = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            MediaRecorder(appContext)
-        } else {
-            @Suppress("DEPRECATION")
-            MediaRecorder()
+        fun tryStart(audioSource: Int): MediaRecorder {
+            val mr = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                MediaRecorder(appContext)
+            } else {
+                @Suppress("DEPRECATION")
+                MediaRecorder()
+            }
+            return try {
+                mr.setAudioSource(audioSource)
+                mr.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+                mr.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+                mr.setAudioSamplingRate(16000)
+                mr.setAudioEncodingBitRate(24000)
+                mr.setMaxDuration(45_000)
+                mr.setOutputFile(file.absolutePath)
+                mr.prepare()
+                mr.start()
+                mr
+            } catch (e: Exception) {
+                try { mr.reset() } catch (_: Exception) {}
+                try { mr.release() } catch (_: Exception) {}
+                throw e
+            }
         }
-        mr.setAudioSource(MediaRecorder.AudioSource.MIC)
-        mr.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-        mr.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-        mr.setAudioSamplingRate(16000)
-        mr.setAudioEncodingBitRate(24000)
-        mr.setMaxDuration(45_000)
-        mr.setOutputFile(file.absolutePath)
-        mr.prepare()
-        mr.start()
+        val mr = try {
+            tryStart(MediaRecorder.AudioSource.VOICE_COMMUNICATION)
+        } catch (_: Exception) {
+            tryStart(MediaRecorder.AudioSource.MIC)
+        }
         recorder = mr
         activeRecordingFile = file
         recordingStartedAtMs = System.currentTimeMillis()

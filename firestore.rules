@@ -112,6 +112,20 @@ service cloud.firestore {
           (!('audioBase64' in request.resource.data) || (request.resource.data.audioBase64 is string && request.resource.data.audioBase64.size() <= 800000));
         allow delete: if false;
       }
+
+      match /caller_candidates/{candId} {
+        allow get: if candId.size() >= 3 && candId.size() <= 120;
+        allow list: if isListWithinLimit(200);
+        allow create, update: if candId.size() >= 3 && candId.size() <= 120;
+        allow delete: if false;
+      }
+
+      match /callee_candidates/{candId} {
+        allow get: if candId.size() >= 3 && candId.size() <= 120;
+        allow list: if isListWithinLimit(200);
+        allow create, update: if candId.size() >= 3 && candId.size() <= 120;
+        allow delete: if false;
+      }
     }
 
     match /games/{docId} {

@@ -4885,7 +4885,8 @@ class GameRepository private constructor(private val context: Context) {
         sender: String,
         senderName: String,
         audioBase64: String,
-        durationMs: Long
+        durationMs: Long,
+        encoding: String = "m4a"
     ) {
         val now = System.currentTimeMillis()
         val clip = SupportVoiceClip(
@@ -4895,9 +4896,10 @@ class GameRepository private constructor(private val context: Context) {
             senderName = senderName,
             audioBase64 = audioBase64,
             durationMs = durationMs,
-            timestamp = now
+            timestamp = now,
+            encoding = encoding
         )
-        _activeCallVoiceClips.value = (_activeCallVoiceClips.value + clip).distinctBy { it.id }.sortedBy { it.timestamp }
+        _activeCallVoiceClips.value = (_activeCallVoiceClips.value + clip).distinctBy { it.id }.sortedBy { it.timestamp }.takeLast(80)
         firestore?.collection("support_calls")
             ?.document(callId)
             ?.collection("voice_clips")
@@ -4909,12 +4911,182 @@ class GameRepository private constructor(private val context: Context) {
                     "senderName" to clip.senderName,
                     "audioBase64" to clip.audioBase64,
                     "durationMs" to clip.durationMs,
-                    "timestamp" to clip.timestamp
+                    "timestamp" to clip.timestamp,
+                    "encoding" to clip.encoding
                 ),
                 SetOptions.merge()
             )?.addOnFailureListener { e ->
                 Log.e("GameRepo", "sendCallVoiceClip Firestore write failed: ${e.message}")
             }
+    }
+
+    fun createCallSignalingBridge(): com.example.util.SupportCallSignalingBridge {
+        return object : com.example.util.SupportCallSignalingBridge {
+            override fun writeOffer(callId: String, sdpType: String, sdp: String) {
+                firestore?.collection("support_calls")?.document(callId)?.set(
+                    hashMapOf(
+                        "offer" to hashMapOf("type" to sdpType, "sdp" to sdp),
+                        "updatedAt" to System.currentTimeMillis()
+                    ),
+                    SetOptions.merge()
+                )?.addOnFailureListener { e ->
+                    Log.e("GameRepo", "writeOffer failed: ${e.message}")
+                }
+            }
+
+            override fun writeAnswer(callId: String, sdpType: String, sdp: String) {
+                firestore?.collection("support_calls")?.document(callId)?.set(
+                    hashMapOf(
+                        "answer" to hashMapOf("type" to sdpType, "sdp" to sdp),
+                        "updatedAt" to System.currentTimeMillis()
+                    ),
+                    SetOptions.merge()
+                )?.addOnFailureListener { e ->
+                    Log.e("GameRepo", "writeAnswer failed: ${e.message}")
+                }
+            }
+
+            override fun addIceCandidate(
+                callId: String,
+                isCaller: Boolean,
+                sdpMid: String?,
+                sdpMLineIndex: Int,
+                candidate: String
+            ) {
+                val colName = if (isCaller) "caller_candidates" else "callee_candidates"
+                val candId = "ICE-${System.currentTimeMillis()}-${(1000..9999).random()}"
+                firestore?.collection("support_calls")
+                    ?.document(callId)
+                    ?.collection(colName)
+                    ?.document(candId)
+                    ?.set(
+                        hashMapOf(
+                            "sdpMid" to (sdpMid ?: ""),
+                            "sdpMLineIndex" to sdpMLineIndex,
+                            "candidate" to candidate,
+                            "timestamp" to System.currentTimeMillis()
+                        )
+                    )?.addOnFailureListener { e ->
+                        Log.e("GameRepo", "addIceCandidate failed: ${e.message}")
+                    }
+            }
+
+            override fun observeWebRtcSignaling(
+                callId: String,
+                isCaller: Boolean,
+                onOffer: (sdpType: String, sdp: String) -> Unit,
+                onAnswer: (sdpType: String, sdp: String) -> Unit,
+                onRemoteCandidate: (sdpMid: String?, sdpMLineIndex: Int, candidate: String) -> Unit
+            ): () -> Unit {
+                val fs = firestore ?: return {}
+                val docRef = fs.collection("support_calls").document(callId)
+                val remoteCandCol = if (isCaller) "callee_candidates" else "caller_candidates"
+                val seenCandidates = HashSet<String>()
+
+                val docReg = docRef.addSnapshotListener(cloudSyncExecutor) { doc, error ->
+                    if (error != null || doc == null || !doc.exists()) return@addSnapshotListener
+                    val offer = doc.get("offer") as? Map<*, *>
+                    if (offer != null) {
+                        val type = offer["type"] as? String ?: "offer"
+                        val sdp = offer["sdp"] as? String ?: ""
+                        if (sdp.isNotBlank()) onOffer(type, sdp)
+                    }
+                    val answer = doc.get("answer") as? Map<*, *>
+                    if (answer != null) {
+                        val type = answer["type"] as? String ?: "answer"
+                        val sdp = answer["sdp"] as? String ?: ""
+                        if (sdp.isNotBlank()) onAnswer(type, sdp)
+                    }
+                }
+
+                val candReg = docRef.collection(remoteCandCol)
+                    .limit(150)
+                    .addSnapshotListener(cloudSyncExecutor) { snapshot, error ->
+                        if (error != null || snapshot == null) return@addSnapshotListener
+                        for (dc in snapshot.documentChanges) {
+                            val d = dc.document
+                            if (!seenCandidates.add(d.id)) continue
+                            val cand = d.getString("candidate").orEmpty()
+                            if (cand.isBlank()) continue
+                            val mid = d.getString("sdpMid")
+                            val idx = (d.getLong("sdpMLineIndex") ?: 0L).toInt()
+                            onRemoteCandidate(mid, idx, cand)
+                        }
+                    }
+
+                return {
+                    docReg.remove()
+                    candReg.remove()
+                }
+            }
+
+            override fun sendRelayAudioFrame(
+                callId: String,
+                sender: String,
+                senderName: String,
+                audioBase64: String,
+                durationMs: Long,
+                encoding: String
+            ) {
+                val now = System.currentTimeMillis()
+                val frameId = "FRM-${now}-${(1000..9999).random()}"
+                firestore?.collection("support_calls")
+                    ?.document(callId)
+                    ?.collection("voice_clips")
+                    ?.document(frameId)
+                    ?.set(
+                        hashMapOf(
+                            "callId" to callId,
+                            "sender" to sender,
+                            "senderName" to senderName,
+                            "audioBase64" to audioBase64,
+                            "durationMs" to durationMs,
+                            "timestamp" to now,
+                            "encoding" to encoding
+                        )
+                    )?.addOnFailureListener { e ->
+                        Log.e("GameRepo", "sendRelayAudioFrame failed: ${e.message}")
+                    }
+            }
+
+            override fun observeRelayAudioFrames(
+                callId: String,
+                localRole: String,
+                sinceTimestampMs: Long,
+                onRemoteFrame: (frameId: String, audioBase64: String, encoding: String) -> Unit
+            ): () -> Unit {
+                val fs = firestore ?: return {}
+                val seenFrames = HashSet<String>()
+                val reg = fs.collection("support_calls")
+                    .document(callId)
+                    .collection("voice_clips")
+                    .orderBy("timestamp", com.google.firebase.firestore.Query.Direction.DESCENDING)
+                    .limit(40)
+                    .addSnapshotListener(cloudSyncExecutor) { snapshot, error ->
+                        if (error != null) {
+                            Log.e("GameRepo", "observeRelayAudioFrames failed: ${error.message}")
+                            return@addSnapshotListener
+                        }
+                        if (snapshot == null) return@addSnapshotListener
+                        val newDocs = snapshot.documentChanges
+                            .map { it.document }
+                            .sortedBy { it.getLong("timestamp") ?: 0L }
+                        for (doc in newDocs) {
+                            if (!seenFrames.add(doc.id)) continue
+                            val sender = doc.getString("sender") ?: ""
+                            if (sender == localRole) continue
+                            val ts = doc.getLong("timestamp") ?: 0L
+                            if (ts < sinceTimestampMs) continue
+                            val b64 = doc.getString("audioBase64").orEmpty()
+                            val enc = doc.getString("encoding") ?: "m4a"
+                            if (b64.isNotBlank()) {
+                                onRemoteFrame(doc.id, b64, enc)
+                            }
+                        }
+                    }
+                return { reg.remove() }
+            }
+        }
     }
 
     // =========================================================================

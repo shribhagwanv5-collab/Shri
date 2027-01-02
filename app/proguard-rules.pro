@@ -56,6 +56,8 @@
 -keep class androidx.credentials.** { *; }
 -keep class com.google.android.libraries.identity.googleid.** { *; }
 -keep class androidx.biometric.** { *; }
+-keep class org.webrtc.** { *; }
+-dontwarn org.webrtc.**
 
 # Harden release builds: repackage classes and strip debug/verbose logs
 -repackageclasses 'o'

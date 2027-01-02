@@ -47,7 +47,8 @@ data class SupportVoiceClip(
     val senderName: String = "",
     val audioBase64: String = "",
     val durationMs: Long = 0L,
-    val timestamp: Long = System.currentTimeMillis()
+    val timestamp: Long = System.currentTimeMillis(),
+    val encoding: String = "m4a"
 )
 
 data class SupportCallSettings(
